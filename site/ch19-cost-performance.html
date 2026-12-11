@@ -1,0 +1,898 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 19 章 成本与性能工程 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 19 章 成本与性能工程 同一个客服工单 Agent，同一批任务，同一天上线两个版本：A 版月模型账单 2,187 元，B 版 777.6 元，任务成功率都是 91%。差别不在模型，也不在提示词质量：B 版只是把系统提示词第一行的当前时间挪到了用户消息里，并固定了工具 schema 的顺序，让九成的输入 token 能命中前缀缓存。账单降了 64%，模型一次没换。本章回答的就是这个问题：同样的任务，钱到底花在哪、按什么顺序降、每一步的前提和失效条件是什么，以及怎么用预算护栏和单位经济看板，把“省下来的钱”变成能在评审会上被复算的工程结论。 本章学习目标 能用六个科目复算一次任务的模型账单，并指出缓存命中之后账单重心转移到哪一项。 能解释前缀缓存的命中条件（从第 0 个 token 起的完整前缀、存储单元、TTL、写入价与读取价），并画出一次请求的命中边界。 能计算缓存、路由、批处理与错峰三类手段的盈亏平衡点，并用失败成本给路由设一条可验收的质量门槛。 能为一个业务设计单任务、单用户、单租户三层预算护栏，并用“每成功任务成本”搭一张单位经济看板。 引子：同一批任务，两张账单 这是一则构造案例，数字用于演示方法，价格取自厂商公开价目页，不代表任何真实企业合同。 某电商客服团队把工单摘要与回复起草交给一个 Agent，每月 3 万次请求，平均每次输入 6,000 token（系统提示词约 3,800、工具 schema 约 1,200、工单正文与检索结果约 1,000），输出 700 token。选用的模型是 deepseek-v4-pro，全部走高峰时段。 A 版上线后月账单 2,187 元。财务没觉得异常，直到 B 版同期试用：同一模型、同一批工单、成功率同为 91%，账单 777.6 元。工程团队查了两天，原因只有两处。第一，A 版的系统提示词第一行写着“当前时间：20">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第五篇　落地：企业 Harness 实战</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item is-current"><a href="ch19-cost-performance.html" aria-current="page"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 19 章</span>
+<span class="doc-part">第五篇　落地：企业 Harness 实战</span>
+<span class="doc-reading">约 39 分钟 · 16,488 字</span></div>
+<div class="doc-body">
+<h1 id="第-19-章-成本与性能工程">第 19 章　成本与性能工程<a class="anchor" href="#第-19-章-成本与性能工程" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>同一个客服工单 Agent，同一批任务，同一天上线两个版本：A 版月模型账单 2,187 元，B 版 777.6 元，任务成功率都是 91%。差别不在模型，也不在提示词质量：B 版只是把系统提示词第一行的当前时间挪到了用户消息里，并固定了工具 schema 的顺序，让九成的输入 token 能命中前缀缓存。账单降了 64%，模型一次没换。本章回答的就是这个问题：同样的任务，钱到底花在哪、按什么顺序降、每一步的前提和失效条件是什么，以及怎么用预算护栏和单位经济看板，把“省下来的钱”变成能在评审会上被复算的工程结论。</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能用六个科目复算一次任务的模型账单，并指出缓存命中之后账单重心转移到哪一项。</li>
+<li>能解释前缀缓存的命中条件（从第 0 个 token 起的完整前缀、存储单元、TTL、写入价与读取价），并画出一次请求的命中边界。</li>
+<li>能计算缓存、路由、批处理与错峰三类手段的盈亏平衡点，并用失败成本给路由设一条可验收的质量门槛。</li>
+<li>能为一个业务设计单任务、单用户、单租户三层预算护栏，并用“每成功任务成本”搭一张单位经济看板。</li>
+</ul>
+<h2 id="引子同一批任务两张账单">引子：同一批任务，两张账单<a class="anchor" href="#引子同一批任务两张账单" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>这是一则构造案例，数字用于演示方法，价格取自厂商公开价目页，不代表任何真实企业合同。</p>
+<p>某电商客服团队把工单摘要与回复起草交给一个 Agent，每月 3 万次请求，平均每次输入 6,000 token（系统提示词约 3,800、工具 schema 约 1,200、工单正文与检索结果约 1,000），输出 700 token。选用的模型是 deepseek-v4-pro，全部走高峰时段。</p>
+<p>A 版上线后月账单 2,187 元。财务没觉得异常，直到 B 版同期试用：同一模型、同一批工单、成功率同为 91%，账单 777.6 元。工程团队查了两天，原因只有两处。第一，A 版的系统提示词第一行写着“当前时间：2026-11-25 13:35”，精确到分钟，每个请求都不一样，于是从第 1 个 token 起前缀就不同，缓存命中率是 0。第二，A 版把工具列表按字母序渲染，而工具集合会随用户权限变化，一个人多一个权限就整体重排，命中率进一步归零。</p>
+<p>B 版把时间、用户 ID、实验分组这些易变字段全部挪到消息末尾，把工具 schema 按固定顺序渲染，缓存命中率升到 90%。账单从 2,187 元降到 777.6 元，质量指标没有变化——因为模型看到的内容没有变，只是“重复计算的部分”不再重复计费。</p>
+<p>这个案例最值得记住的不是“缓存能省钱”，而是三个更硬的问题：为什么 90% 的命中率只降了 64% 而不是 90%？降到这个位置以后，下一块钱该从哪里省？如果省钱的代价是成功率掉 1.75 个百分点，这笔账还划算吗？这三个问题分别对应本章的缓存算术、账单结构与单位经济。</p>
+<h2 id="191-账单解剖六个科目两个口径">19.1 账单解剖：六个科目，两个口径<a class="anchor" href="#191-账单解剖六个科目两个口径" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>把一次任务的模型账单写成可复算的式子，先要接受它是“按步累加”而不是“按任务计价”：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">C_task = Σ_steps [ T_in_miss × p_in + T_cache_read × p_read + T_cache_write × p_write + T_out × p_out ]
+       + C_tool + C_infra</code></pre></div>
+<p>其中 <code>p_in</code> 是未命中缓存的输入单价，<code>p_read</code>、<code>p_write</code> 是缓存读取与写入单价，<code>p_out</code> 是输出单价。多步任务的每一步都会重新发送一遍完整上下文，所以“同一段前缀”会被反复计费；这正是缓存能起作用、也是账单失控的根源（任务级的总账见<a href="ch04-harness-economics.html" class="link-internal">第 4 章</a>，本节只关心怎么把它拆到可优化的科目上）。</p>
+<p><strong>表 19-1　模型账单的六个科目：怎么计量、什么时候最大、能怎么改</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>科目</th>
+<th>计量方式</th>
+<th>什么时候成为大头</th>
+<th>主要手段</th>
+<th>质量风险</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>输入（未命中）</td>
+<td>每百万 token 单价</td>
+<td>前缀不稳定、长文档、多轮历史</td>
+<td>前缀缓存、上下文裁剪、压缩</td>
+<td>裁剪可能丢约束</td>
+</tr>
+<tr>
+<td>缓存读取</td>
+<td>通常为输入价的一折到几十分之一</td>
+<td>命中率提升后仍是最大输入项</td>
+<td>提高命中率、增大可复用前缀</td>
+<td>基本无（内容不变）</td>
+</tr>
+<tr>
+<td>缓存写入</td>
+<td>有的厂商免费，有的按 1.25 倍收</td>
+<td>命中率低、TTL 短、并发写入</td>
+<td>提高命中率、按 TTL 合并请求</td>
+<td>无，但会反向收费</td>
+</tr>
+<tr>
+<td>输出（含推理 token）</td>
+<td>每百万 token 单价，通常是输入价的 3–4 倍</td>
+<td>缓存优化后</td>
+<td>约束输出格式、关思考模式、换小模型</td>
+<td>可能降低答案质量</td>
+</tr>
+<tr>
+<td>工具</td>
+<td>按次或按页计费</td>
+<td>搜索、OCR、代码执行密集的任务</td>
+<td>结果复用、批量调用、减少无效调用</td>
+<td>结果过期</td>
+</tr>
+<tr>
+<td>基础设施</td>
+<td>固定月费或按资源计</td>
+<td>长会话、大日志、评估集回归</td>
+<td>采样、保留策略、按需扩容</td>
+<td>观测不足</td>
+</tr>
+</tbody></table></div>
+<p>两个口径要分清。<strong>单价口径</strong>看每百万 token 多少钱，<strong>单位经济口径</strong>看每成功任务多少钱。前者可以谈判、可以换供应商；后者才是业务真正支付的代价。两者经常背离：单价降 50%，如果成功率掉 5 个百分点，单位成本可能反而上升。第 19.8 节会用一个算例把这件事算到底。</p>
+<p>推理 token 是 2026 年最容易被漏掉的一项。开启思考模式后，模型内部生成的推理内容按输出计价；它不一定出现在最终答案里，但一定出现在账单里。DSH 的 token 计量把 <code>reasoningTokens</code> 明确标为 <code>outputTokens</code> 的子集（见本章源码考古），这意味着“思考”不是免费的，而是按输出价、以数倍于可见答案的长度计费。一个实用判断是：如果账单里输出占比超过 60%，先看思考模式与输出格式，而不是继续抠输入。</p>
+<p>工具成本与 token 成本还会互相转移。以 DeepSeek 公开价目为例，Search 与 Fetch 各按每 1,000 次成功请求 5 元计费，文件解析按每 1,000 页 1.5 元计费；而自 2026 年 11 月 18 日起，服务端搜索、网页抓取的工具调用本身不再计费，返回结果拼进上下文后按 token 计费。于是“少调一次工具”未必省钱：省下 0.005 元工具费，可能因为模型多读一篇 8K 的网页而多花几分钱。归因必须落到“一次任务的总成本”，而不是“一次工具调用的价格”。</p>
+<p>最后一个科目是人力：人工接管、返工与审核的工时不在模型账单里，却常常是单位成本的最大项——19.8 的算例里它占近九成。账单解剖时把它单列，可以避免“模型账单降了、业务成本没降”的错觉。</p>
+<blockquote>
+<p>来源：DeepSeek《模型 &amp; 价格》，<a href="https://api-docs.deepseek.com/zh-cn/quick_start/pricing%EF%BC%88%E8%AE%BF%E9%97%AE%E4%BA%8E" target="_blank" rel="noopener noreferrer">https://api-docs.deepseek.com/zh-cn/quick_start/pricing（访问于</a> 2026-11-25；价格随合同与时段变动，需以实际账单为准）</p>
+</blockquote>
+<h2 id="192-前缀缓存缓存的是前缀不是上下文">19.2 前缀缓存：缓存的是前缀，不是“上下文”<a class="anchor" href="#192-前缀缓存缓存的是前缀不是上下文" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>前缀缓存（prompt caching）的机制不复杂：模型供应商把一段已经计算过的提示词前缀的中间状态存下来，下一次请求如果前缀完全相同，就跳过这段计算，只对新增部分收费。它省的是“重复计算”，不是“重复传输”；也正因为如此，它对输出质量没有影响——DeepSeek 的文档明确写道，缓存只匹配输入前缀，输出仍然通过推理生成，仍然受 temperature 等参数影响。这是降本手段里最接近“质量中性”的一个选项，所以它应该排在第一顺位。</p>
+<p>但“打开开关”不等于“命中”。命中要同时满足四个条件。</p>
+<p><strong>第一，从第 0 个 token 起完全一致。</strong> DeepSeek 文档的原话是：“只有当两个请求的前缀内容相同时（从第 0 个 token 开始相同），才算重复。中间开始的重复不能被缓存命中。”这句话解释了大量“我明明复用了提示词却没有命中”的困惑：只要第一个 token 不同，后面 20K 完全一样也没用。</p>
+<p><strong>第二，要完整匹配一个已落盘的缓存前缀单元。</strong> 供应商并不是按任意长度切缓存。DeepSeek 的规则是：每次请求的用户输入结束位置与模型输出结束位置各产生一个缓存前缀单元；系统检测到多次请求存在公共前缀时，会把该公共前缀单独落盘；长输入长输出还会按固定 token 间隔截取单元。存储以 64 token 为一个单元，不足 64 token 的内容不会被缓存。这意味着“前缀一致”还要“长度够、边界对得上”。</p>
+<p><strong>第三，在 TTL 内。</strong> DeepSeek 的缓存会在不再使用后自动清空，时间一般为几个小时到几天；Amazon Bedrock 的文档则写明许多模型的缓存 TTL 为 5 分钟，且每次命中会重置 TTL。TTL 决定了“稀疏流量”的缓存几乎无效：一天只来几次的请求，等不到下一次命中就过期了。</p>
+<p><strong>第四，同一账户、同一区域、同一模型版本。</strong> 缓存是租户隔离的，换模型、换区域、换账号都会重新计算。灰度发布时把 10% 流量切到新模型版本，这 10% 的缓存是冷的，账单会短暂上升，这是正常现象，不要误判为“新版本更贵”。</p>
+<p>价格结构决定了“该不该开缓存”。以 deepseek-flash 为例，DeepSeek 的硬盘缓存对命中部分按 0.04 元/百万 token 计费（高峰时段，未命中为 2 元/百万 token），约为未命中的 2%，且不额外收缓存写入费与存储费（本章 19.3 的算例用 deepseek-v4-pro：命中 0.30、未命中 9 元/百万 token，命中约为未命中的 3.3%）；另一类厂商按“写入 1.25 倍、读取 0.1 倍”计价，写入本身比普通输入更贵。前者只要命中就赚，后者需要先跨过一个命中率门槛。19.3 节会把两种口径都算一遍。</p>
+<p><strong>表 19-2　前缀失效的常见原因：症状与修法</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>原因</th>
+<th>症状</th>
+<th>修法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>系统提示词里写当前时间、请求 ID、随机种子</td>
+<td>命中率接近 0，且所有请求一致</td>
+<td>易变字段后置到用户消息或动态区</td>
+</tr>
+<tr>
+<td>工具 schema 按字典序或权限动态排序</td>
+<td>命中率随用户权限波动</td>
+<td>固定顺序与固定描述文本，权限在调用时校验</td>
+</tr>
+<tr>
+<td>检索结果按相似度分数排序，分数每次微变</td>
+<td>命中率忽高忽低</td>
+<td>固定排序键（文档 ID/时间），分数只做筛选</td>
+</tr>
+<tr>
+<td>few-shot 示例每次动态抽样</td>
+<td>命中率低且不可预测</td>
+<td>示例集固定，按租户/场景分桶</td>
+</tr>
+<tr>
+<td>多租户共用一条系统提示词，拼接租户名在前</td>
+<td>每个租户一条冷缓存</td>
+<td>租户配置放半静态区，按租户分桶预热</td>
+</tr>
+<tr>
+<td>并发请求在缓存写入前同时到达</td>
+<td>首发流量整段未命中</td>
+<td>预热请求、请求合并、错峰启动</td>
+</tr>
+<tr>
+<td>模型版本升级或区域切换</td>
+<td>发布后账单短期上升</td>
+<td>发布窗口内单独看缓存命中率，不做同比</td>
+</tr>
+</tbody></table></div>
+<blockquote>
+<p>来源：DeepSeek《上下文硬盘缓存》，<a href="https://api-docs.deepseek.com/zh-cn/guides/kv_cache" target="_blank" rel="noopener noreferrer">https://api-docs.deepseek.com/zh-cn/guides/kv_cache</a> 与《API 上线硬盘缓存》，<a href="https://api-docs.deepseek.com/zh-cn/news/news0802/%EF%BC%9BAmazon" target="_blank" rel="noopener noreferrer">https://api-docs.deepseek.com/zh-cn/news/news0802/；Amazon</a> Bedrock《Prompt caching》，<a href="https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html%EF%BC%88%E5%9D%87%E8%AE%BF%E9%97%AE%E4%BA%8E" target="_blank" rel="noopener noreferrer">https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html（均访问于</a> 2026-11-25）</p>
+</blockquote>
+<h2 id="193-缓存算术命中率写入费与盈亏平衡">19.3 缓存算术：命中率、写入费与盈亏平衡<a class="anchor" href="#193-缓存算术命中率写入费与盈亏平衡" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>先把 19.1 的算例算完整。工作负载：每月 30,000 次请求，每次输入 6,000 token、输出 700 token；模型 deepseek-v4-pro 高峰价：未命中输入 9 元/百万 token，命中输入 0.30 元/百万 token，输出 27 元/百万 token。</p>
+<ul>
+<li>输入总量：<code>30,000 × 6,000 = 180</code> 百万 token；输出总量：<code>30,000 × 700 = 21</code> 百万 token。</li>
+<li>命中率 0（A 版）：输入 <code>180 × 9 = 1,620</code> 元，输出 <code>21 × 27 = 567</code> 元，合计 <strong>2,187 元</strong>。</li>
+<li>命中率 90%（B 版）：输入 <code>180 × (0.9 × 0.30 + 0.1 × 9) = 180 × 1.17 = 210.6</code> 元，加输出 567 元，合计 <strong>777.6 元</strong>。</li>
+</ul>
+<p>账单降幅是 <code>(2187 − 777.6) / 2187 = 64.4%</code>，不是 90%。原因在图 19-2 里一眼可见：缓存只能压输入，压不动输出；命中率越高，输出在账单里的占比越大。90% 命中时输出占 72.9%，接近 100% 命中时输出占 91.3%。这就是“输出地板”。</p>
+<p><strong>表 19-3　同一工作负载在五档命中率下的月账单（元）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>缓存命中率</th>
+<th>输入成本</th>
+<th>输出成本</th>
+<th>月账单</th>
+<th>相对无缓存</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>0%</td>
+<td>1,620.0</td>
+<td>567.0</td>
+<td>2,187.0</td>
+<td>100%</td>
+</tr>
+<tr>
+<td>50%</td>
+<td>837.0</td>
+<td>567.0</td>
+<td>1,404.0</td>
+<td>64.2%</td>
+</tr>
+<tr>
+<td>70%</td>
+<td>523.8</td>
+<td>567.0</td>
+<td>1,090.8</td>
+<td>49.9%</td>
+</tr>
+<tr>
+<td>90%</td>
+<td>210.6</td>
+<td>567.0</td>
+<td>777.6</td>
+<td>35.6%</td>
+</tr>
+<tr>
+<td>100%</td>
+<td>54.0</td>
+<td>567.0</td>
+<td>621.0</td>
+<td>28.4%</td>
+</tr>
+</tbody></table></div>
+<p>把这条降本路径画成瀑布，就是图 19-1。左侧是“什么都没做”的基线，右侧是叠加三种手段后的账单；每一段的长度就是该手段的贡献，最后剩下的那一截是压不动的输出与固定成本。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 360" role="img" aria-label="成本瀑布：客服工单 Agent 月模型账单从 2187 元降到 304.5 元，其中前缀缓存贡献 1409.4 元、路由贡献 397 元、错峰贡献 76.1 元">
+      <line x1="84" y1="270.0" x2="90" y2="270.0" stroke="var(--line)"/>
+      <text x="80" y="274.0" font-size="11" fill="var(--muted)" text-anchor="end">0</text>
+      <line x1="84" y1="224.0" x2="90" y2="224.0" stroke="var(--line)"/>
+      <text x="80" y="228.0" font-size="11" fill="var(--muted)" text-anchor="end">500</text>
+      <line x1="84" y1="178.0" x2="90" y2="178.0" stroke="var(--line)"/>
+      <text x="80" y="182.0" font-size="11" fill="var(--muted)" text-anchor="end">1000</text>
+      <line x1="84" y1="132.0" x2="90" y2="132.0" stroke="var(--line)"/>
+      <text x="80" y="136.0" font-size="11" fill="var(--muted)" text-anchor="end">1500</text>
+      <line x1="84" y1="86.0" x2="90" y2="86.0" stroke="var(--line)"/>
+      <text x="80" y="90.0" font-size="11" fill="var(--muted)" text-anchor="end">2000</text>
+      <line x1="84" y1="40.0" x2="90" y2="40.0" stroke="var(--line)"/>
+      <text x="80" y="44.0" font-size="11" fill="var(--muted)" text-anchor="end">2500</text>
+      <line x1="90" y1="270" x2="740" y2="270" stroke="var(--line)"/>
+      <text x="34" y="155" font-size="12" fill="var(--muted)" text-anchor="middle" transform="rotate(-90 34 155)">月模型账单（元）</text>
+      <rect x="110.0" y="68.8" width="74" height="201.2" rx="3" fill="var(--accent)"/>
+      <text x="147.0" y="60.8" font-size="12" fill="var(--ink)" text-anchor="middle">2187.0</text>
+      <text x="147.0" y="290" font-size="11" fill="var(--muted)" text-anchor="middle">基线（无缓存）</text>
+      <line x1="184.0" y1="68.8" x2="232.0" y2="68.8" stroke="var(--line)" stroke-dasharray="3 3"/>
+      <rect x="232.0" y="68.8" width="74" height="129.7" rx="3" fill="var(--accent-2)"/>
+      <text x="269.0" y="60.8" font-size="12" fill="var(--ink)" text-anchor="middle">-1409.4</text>
+      <text x="269.0" y="290" font-size="11" fill="var(--muted)" text-anchor="middle">前缀缓存 90%</text>
+      <line x1="306.0" y1="198.5" x2="354.0" y2="198.5" stroke="var(--line)" stroke-dasharray="3 3"/>
+      <rect x="354.0" y="198.5" width="74" height="36.5" rx="3" fill="var(--accent-2)"/>
+      <text x="391.0" y="190.5" font-size="12" fill="var(--ink)" text-anchor="middle">-397.0</text>
+      <text x="391.0" y="290" font-size="11" fill="var(--muted)" text-anchor="middle">路由 70%</text>
+      <line x1="428.0" y1="235.0" x2="476.0" y2="235.0" stroke="var(--line)" stroke-dasharray="3 3"/>
+      <rect x="476.0" y="235.0" width="74" height="7.0" rx="3" fill="var(--accent-2)"/>
+      <text x="513.0" y="227.0" font-size="12" fill="var(--ink)" text-anchor="middle">-76.1</text>
+      <text x="513.0" y="290" font-size="11" fill="var(--muted)" text-anchor="middle">错峰 40%</text>
+      <line x1="550.0" y1="242.0" x2="598.0" y2="242.0" stroke="var(--line)" stroke-dasharray="3 3"/>
+      <rect x="598.0" y="242.0" width="74" height="28.0" rx="3" fill="var(--accent)"/>
+      <text x="635.0" y="234.0" font-size="12" fill="var(--ink)" text-anchor="middle">304.5</text>
+      <text x="635.0" y="290" font-size="11" fill="var(--muted)" text-anchor="middle">优化后</text>
+      <text x="730" y="54" font-size="11" fill="var(--muted)" text-anchor="end">合计降幅 86.1%</text>
+    </svg>
+  </div>
+  <figcaption>图 19-1　成本瀑布：2,187 元的月账单里，前缀缓存贡献 1,409.4 元、路由贡献 397 元、错峰贡献 76.1 元，最终降到 304.5 元；越靠左的手段越不依赖业务改造，越靠右越需要评估与流程配合（来源：本章算例；价格取自 DeepSeek 模型与价格页，2026-11-25 访问；假设见 19.3、19.5 与 19.6）</figcaption>
+</figure>
+<p>下面这段脚本可直接运行，改参数即可复算表 19-3（单位：元、百万 token）：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="缓存账单算例（可直接运行，价格与假设为示例）">缓存账单算例（可直接运行，价格与假设为示例）</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-keyword">const</span> N = <span class="hljs-number">30000</span>, inputTokens = <span class="hljs-number">6000</span>, outputTokens = <span class="hljs-number">700</span>
+<span class="hljs-keyword">const</span> price = { <span class="hljs-attr">miss</span>: <span class="hljs-number">9</span>, <span class="hljs-attr">hit</span>: <span class="hljs-number">0.30</span>, <span class="hljs-attr">out</span>: <span class="hljs-number">27</span> } <span class="hljs-comment">// 元 / 百万 token</span>
+<span class="hljs-keyword">const</span> mIn = (N * inputTokens) / <span class="hljs-number">1e6</span>, mOut = (N * outputTokens) / <span class="hljs-number">1e6</span>
+
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> hitRate <span class="hljs-keyword">of</span> [<span class="hljs-number">0</span>, <span class="hljs-number">0.5</span>, <span class="hljs-number">0.7</span>, <span class="hljs-number">0.9</span>, <span class="hljs-number">1</span>]) {
+  <span class="hljs-keyword">const</span> inputCost = mIn * (hitRate * price.<span class="hljs-property">hit</span> + (<span class="hljs-number">1</span> - hitRate) * price.<span class="hljs-property">miss</span>)
+  <span class="hljs-keyword">const</span> outputCost = mOut * price.<span class="hljs-property">out</span>
+  <span class="hljs-keyword">const</span> total = inputCost + outputCost
+  <span class="hljs-variable language_">console</span>.<span class="hljs-title function_">log</span>(hitRate, inputCost.<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">1</span>), outputCost.<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">1</span>), total.<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">1</span>),
+    (<span class="hljs-number">100</span> * (<span class="hljs-number">1</span> - total / (mIn * price.<span class="hljs-property">miss</span> + mOut * price.<span class="hljs-property">out</span>))).<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">1</span>) + <span class="hljs-string">&quot;%&quot;</span>)
+}
+<span class="hljs-comment">// 0 1620.0 567.0 2187.0 0.0%</span>
+<span class="hljs-comment">// 0.9 210.6 567.0 777.6 64.4%</span></code></pre></div>
+<p>现在换成“写入收费”的口径。设稳定前缀 <code>S</code>、每次新增内容 <code>V</code>，输入单价为 1 个单位；缓存写入按 1.25 倍、读取按 0.1 倍（部分厂商的公开口径，具体倍率随模型变化）。命中率为 <code>h</code> 时，每次请求的输入成本为：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">c(h) = S × [1.25 × (1 − h) + 0.1 × h] + V
+无缓存：c0 = S + V
+前缀部分的节省比例 = 1 − [1.25 − 1.15h] = 1.15h − 0.25
+盈亏平衡：h* = 0.25 / 1.15 ≈ 21.7%</code></pre></div>
+<p>也就是说，在“写入 1.25 倍、读取 0.1 倍”的价目下，稳态命中率低于 21.7% 时开缓存反而更贵；代入验证：<code>h = 0.217</code> 时 <code>1.25 × 0.783 + 0.1 × 0.217 = 1.000</code>，正好等于无缓存的 1 倍，与 <code>h* = 0.25 / 1.15</code> 一致。这 21.7% 是“每次请求要么写、要么读”的稳态口径，与下面的“写一次、读 r 次”是同一个模型的两种问法，不要混用。若一个缓存前缀只写一次、之后被读 r 次，缓存成本为 <code>1.25 + 0.1r</code>，无缓存成本为 <code>1 + r</code>（首次写入的那次请求本身也要付 1 倍输入价），盈亏平衡为 <code>1.25 + 0.1r &lt; 1 + r</code> → <code>r &gt; 0.25 / 0.9 ≈ 0.28</code>，即<strong>写入一次后只要再被读一次（共两次使用）就回本</strong>；只有把“读取次数”定义成不含首次写入，才会得到 <code>1.25 / 0.9 ≈ 1.39</code> 次，那是另一个口径，不能用来回答“几次调用能回本”。若 <code>S = 6K</code>、<code>V = 1K</code>，命中率 70% 时前缀部分省 55.5%，摊到全部输入省 47.6%。这解释了一个反直觉现象：<strong>同一套布局，在 A 厂商省钱，在 B 厂商可能亏钱</strong>；缓存策略必须绑定具体价目表，不能跨厂商照搬。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 720 380" role="img" aria-label="缓存命中率与月账单：命中率从 0 到 100%，账单线性下降；无写入费时从 2187 元降到 621 元，含 1.25 倍写入费时从 2592 元降到 729 元，回本点为 21.7%">
+      <line x1="84.0" y1="44" x2="84.0" y2="292" stroke="var(--line)" stroke-dasharray="2 6"/>
+      <text x="84.0" y="310" font-size="11" fill="var(--muted)" text-anchor="middle">0%</text>
+      <line x1="205.2" y1="44" x2="205.2" y2="292" stroke="var(--line)" stroke-dasharray="2 6"/>
+      <text x="205.2" y="310" font-size="11" fill="var(--muted)" text-anchor="middle">20%</text>
+      <line x1="326.4" y1="44" x2="326.4" y2="292" stroke="var(--line)" stroke-dasharray="2 6"/>
+      <text x="326.4" y="310" font-size="11" fill="var(--muted)" text-anchor="middle">40%</text>
+      <line x1="447.6" y1="44" x2="447.6" y2="292" stroke="var(--line)" stroke-dasharray="2 6"/>
+      <text x="447.6" y="310" font-size="11" fill="var(--muted)" text-anchor="middle">60%</text>
+      <line x1="568.8" y1="44" x2="568.8" y2="292" stroke="var(--line)" stroke-dasharray="2 6"/>
+      <text x="568.8" y="310" font-size="11" fill="var(--muted)" text-anchor="middle">80%</text>
+      <line x1="690.0" y1="44" x2="690.0" y2="292" stroke="var(--line)" stroke-dasharray="2 6"/>
+      <text x="690.0" y="310" font-size="11" fill="var(--muted)" text-anchor="middle">100%</text>
+      <line x1="84" y1="292.0" x2="690" y2="292.0" stroke="var(--line)" stroke-dasharray="2 6"/>
+      <text x="74" y="296.0" font-size="11" fill="var(--muted)" text-anchor="end">500</text>
+      <line x1="84" y1="235.6" x2="690" y2="235.6" stroke="var(--line)" stroke-dasharray="2 6"/>
+      <text x="74" y="239.6" font-size="11" fill="var(--muted)" text-anchor="end">1000</text>
+      <line x1="84" y1="179.3" x2="690" y2="179.3" stroke="var(--line)" stroke-dasharray="2 6"/>
+      <text x="74" y="183.3" font-size="11" fill="var(--muted)" text-anchor="end">1500</text>
+      <line x1="84" y1="122.9" x2="690" y2="122.9" stroke="var(--line)" stroke-dasharray="2 6"/>
+      <text x="74" y="126.9" font-size="11" fill="var(--muted)" text-anchor="end">2000</text>
+      <line x1="84" y1="66.5" x2="690" y2="66.5" stroke="var(--line)" stroke-dasharray="2 6"/>
+      <text x="74" y="70.5" font-size="11" fill="var(--muted)" text-anchor="end">2500</text>
+      <line x1="84" y1="292" x2="690" y2="292" stroke="var(--muted)"/>
+      <line x1="84" y1="44" x2="84" y2="292" stroke="var(--muted)"/>
+      <text x="387" y="348" font-size="12" fill="var(--muted)" text-anchor="middle">缓存命中率（输入 token 中被缓存复用的比例）</text>
+      <text x="26" y="168" font-size="12" fill="var(--muted)" text-anchor="middle" transform="rotate(-90 26 168)">月模型账单（元）</text>
+      <line x1="84" y1="284.4" x2="690" y2="284.4" stroke="var(--muted)" stroke-dasharray="6 4"/>
+      <text x="560" y="279" font-size="11" fill="var(--muted)" text-anchor="end">输出成本地板 567 元</text>
+      <line x1="215.5" y1="44" x2="215.5" y2="292" stroke="var(--accent-2)" stroke-dasharray="4 4"/>
+      <text x="221.5" y="57" font-size="11" fill="var(--accent-2)">写入费回本点 21.7%</text>
+      <polyline points="84.0,56.2 114.3,66.7 144.6,77.2 174.9,87.7 205.2,98.2 235.5,108.7 265.8,119.2 296.1,129.7 326.4,140.2 356.7,150.7 387.0,161.2 417.3,171.7 447.6,182.2 477.9,192.7 508.2,203.2 538.5,213.7 568.8,224.2 599.1,234.7 629.4,245.2 659.7,255.7 690.0,266.2" fill="none" stroke="var(--accent-2)" stroke-width="2"/>
+      <polyline points="84.0,101.8 114.3,110.7 144.6,119.5 174.9,128.3 205.2,137.1 235.5,146.0 265.8,154.8 296.1,163.6 326.4,172.4 356.7,181.3 387.0,190.1 417.3,198.9 447.6,207.7 477.9,216.6 508.2,225.4 538.5,234.2 568.8,243.1 599.1,251.9 629.4,260.7 659.7,269.5 690.0,278.4" fill="none" stroke="var(--accent)" stroke-width="2"/>
+      <circle cx="629.4" cy="260.7" r="3.5" fill="var(--accent)"/>
+      <circle cx="629.4" cy="245.2" r="3.5" fill="var(--accent-2)"/>
+      <text x="637.4" y="264.7" font-size="11" fill="var(--accent)">777.6 元</text>
+      <text x="637.4" y="239.2" font-size="11" fill="var(--accent-2)">915.3 元</text>
+      <line x1="96" y1="248" x2="132" y2="248" stroke="var(--accent)" stroke-width="2"/>
+      <text x="138" y="252" font-size="11" fill="var(--muted)">无写入费，读取按 3.3% 计费（v4-pro）</text>
+      <line x1="96" y1="270" x2="132" y2="270" stroke="var(--accent-2)" stroke-width="2"/>
+      <text x="138" y="274" font-size="11" fill="var(--muted)">写入 1.25×、读取 0.1× 计费</text>
+    </svg>
+  </div>
+  <figcaption>图 19-2　缓存命中率与月账单是两条直线：无写入费时 90% 命中降到 777.6 元（deepseek-v4-pro：命中 0.30、未命中 9 元/百万 token，读取约相当于未命中的 3.3%），含写入费时同命中率是 915.3 元（写入 1.25×、读取 0.1× 口径）；两种计价方式不同，“该开缓存”的结论也不同（来源：本章按 19.3 公式绘制；价格口径见 DeepSeek 硬盘缓存文档与 Amazon Bedrock Prompt caching 文档，2026-11-25 访问）</figcaption>
+</figure>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">缓存是最接近“质量中性”的降本手段：它不改变模型看到的 token，只改变同一段 token 被收几次钱。但它只对“前缀”生效——布局不当时命中率为零，这个手段等于不存在。所以判断一个团队的成本工程成熟度，不看它有没有开缓存，而看它能不能说清“上一次命中率下降是哪个字段挪了位置”。（总账口径与降本顺序见<a href="ch04-harness-economics.html" class="link-internal">第 4 章</a>。）</span></div><div class="callout-body">
+</div></div>
+<h2 id="194-上下文布局把稳定内容放前面">19.4 上下文布局：把稳定内容放前面<a class="anchor" href="#194-上下文布局把稳定内容放前面" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>缓存命中率不是运气，是布局的函数：只要第一个不同 token 出现，后面的前缀全部作废；把稳定内容放前面，命中长度就是“到第一个易变字段为止”。布局的完整机制——静态/半静态/动态四层、前缀稳定性、工具 schema 顺序、检索结果先裁剪再排序、易变字段后置——已在<a href="ch08-context-engineering.html" class="link-internal">第 8 章 8.7 节</a>与图 8-6 讲透，本节不重复，只把它换算成账单，并给出本章特有的诊断方法。图 19-3 用同一段 6K 的提示词演示四种布局的命中边界与对应的月输入成本。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 386" role="img" aria-label="同一段 6K 提示词的四种布局、缓存命中长度与月输入成本：时间戳写在最前时命中 0、月输入 1620 元，用户 ID 放在静态区之后命中 3K、837 元，检索结果换序命中 4.5K、445.5 元，按静态到动态分层则命中 6K、54 元">
+      <text x="120" y="24" font-size="11" fill="var(--muted)">静态区（系统提示词 / 工具 schema / 政策）</text>
+      <text x="410.0" y="24" font-size="11" fill="var(--muted)" text-anchor="middle">半静态</text>
+      <text x="555.0" y="24" font-size="11" fill="var(--muted)" text-anchor="middle">动态</text>
+      <text x="120" y="52" font-size="11" fill="var(--ink)">① 时间戳置首</text>
+      <rect x="120" y="60" width="580.0" height="32" fill="var(--paper-2)" stroke="var(--line)"/>
+      <line x1="410.0" y1="60" x2="410.0" y2="92" stroke="var(--line)"/>
+      <line x1="555.0" y1="60" x2="555.0" y2="92" stroke="var(--line)"/>
+      <line x1="120.0" y1="56" x2="120.0" y2="96" stroke="var(--danger)" stroke-width="2"/>
+      <text x="120" y="107" font-size="11" fill="var(--muted)">命中 0：每个请求都是新前缀</text>
+      <text x="700" y="107" font-size="11" fill="var(--accent-2)" text-anchor="end">月输入 1,620 元</text>
+      <text x="120" y="124" font-size="11" fill="var(--ink)">② 用户 ID 居中</text>
+      <rect x="120" y="132" width="580.0" height="32" fill="var(--paper-2)" stroke="var(--line)"/>
+      <line x1="410.0" y1="132" x2="410.0" y2="164" stroke="var(--line)"/>
+      <line x1="555.0" y1="132" x2="555.0" y2="164" stroke="var(--line)"/>
+      <rect x="120" y="132" width="290.0" height="32" fill="var(--accent)" opacity="0.85"/>
+      <line x1="410.0" y1="128" x2="410.0" y2="168" stroke="var(--danger)" stroke-width="2"/>
+      <text x="415.0" y="126" font-size="11" fill="var(--danger)">第一个不同 token</text>
+      <text x="120" y="179" font-size="11" fill="var(--muted)">命中 3K（50%）：从第一个不同 token 起全部作废</text>
+      <text x="700" y="179" font-size="11" fill="var(--accent-2)" text-anchor="end">月输入 837 元</text>
+      <text x="120" y="196" font-size="11" fill="var(--ink)">③ 检索换序</text>
+      <rect x="120" y="204" width="580.0" height="32" fill="var(--paper-2)" stroke="var(--line)"/>
+      <line x1="410.0" y1="204" x2="410.0" y2="236" stroke="var(--line)"/>
+      <line x1="555.0" y1="204" x2="555.0" y2="236" stroke="var(--line)"/>
+      <rect x="120" y="204" width="435.0" height="32" fill="var(--accent)" opacity="0.85"/>
+      <line x1="555.0" y1="200" x2="555.0" y2="240" stroke="var(--danger)" stroke-width="2"/>
+      <text x="560.0" y="198" font-size="11" fill="var(--danger)">第一个不同 token</text>
+      <text x="120" y="251" font-size="11" fill="var(--muted)">命中 4.5K（75%）：动态区之前的仍可用</text>
+      <text x="700" y="251" font-size="11" fill="var(--accent-2)" text-anchor="end">月输入 445.5 元</text>
+      <text x="120" y="268" font-size="11" fill="var(--ink)">④ 分层布局</text>
+      <rect x="120" y="276" width="580.0" height="32" fill="var(--paper-2)" stroke="var(--line)"/>
+      <line x1="410.0" y1="276" x2="410.0" y2="308" stroke="var(--line)"/>
+      <line x1="555.0" y1="276" x2="555.0" y2="308" stroke="var(--line)"/>
+      <rect x="120" y="276" width="580.0" height="32" fill="var(--accent)" opacity="0.85"/>
+      <text x="120" y="323" font-size="11" fill="var(--muted)">命中 6K（100%）：整段前缀复用</text>
+      <text x="700" y="323" font-size="11" fill="var(--accent-2)" text-anchor="end">月输入 54 元</text>
+      <line x1="120" y1="346" x2="700" y2="346" stroke="var(--muted)"/>
+      <line x1="120.0" y1="346" x2="120.0" y2="351" stroke="var(--muted)"/>
+      <text x="120.0" y="364" font-size="11" fill="var(--muted)" text-anchor="middle">0K</text>
+      <line x1="265.0" y1="346" x2="265.0" y2="351" stroke="var(--muted)"/>
+      <text x="265.0" y="364" font-size="11" fill="var(--muted)" text-anchor="middle">1.5K</text>
+      <line x1="410.0" y1="346" x2="410.0" y2="351" stroke="var(--muted)"/>
+      <text x="410.0" y="364" font-size="11" fill="var(--muted)" text-anchor="middle">3K</text>
+      <line x1="555.0" y1="346" x2="555.0" y2="351" stroke="var(--muted)"/>
+      <text x="555.0" y="364" font-size="11" fill="var(--muted)" text-anchor="middle">4.5K</text>
+      <line x1="700.0" y1="346" x2="700.0" y2="351" stroke="var(--muted)"/>
+      <text x="700.0" y="364" font-size="11" fill="var(--muted)" text-anchor="middle">6K</text>
+    </svg>
+  </div>
+  <figcaption>图 19-3　布局决定命中长度，命中长度决定账单：同一段 6K 提示词，四种布局命中 0 / 3K / 4.5K / 6K，按 19.3 的价目（3 万次/月、deepseek-v4-pro 峰时）月输入成本依次为 1,620 / 837 / 445.5 / 54 元，输出 567 元/月不随布局变化；图底部刻度为“第一个不同 token 的位置”，分层比例是示意、不代表 19.3 的具体 token 拆分，成本按 19.3 的 6K 输入与价目换算；布局机制见图 8-6 与第 8 章 8.7（来源：DeepSeek《上下文硬盘缓存》的前缀单元规则 + 本章按 19.3 公式换算，2026-11-25 访问）</figcaption>
+</figure>
+<p>布局机制不在这里重复，压缩成三行，作为成本算例的前提：</p>
+<ol>
+<li><strong>稳定内容在前、易变内容在后</strong>：系统提示词与工具 schema → 半静态的租户配置、知识摘要与技能目录 → 动态的对话历史、工具结果与检索片段 → 易变的用户输入、时间与请求 ID。</li>
+<li><strong>工具 schema 与描述固定顺序、固定文本</strong>，权限在调用时校验，不按权限过滤后重排。</li>
+<li><strong>检索结果先按预算裁剪、再按稳定主键排序</strong>，相似度分数只用于筛选，不进入 payload。</li>
+</ol>
+<p>完整的四层分层、半静态分桶与“三问”自检见<a href="ch08-context-engineering.html" class="link-internal">第 8 章 8.7 节</a>与图 8-6；本节只算成本。图 19-3 已经给出换算结果：命中 0 / 3K / 4.5K / 6K 对应月输入 1,620 / 837 / 445.5 / 54 元。把它写成一个可复算的式子就是：<strong>每多保住 1K 可复用前缀，每月少付 (9 − 0.3) × 30M / 1M = 261 元输入费</strong>（1K token × 3 万次 = 30M token，未命中 9 元/百万、命中 0.3 元/百万）。布局优化的收益因此可以事先估算，而不必等上线后看账单。</p>
+<p>诊断方法很朴素：从日志里取同一用户、同一场景的连续两次请求，做 token 级 diff，找到第一个不同位置，就是命中上限。DSH 的 token meter 按位置给每个表层节点定价（见<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>），可以直接看到“哪一段在膨胀、哪一段每次都在重算”。这就是本章与第 8 章的分工：第 8 章讲怎么排，本章讲排完值多少钱、怎么从日志验证。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">布局优化有一个隐蔽的副作用：把易变内容后置可能改变模型的注意力分布。对强依赖“开头指令”的任务，后置后要重跑评估集，确认成功率没有下降。缓存省的是钱，不是免掉评估的理由。</span></div><div class="callout-body">
+</div></div>
+<h2 id="195-模型路由级联与成本-质量前沿">19.5 模型路由：级联与成本-质量前沿<a class="anchor" href="#195-模型路由级联与成本-质量前沿" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>缓存把输入成本压到很低之后，账单重心会转到输出和小模型替代上。路由（model routing）解决的是“这个请求到底需不需要大模型”。三种做法，复杂度和收益依次上升：</p>
+<ul>
+<li><strong>规则路由</strong>：按任务类型、输入长度、SLA、租户等级直接判定。零训练成本、可解释、延迟最低，但只能覆盖边界清晰的任务。</li>
+<li><strong>分类器路由</strong>：用一个小模型或 embedding 分类器判断难度，再决定走向。需要标注数据与持续校准，误判会把难任务送进小模型。</li>
+<li><strong>级联</strong>（cascade）：小模型先答，用置信度、规则校验、引用核对判断是否升级；不通过再交给大模型。它把“判断难度”换成了“判断答案”，通常比分类器更稳，代价是多一次调用与更高的尾延迟。</li>
+</ul>
+<p>这条路不是拍脑袋：FrugalGPT 的论文报告，级联策略可以在匹配最强单模型（如 GPT-4）表现的同时把成本降低最多 98%，或在同等成本下把准确率提高 4%；RouteLLM 用偏好数据训练路由器，在多个基准上实现超过 2 倍的成本下降而不损失质量。这些是论文口径，不是企业生产数字，但它们说明一件事：路由的收益来自“大部分请求其实不需要最强模型”，而不是来自“把小模型调得更强”。图 19-4 把规则、级联与人工兜底组合成一棵决策树。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 420" role="img" aria-label="路由决策树：先看规则能否判定，能则小模型直出；不能则小模型先答并用置信度与校验决定是否升级大模型，仍失败才转人工">
+      <defs>
+        <marker id="arr19" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g><rect x="300" y="8" width="160" height="48" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="380" y="28" text-anchor="middle" font-size="12" fill="var(--ink)">请求进入</text>
+        <text x="380" y="46" text-anchor="middle" font-size="11" fill="var(--muted)">任务类型 / 长度 / SLA</text>
+      </g>
+      <g><rect x="250" y="92" width="260" height="56" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="380" y="116" text-anchor="middle" font-size="12" fill="var(--ink)">规则能判定吗？</text>
+        <text x="380" y="134" text-anchor="middle" font-size="11" fill="var(--muted)">任务类型 · 输入长度 · 延迟要求</text>
+      </g>
+      <g><rect x="40" y="202" width="200" height="56" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="140" y="226" text-anchor="middle" font-size="12" fill="var(--ink)">小模型直出</text>
+        <text x="140" y="244" text-anchor="middle" font-size="11" fill="var(--muted)">确定性路由，成本约 1/4</text>
+      </g>
+      <g><rect x="300" y="202" width="220" height="56" rx="8" fill="var(--paper-2)" stroke="var(--accent)" stroke-width="2"/>
+        <text x="410" y="226" text-anchor="middle" font-size="12" fill="var(--ink)">小模型先答 + 校验</text>
+        <text x="410" y="244" text-anchor="middle" font-size="11" fill="var(--muted)">置信度 τ · 规则校验 · 引用核对</text>
+      </g>
+      <g><rect x="560" y="202" width="180" height="56" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="650" y="226" text-anchor="middle" font-size="12" fill="var(--ink)">直接升级大模型</text>
+        <text x="650" y="244" text-anchor="middle" font-size="11" fill="var(--muted)">超长 / 高风险 / 低置信</text>
+      </g>
+      <g><rect x="250" y="316" width="180" height="52" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="340" y="338" text-anchor="middle" font-size="12" fill="var(--ink)">交付</text>
+        <text x="340" y="356" text-anchor="middle" font-size="11" fill="var(--muted)">命中率与质量进看板</text>
+      </g>
+      <g><rect x="470" y="316" width="260" height="52" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="600" y="338" text-anchor="middle" font-size="12" fill="var(--ink)">升级大模型，仍失败转人工</text>
+        <text x="600" y="356" text-anchor="middle" font-size="11" fill="var(--muted)">记录升级原因，反哺阈值</text>
+      </g>
+      <line x1="380" y1="56" x2="380" y2="88" stroke="var(--muted)" marker-end="url(#arr19)"/>
+      <line x1="318" y1="148" x2="200" y2="198" stroke="var(--muted)" marker-end="url(#arr19)"/>
+      <text x="196" y="178" font-size="11" fill="var(--muted)" text-anchor="middle">是（规则命中）</text>
+      <line x1="432" y1="148" x2="412" y2="198" stroke="var(--muted)" marker-end="url(#arr19)"/>
+      <text x="462" y="178" font-size="11" fill="var(--muted)" text-anchor="middle">否</text>
+      <line x1="510" y1="148" x2="622" y2="198" stroke="var(--muted)" marker-end="url(#arr19)"/>
+      <text x="600" y="172" font-size="11" fill="var(--muted)" text-anchor="middle">直接判为高风险</text>
+      <line x1="342" y1="258" x2="342" y2="312" stroke="var(--muted)" marker-end="url(#arr19)"/>
+      <text x="352" y="292" font-size="11" fill="var(--muted)">通过 → 交付</text>
+      <line x1="494" y1="258" x2="578" y2="312" stroke="var(--muted)" marker-end="url(#arr19)"/>
+      <text x="586" y="292" font-size="11" fill="var(--muted)">未通过 → 升级</text>
+      <text x="640" y="392" font-size="11" fill="var(--muted)" text-anchor="middle">升级率与升级后成功率是路由的两个看板指标</text>
+    </svg>
+  </div>
+  <figcaption>图 19-4　路由决策树：规则优先、级联兜底、人工最后；每一条升级路径都要留下原因，否则阈值永远校准不了（来源：本章设计；论文依据见 RouteLLM 与 FrugalGPT，<a href="https://arxiv.org/abs/2406.18665%E3%80%81https://arxiv.org/abs/2305.05176%EF%BC%89" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2406.18665、https://arxiv.org/abs/2305.05176）</a></figcaption>
+</figure>
+<p>路由的收益与代价要用同一个算例衡量。在 19.3 的基线上（已开 90% 缓存，月账单 777.6 元，成功率 91.0%），把 70% 流量路由到 deepseek-flash（缓存 90% 命中），月账单降到 380.6 元，再降 51.1%。但质量账必须同时算：</p>
+<ul>
+<li>如果路由后整体成功率从 91.0% 掉到 89.25%（降 1.75 个百分点），每月多出 525 个失败任务。按每次人工返工 6 元计，返工成本增加 3,150 元，超过省下的 397 元。<strong>每成功任务成本从 0.682 元升到 0.746 元，反而更贵。</strong></li>
+<li>如果分层评估后只路由“简单切片”，成功率只降 0.1 个百分点，多出 30 个失败任务、返工成本 180 元，仍低于省下的 397 元，每成功任务成本降到 0.623 元（这是叠加错峰前的口径；叠加错峰后为 0.621 元，见 19.8）。</li>
+</ul>
+<p>于是路由的质量门槛可以写成一个可直接评审的不等式：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">每任务节省 = 0.0132 元（已开缓存后，路由 70% 的边际收益）
+允许的成功率下降 = 每任务节省 / 单次失败成本
+  · 单次返工 6 元 → 允许下降 0.22 个百分点
+  · 单次返工 2 元 → 允许下降 0.66 个百分点</code></pre></div>
+<p>这个不等式比“先上 70% 再说”有用得多：它把路由从技术选择变成了可验收的质量承诺。评估集要按任务类型、长度、风险分层（方法见<a href="ch18-evaluation-engineering.html" class="link-internal">第 18 章</a>），并且用 P95 而不是平均值来估失败成本，因为失败成本是长尾分布。</p>
+<p>把所有候选配置画在“每成功任务成本 × 成功率”的平面上，连成的曲线就是成本-质量前沿：只有落在前沿上的配置值得上线，落在右上方（更贵且更差）的配置都是可被支配的。路由策略的落点是模型网关而不是每个应用，网关负责阈值、配额与审计的统一（见<a href="ch17-enterprise-architecture.html" class="link-internal">第 17 章</a>）。</p>
+<p><strong>表 19-4　五种路由策略的收益、风险与适用条件</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>判定依据</th>
+<th>相对全量大模型的成本</th>
+<th>主要风险</th>
+<th>适用条件</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>全量大模型</td>
+<td>不路由</td>
+<td>100%</td>
+<td>贵</td>
+<td>高风险、低频、质量优先</td>
+</tr>
+<tr>
+<td>规则路由</td>
+<td>任务类型/长度/SLA</td>
+<td>约 25%–70%</td>
+<td>规则覆盖不到长尾</td>
+<td>任务边界清晰、可枚举</td>
+</tr>
+<tr>
+<td>语义分类器</td>
+<td>小模型判难度</td>
+<td>约 30%–60%</td>
+<td>分类器误判、需持续校准</td>
+<td>有标注数据、任务分布稳定</td>
+</tr>
+<tr>
+<td>级联</td>
+<td>小模型答案 + 校验</td>
+<td>约 20%–50%</td>
+<td>尾延迟高、多一次调用</td>
+<td>有可靠校验器（规则/引用/测试）</td>
+</tr>
+<tr>
+<td>全量小模型</td>
+<td>不升级</td>
+<td>约 25%</td>
+<td>难题质量塌方</td>
+<td>低风险、高频、答案可自动验证</td>
+</tr>
+</tbody></table></div>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span><span class="callout-title">如果一条路由路径的“每任务节省”小于“成功率下降 × 单次失败成本”，那么这条路不值得开；如果开了，就必须同时上线三个指标：小模型承接率、升级率、升级后成功率。没有第三个指标的路由，等于把质量风险静默转嫁给人工。</span></div><div class="callout-body">
+</div></div>
+<h2 id="196-批处理缓存与蒸馏把不必现在算的挪走">19.6 批处理、缓存与蒸馏：把“不必现在算”的挪走<a class="anchor" href="#196-批处理缓存与蒸馏把不必现在算的挪走" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>前三节处理的是“同一请求内”的成本；这一节处理“请求之间”的成本。它们的共同点是：把计算挪到更便宜的时段、更便宜的存储、或更小的模型上，而不是让模型少干活。</p>
+<p><strong>批处理与错峰。</strong> OpenAI 的 Batch API 公开承诺：每个模型按同步 API 的 50% 价格计费，24 小时内返回结果（以官方 FAQ 为准）。DeepSeek 则用“高峰/空闲时段”定价实现类似效果：空闲时段价格为高峰时段的一半。二者都要求任务可以等。可异步的任务比想象中多：日报生成、批量核验、历史工单回填、离线评估集回归。把 40% 的流量移到空闲时段，在 19.3 的算例里可再省 76.1 元/月（380.6 → 304.5），代价是这部分任务的延迟从秒级变成小时级。判断标准很简单：<strong>这个结果是否在用户当前决策路径上</strong>；不在，就可以等。</p>
+<p><strong>结果缓存与语义缓存。</strong> 完全相同的输入（规范化后的请求 + 模型版本 + 工具结果 + 知识库版本）可以直接复用答案，这是最安全的缓存。语义缓存（用向量相似度匹配“意思差不多”的请求）更激进：相似不等于等价，一条“能退吗”和“能换吗”可能只差一个词，答案却相反。语义缓存只适合高重复、低风险、可回滚的场景，并且必须设置 TTL、按租户隔离、定期人工抽检命中样本。把语义缓存当“通用加速层”，会让命中率好看而质量不可归因，与 19.9 节“把命中率当 KPI”是同一类错误。</p>
+<p><strong>蒸馏与微调。</strong> DeepSeek-R1 的论文展示了把大模型的推理模式蒸馏到小模型的路径：用大模型生成的推理轨迹训练小模型，让后者在特定任务上接近前者的表现。工程上要看清三件事。第一，蒸馏是一次性投入：数据清洗、训练、评估、部署，周期以周计，不是开关。第二，蒸馏得到的是“分布内很强、分布外很脆”的模型，必须有兜底与升级路径。第三，蒸馏省的是推理单价，不是评估成本；没有评估集的蒸馏，只是把不确定性换了个地方。对高频、格式固定、答案可自动校验的任务（分类、抽取、格式化改写），蒸馏的回报最确定；对开放式推理，先用级联更稳。</p>
+<p><strong>工具结果复用。</strong> 同一会话内的只读查询（订单状态、库存、汇率）可以按幂等键缓存几分钟；边界必须写死：写操作绝不能复用，读操作要标注新鲜度与失效时间。复用的收益不只在工具费，更在于避免把同一段结果反复塞进上下文。</p>
+<blockquote>
+<p>来源：OpenAI Help Center《Batch API FAQ》，<a href="https://help.openai.com/en/articles/9197833-batch-api-faq%EF%BC%9BDeepSeek%E3%80%8A%E6%A8%A1%E5%9E%8B" target="_blank" rel="noopener noreferrer">https://help.openai.com/en/articles/9197833-batch-api-faq；DeepSeek《模型</a> &amp; 价格》空闲时段说明；DeepSeek-R1 论文，<a href="https://arxiv.org/abs/2501.12948%EF%BC%88%E5%9D%87%E8%AE%BF%E9%97%AE%E4%BA%8E" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2501.12948（均访问于</a> 2026-11-25）</p>
+</blockquote>
+<h2 id="197-预算护栏单任务单用户单租户">19.7 预算护栏：单任务、单用户、单租户<a class="anchor" href="#197-预算护栏单任务单用户单租户" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>降本手段解决“平均成本”，预算护栏解决“最坏情况”。没有护栏的系统，一次死循环、一次提示词注入、一次批量导入，就能把一个月预算烧完。护栏要分三层设计，平台侧再补一层兜底，见表 19-5。</p>
+<p><strong>表 19-5　三层预算护栏：上限怎么定、触发什么动作、通知谁</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>层级</th>
+<th>上限依据</th>
+<th>80% 预警</th>
+<th>95% 动作</th>
+<th>100% 动作</th>
+<th>通知对象</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>单任务</td>
+<td>预估 token × 单价 × 1.5 + 工具预算</td>
+<td>记录事件、标记长任务</td>
+<td>禁止新开子任务、强制压缩</td>
+<td>中止并返回部分结果</td>
+<td>会话所有者</td>
+</tr>
+<tr>
+<td>单用户</td>
+<td>日/月配额（按角色分档）</td>
+<td>站内提示</td>
+<td>降级到小模型、限制并发</td>
+<td>排队到次日或转人工</td>
+<td>用户与客服</td>
+</tr>
+<tr>
+<td>单租户</td>
+<td>合同额度或月预算</td>
+<td>邮件预警</td>
+<td>限速、非核心功能降级</td>
+<td>熔断，需审批恢复</td>
+<td>客户成功与财务</td>
+</tr>
+<tr>
+<td>平台</td>
+<td>供应商配额、并发、TPM</td>
+<td>容量看板告警</td>
+<td>切换备用供应商</td>
+<td>拒绝新会话、保既有会话</td>
+<td>SRE 与平台负责人</td>
+</tr>
+</tbody></table></div>
+<p>护栏的设计有四条硬规则。第一，<strong>事前可估</strong>：用 P95 而不是均值估 token，长尾任务才是熔断的触发者。第二，<strong>事中可测</strong>：预算消耗必须从计费数据实时派生，不能用“请求数 × 平均单价”估。第三，<strong>事后可归因</strong>：每次熔断都要留下事件（谁、哪个任务、哪条策略、消耗多少），否则无法复盘。第四，<strong>降级要可见</strong>：静默降级比超预算更危险，因为它让质量下降不可归因。</p>
+<p>DSH 在这一点上做了一个值得学习的取舍：agent-loop 的 README 明确写着“没有内置的轮次预算（turn budget）”，需要限制失控轮次的策略应当从既有的生命周期扩展点（如 <code>agent/turn-stopping</code>）取消。换句话说，预算不是循环的硬编码，而是外挂的策略。DSH 同时提供了真实的取消原因与 API：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="预算守卫（示意：挂在生命周期事件上，不改循环）">预算守卫（示意：挂在生命周期事件上，不改循环）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">import</span> <span class="hljs-keyword">type</span> {} <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;@deepseek-ai/dsh-agent&#x27;</span>
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">apply</span>(<span class="hljs-params">ctx</span>) {
+  <span class="hljs-comment">// readTurnCost / agentBudget 是本项目自己的函数：从 TurnTokenUsage 折算成本</span>
+  ctx.<span class="hljs-title function_">on</span>(<span class="hljs-string">&#x27;agent/turn-stopping&#x27;</span>, <span class="hljs-function">(<span class="hljs-params">{ agent, turn }</span>) =&gt;</span> {
+    <span class="hljs-keyword">const</span> spent = <span class="hljs-title function_">readTurnCost</span>(agent.<span class="hljs-property">session</span>, turn)
+    <span class="hljs-keyword">if</span> (spent &gt; <span class="hljs-title function_">agentBudget</span>(agent)) {
+      agent.<span class="hljs-title function_">cancel</span>({ <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;hook&#x27;</span>, <span class="hljs-attr">reason</span>: <span class="hljs-string">&#x27;turn-budget:&#x27;</span> + spent.<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">2</span>) })
+    }
+  })
+}</code></pre></div>
+<p>这里有两个真实契约：<code>agent/turn-stopping</code> 是串行事件，在轮次边界提交前被等待；<code>agent.cancel</code> 接受 <code>{ kind: &#39;hook&#39;, reason }</code> 这一取消原因，因此“预算熔断”在会话日志里是一个可回放、可归因的事件，而不是一个悄悄生效的环境变量（类型定义见 <code>packages/core/session/src/types.ts</code>）。这正符合第二条硬规则：事后可归因。熔断之后的恢复流程、限流与降级策略，见<a href="ch20-reliability-ops.html" class="link-internal">第 20 章</a>。</p>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title">预算护栏不是财务审批，而是产品策略的机器化表达。它回答三个管理问题：谁能花多少（配额）、花超了怎么办（降级还是停）、谁来兜底（人工还是退款）。把这三件事写进配置而不是写进会议纪要，团队才能在“省成本”和“保体验”之间有一致的判断标准。</span></div><div class="callout-body">
+</div></div>
+<h2 id="198-单位经济每成功任务成本与看板">19.8 单位经济：每成功任务成本与看板<a class="anchor" href="#198-单位经济每成功任务成本与看板" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>模型账单只是成本的一部分。把工具、基础设施、人力返工都算进去，会得到一个让管理者不太舒服的结论：<strong>模型账单通常不是最大的那一项</strong>。把这些科目做成一张能每周复盘的看板（图 19-5），比争论单价更有用。</p>
+<p>沿用 19.3 的算例，并补三笔成本：每次任务工具费 0.004 元（月 120 元）、基础设施固定 120 元/月、人工接管每次 6 元。按 19.5 的质量情形分四种：</p>
+<ul>
+<li>基线（无缓存、成功率 91.0%）：模型 2,187 + 工具 120 + 基础设施 120 + 返工 <code>2,700 × 6 = 16,200</code>，合计 18,627 元；每成功任务 <code>18,627 / 27,300 = 0.682</code> 元；模型只占 11.7%。</li>
+<li>只做缓存（90% 命中、成功率仍 91.0%）：合计 17,217.6 元；每成功任务 0.631 元，降 7.6%。</li>
+<li>缓存 + 路由（成功率降 1.75 个百分点）：合计 19,970.6 元；每成功任务 0.746 元，<strong>反而比基线贵 9.3%</strong>。</li>
+<li>缓存 + 路由 + 错峰（成功率只降 0.1 个百分点）：合计 16,924.5 元；每成功任务 0.621 元，降 9.0%。</li>
+</ul>
+<p>把这三笔账写成公式，单位经济就是三行：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">每成功任务成本 = (模型 + 工具 + 基础设施 + 人力接管成本) / 成功任务数
+每成功任务毛利 = 每成功任务收入 − 每成功任务成本
+回收期（月） = 一次性投入 / 月节省</code></pre></div>
+<p>这就是“模型账单降 86%，单位成本只降 9%”的原因：当人工返工占总成本近九成时，token 优化的天花板就是那 12%。换一组参数，结论会变：若单次返工只要 2 元，模型成本占比升到 27.9%，同样的优化能把每成功任务成本从 0.287 元降到 0.220 元，降 23.2%。所以看板上最该被盯住的不是“token 单价”，而是“成功率 × 返工成本”这个乘积。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="kpis">
+      <div class="kpi"><b>0.621 元</b><span>每成功任务成本（基线 0.682 元）</span></div>
+      <div class="kpi"><b>90%</b><span>前缀缓存命中率</span></div>
+      <div class="kpi"><b>1.8%</b><span>模型账单占单位成本</span></div>
+      <div class="kpi"><b>61%</b><span>月度模型预算消耗率</span></div>
+    </div>
+    <div class="cards cards-3">
+      <div class="card">
+        <span class="card-kicker">质量</span>
+        <h4>成功率与接管率</h4>
+        <p>成功率 90.9%，人工接管率 9.1%；按 0.1 个百分点粒度监控路由切片。</p>
+        <span class="card-tag">日更 · 按场景分层</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">成本</span>
+        <h4>每成功任务成本</h4>
+        <p>目标 ≤ 0.65 元；连续两周上升触发归因，而不是直接砍预算。</p>
+        <span class="card-tag">周更 · 财务与工程共用</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">缓存</span>
+        <h4>命中率与失效原因</h4>
+        <p>目标 ≥ 85%；低于阈值时先查动态字段位置与工具 schema 顺序。</p>
+        <span class="card-tag">日更 · 按租户分桶</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">路由</span>
+        <h4>小模型承接率与升级率</h4>
+        <p>承接 70%，升级率 30%；升级后成功率是阈值是否合理的唯一证据。</p>
+        <span class="card-tag">日更 · 按任务类型</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">延迟</span>
+        <h4>P95 与首 token</h4>
+        <p>缓存与路由都会改变延迟分布：缓存降首 token，级联抬高 P95。</p>
+        <span class="card-tag">实时 · 按入口</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">预算</span>
+        <h4>消耗率与熔断次数</h4>
+        <p>按月预算 500 元计，当前消耗 61%；熔断次数应为个位数且每次有事件。</p>
+        <span class="card-tag">实时 · SRE 值班</span>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 19-5　单位经济看板示意：左边四个数字回答“贵不贵”，右边六张卡回答“为什么贵、下一步改哪里”；所有指标都必须能追到会话事件而不是估算（来源：本章算例；指标定义见 19.8 与第 11 章的遥测管线）</figcaption>
+</figure>
+<p>还有一个常被跳过的指标：<strong>回收期</strong>。假设做缓存布局、路由与看板的一次性工程投入是 3 万元（约两人两周），按 19.8 含返工的单位经济口径，月总成本从 18,627 元降到 16,924.5 元，<strong>月节省 1,702.5 元，回收期 30,000 ÷ 1,702.5 ≈ 17.6 个月</strong>（只算模型账单会漏掉失败率变化带来的返工成本，本章一律用含返工的总成本口径，不另报模型账单口径的回收期）。同样的系统如果月请求量是 30 万次，模型、工具与返工成本按十倍放大、基础设施固定 120 元不变，月节省约 17,025 元，回收期约 30,000 ÷ 17,025 ≈ 1.76 个月。结论很直接：<strong>月模型账单低于“工程投入/12”时，先做零成本的布局修正，不要急着建平台</strong>。这也是<a href="ch22-platform-operations.html" class="link-internal">第 22 章</a>讨论平台化时机时的一个输入。</p>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title">厂商公开数据的口径值得记住。DeepSeek 在 2024 年 8 月的公告中称：硬盘缓存使“最高可节省 90% 的费用”，按其历史使用情况“即使不做任何优化，用户整体节省的费用也超过 50%”；对 128K 输入且大部分重复的请求，首 token 延迟从 13 秒降到 500 毫秒。Anthropic 的公开文章称前缀缓存对长提示词“最高降低 90% 成本、85% 延迟”。这些都是厂商自述，未经独立验证，且“最高”不等于你的场景；但它们共同指向一个工程事实：重复前缀的规模，决定了缓存的价值上限。</span></div><div class="callout-body">
+</div></div>
+<h2 id="199-三个失败模式">19.9 三个失败模式<a class="anchor" href="#199-三个失败模式" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>失败模式一：缓存前缀被动态内容打断。</strong> 最常见的写法是在系统提示词开头拼“当前时间”“用户 ID”“请求 ID”，或者用模板引擎把 JSON 的 key 顺序随机化。症状是命中率长期在 0 附近，团队却以为“厂商缓存没生效”。修法不是找厂商，而是做一次 token 级 diff：把两个连续请求从第 0 个 token 对齐，看第一个不同位置在哪。更隐蔽的变体是“半动态”：工具列表按用户权限过滤后重排，命中率随用户权限分布波动，报表上看起来像“某些租户的账单异常”。</p>
+<p><strong>失败模式二：路由阈值拍脑袋。</strong> 常见的三种拍法：按“小模型便宜 4 倍”定 70% 路由比例；按供应商 benchmark 分数定置信度阈值；按“先上线再调”直接全量。三者都缺一个东西——<strong>升级后成功率</strong>。没有这个指标，路由的收益是账面数字，代价是人工接管率上升。正确的做法是把阈值当成实验：固定评估集、分层抽样、影子流量对比，每次只动一个参数，并记录升级原因分布。</p>
+<p><strong>失败模式三：只看单价不看成功率。</strong> 换更便宜的模型、砍上下文、关思考模式，单看账单都在降；但如果成功率从 91% 掉到 85%，按 19.8 的算法，每成功任务成本很可能上升。单价是采购指标，成功率是产品指标，只有“每成功任务成本”能同时约束两者。把单价写进 OKR、把成功率留在“质量团队那边”，是这类失败的组织根源。</p>
+<p>还有一个“半个失败模式”：<strong>把缓存命中率本身当成 KPI</strong>。一旦命中率成为考核指标，团队会倾向于拆小请求、固定更多前缀、甚至缓存不该缓存的内容，指标好看而账单没降、质量还掉了。命中率是诊断指标，不是目标指标；目标只能是每成功任务成本与质量门禁。</p>
+<h2 id="源码考古成本数据从哪里来">源码考古：成本数据从哪里来<a class="anchor" href="#源码考古成本数据从哪里来" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>上一节反复强调“指标要能追到事件”。DSH 把这件事做在 token 计量里，而不是做在账单报表里。第一个文件是 <code>packages/llm/token-meter/src/turn-usage.ts</code>，它定义了一个 Turn 的精确 token 账：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/llm/token-meter/src/turn-usage.ts（节选：TurnTokenUsage 接口）">packages/llm/token-meter/src/turn-usage.ts（节选：TurnTokenUsage 接口）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">/** Exact provider-reported token accounting for every attempt in one completed Turn. */</span>
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">TurnTokenUsage</span> {
+  <span class="hljs-comment">/** Sum of uncached prompt input across all attempts. */</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">uncachedInputTokens</span>: <span class="hljs-built_in">number</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">outputTokens</span>: <span class="hljs-built_in">number</span>
+  <span class="hljs-comment">/** Exact aggregate prompt plus output total across all attempts. */</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">totalTokens</span>: <span class="hljs-built_in">number</span>
+  <span class="hljs-comment">/** Present only when every attempt reported the bucket. */</span>
+  <span class="hljs-keyword">readonly</span> cacheReadTokens?: <span class="hljs-built_in">number</span>
+  <span class="hljs-comment">/** Present only when every attempt reported the bucket. */</span>
+  <span class="hljs-keyword">readonly</span> cacheWriteTokens?: <span class="hljs-built_in">number</span>
+  <span class="hljs-comment">/** Output subset, present only when every attempt reported it. */</span>
+  <span class="hljs-keyword">readonly</span> reasoningTokens?: <span class="hljs-built_in">number</span>
+  <span class="hljs-comment">/** Present only when every billed attempt has provider/model attribution. */</span>
+  <span class="hljs-keyword">readonly</span> routes?: <span class="hljs-keyword">readonly</span> <span class="hljs-title class_">TurnTokenUsageRoute</span>[]
+}</code></pre></div>
+<p>这段类型有三个值得注意的设计。第一，<code>uncachedInputTokens</code>、<code>cacheReadTokens</code>、<code>cacheWriteTokens</code> 是三个独立的桶，而不是一个“输入 token”总数——没有这个拆分，19.3 的算例根本无法从日志里复算。第二，<code>reasoningTokens</code> 被注明是输出子集，这样“思考”不会被误记成免费。第三，<code>routes</code> 记录每个计费尝试的 provider/model，使得“路由后到底哪个模型花了多少”可以直接归因，而不是靠事后估算。同文件的 <code>deriveTurnTokenUsage(events)</code> 可以从会话事件重建这份账，这就是“计量可回放”的含义。</p>
+<p>第二个文件是 <code>packages/llm/llm-deepseek/src/translate.ts</code>。DeepSeek 的 Anthropic 兼容接口把缓存命中与写入放在两个 wire 字段里，DSH 在翻译层把它们映射进本地类型：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/llm/llm-deepseek/src/translate.ts（节选：wire 字段映射）">packages/llm/llm-deepseek/src/translate.ts（节选：wire 字段映射）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">const</span> keys = { <span class="hljs-attr">input_tokens</span>: <span class="hljs-string">&#x27;inputTokens&#x27;</span>, <span class="hljs-attr">output_tokens</span>: <span class="hljs-string">&#x27;outputTokens&#x27;</span>, <span class="hljs-attr">cache_read_input_tokens</span>: <span class="hljs-string">&#x27;cacheReadTokens&#x27;</span>, <span class="hljs-attr">cache_creation_input_tokens</span>: <span class="hljs-string">&#x27;cacheWriteTokens&#x27;</span> } <span class="hljs-keyword">as</span> <span class="hljs-keyword">const</span></code></pre></div>
+<p>就一行映射，但它决定了成本数据在系统里的“第一手形态”：缓存读与缓存写从进入系统的那一刻起就是可区分的，而不是在月度报表里被合并成“输入”。这两个文件加上 <code>docs/subsystems/token-meter.zh.md</code> 的计量契约，构成了本章所有算例的数据基础。</p>
+<div class="callout callout-lab"><div class="callout-head"><span class="callout-tag">动手实验</span><span class="callout-title">把本章的算例跑成对比表，用 <code>harness-textbook/lab/scenarios/s02-cost/</code> 的成本模拟器：它导出的 <code>simulate(config)</code> 接受缓存命中率、缓存读写倍率、路由比例、批处理折扣等参数，<code>compareConfigs(baseline, optimized)</code> 返回基线与优化后的结果、对比行（<code>rows</code>）与节省额（<code>savingsUsd</code>、<code>savingsPct</code>、<code>winner</code>），再由 <code>formatCostTable(rows)</code> 渲染成“配置 / 月成本 / 每成功任务成本 / 命中率 / 节省”对比表。模拟器内置示意价目表（单位美元），与本章算例的人民币价格口径不同，但成本结构一一对应；19.4 的布局分层（机制见第 8 章 8.7）可以用它的 <code>buildPromptLayout(sections)</code> 验证，按 static→semi-static→dynamic 排序并返回 <code>stablePrefixTokens</code> 与 <code>prefixSignature</code>。运行 <code>node scenarios/s02-cost/solution.mjs</code> 打印示例对比表，<code>node scenarios/s02-cost/check.mjs</code> 做自检；实验说明见<a href="appendix-f-lab-manual.html" class="link-internal">附录 F</a>。接口以 <code>harness-textbook/lab/README.md</code> 与场景 README 为准。</span></div><div class="callout-body">
+</div></div>
+<div class="code-block"><div class="code-title"><span class="code-file" title="用 lab/s02-cost 复算：接口示意（以 lab/README 与场景 README 为准）">用 lab/s02-cost 复算：接口示意（以 lab/README 与场景 README 为准）</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-keyword">import</span> { simulate } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;./scenarios/s02-cost/solution.mjs&#x27;</span>
+
+<span class="hljs-keyword">const</span> config = {
+  <span class="hljs-attr">name</span>: <span class="hljs-string">&#x27;缓存 90% + 路由 60% + 批处理 30%&#x27;</span>,
+  <span class="hljs-attr">cacheHitRate</span>: <span class="hljs-number">0.9</span>,
+  <span class="hljs-attr">routing</span>: { <span class="hljs-attr">smallModelShare</span>: <span class="hljs-number">0.6</span> },
+  <span class="hljs-attr">batch</span>: { <span class="hljs-attr">share</span>: <span class="hljs-number">0.3</span> },
+}
+<span class="hljs-keyword">const</span> { monthly, breakdown } = <span class="hljs-title function_">simulate</span>(config)
+<span class="hljs-variable language_">console</span>.<span class="hljs-title function_">log</span>(<span class="hljs-string">&#x27;月成本(USD)&#x27;</span>, monthly.<span class="hljs-property">costUsd</span>.<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">2</span>), <span class="hljs-string">&#x27;每成功任务成本&#x27;</span>, monthly.<span class="hljs-property">costPerSuccessUsd</span>.<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">4</span>))
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> row <span class="hljs-keyword">of</span> breakdown) {
+  <span class="hljs-variable language_">console</span>.<span class="hljs-title function_">log</span>(row.<span class="hljs-property">component</span>, row.<span class="hljs-property">amountUsd</span>.<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">2</span>), (row.<span class="hljs-property">share</span> * <span class="hljs-number">100</span>).<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">1</span>) + <span class="hljs-string">&#x27;%&#x27;</span>)
+}
+<span class="hljs-comment">// 在 lab/ 根目录运行；模拟器零依赖、确定性，不需要 API Key</span></code></pre></div>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>账单要拆成六个科目：输入未命中、缓存读、缓存写、输出（含推理 token）、工具、基础设施。只盯 token 单价，会漏掉工具转移与推理膨胀。</li>
+<li>前缀缓存的命中条件是“从第 0 个 token 起完全一致 + 完整前缀单元 + TTL 内 + 同账户同模型”，布局决定命中率，价格结构决定值不值得开。</li>
+<li>缓存是质量中性的降本手段，应排第一；命中后账单重心转向输出，此时才轮到输出约束、模型路由与批处理。</li>
+<li>路由的收益必须用“每任务节省 / 成功率下降”换算成允许的失败成本，否则省下的钱会在返工里花掉；级联要配校验器与升级率指标。</li>
+<li>批处理、错峰、结果缓存、蒸馏都是“把计算挪走”，不是免费；语义缓存只适合高重复、低风险、可回滚场景。</li>
+<li>预算护栏分单任务、单用户、单租户、平台四层，核心不是限额，而是“事前可估、事中可测、事后可归因、降级可见”。</li>
+<li>单位经济看“每成功任务成本”，不看 token 单价；当人工返工占大头时，token 优化的天花板很低，提升成功率才是更大的降本。</li>
+<li>回收期决定平台化时机：小体量先做零成本布局修正，月账单大了再建平台与看板。</li>
+</ul>
+<p><strong>决策规则</strong></p>
+<ol>
+<li>如果缓存命中率低于 60%，那么先查动态字段位置与工具 schema 顺序，不要先换模型。</li>
+<li>如果厂商对缓存写入收 1.25 倍，那么命中率低于 22% 时不开缓存；如果写入免费（如 DeepSeek 硬盘缓存），那么命中即赚。</li>
+<li>如果输出占比超过 60%，那么优先约束输出格式、关闭思考模式或蒸馏小模型，而不是继续抠输入。</li>
+<li>如果路由带来的每任务节省小于“成功率下降 × 单次返工成本”，那么这条路由路径不上线。</li>
+<li>如果单次失败成本高于 10 元，那么路由只允许在“分层评估证明质量不降”的切片上开启，并保留升级路径。</li>
+<li>如果月模型账单低于工程投入的 1/12，那么只做布局与参数修正，不建平台、不做蒸馏。</li>
+</ol>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>【★】某团队把系统提示词从 3,000 token 扩到 8,000 token，命中率从 92% 降到 55%。请用 19.3 的公式估算月账单变化，并说明为什么“提示词变长”未必是坏事。</li>
+<li>【★★】给定“写入 1.25 倍、读取 0.1 倍”的价目与 <code>S = 6K</code>、<code>V = 1K</code>，请推导缓存盈亏平衡的命中率，并解释为什么同一布局在 DeepSeek 的价目下可能更划算。</li>
+<li>【★★】一个客服 Agent 的成功率从 91% 降到 89%，每次人工返工 8 元。请计算路由必须带来多少“每任务节省”才值得上线，并设计一个三层的质量门槛。</li>
+<li>【★★★】动手：用 <code>harness-textbook/lab/scenarios/s02-cost/</code> 的 <code>simulate</code> 与 <code>compareConfigs</code>，构造三组配置（无缓存、缓存 70%、缓存 90% + 路由 60% + 批处理 30%），输出对比表，并用一句话解释每组配置的质量风险。若模拟器接口尚未就绪，先按场景说明写出你自己的 <code>simulate</code> 并用本章函数复算。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>DeepSeek《上下文硬盘缓存》：前缀单元、64 token 存储单元、落盘时机的第一手说明。<a href="https://api-docs.deepseek.com/zh-cn/guides/kv_cache" target="_blank" rel="noopener noreferrer">https://api-docs.deepseek.com/zh-cn/guides/kv_cache</a></li>
+<li>DeepSeek《模型 &amp; 价格》：本章算例的价格来源，含高峰/空闲时段与工具计费规则。<a href="https://api-docs.deepseek.com/zh-cn/quick_start/pricing" target="_blank" rel="noopener noreferrer">https://api-docs.deepseek.com/zh-cn/quick_start/pricing</a></li>
+<li>Amazon Bedrock《Prompt caching》：静态前置、动态后置、写入 1.25 倍与 TTL 行为的官方说明。<a href="https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html" target="_blank" rel="noopener noreferrer">https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html</a></li>
+<li>Claude 官方文章《Prompt caching with Claude》：厂商对“最高 90% 成本、85% 延迟”的口径与适用场景。<a href="https://claude.com/resources/articles/prompt-caching" target="_blank" rel="noopener noreferrer">https://claude.com/resources/articles/prompt-caching</a></li>
+<li>RouteLLM（arXiv:2406.18665）与 FrugalGPT（arXiv:2305.05176）：路由与级联的论文口径，适合作为阈值设计的参照。<a href="https://arxiv.org/abs/2406.18665" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2406.18665</a></li>
+<li>DSH token 计量：<code>packages/llm/token-meter/src/turn-usage.ts</code> 与 <code>docs/subsystems/token-meter.zh.md</code>；成本模拟实验见 <code>harness-textbook/lab/scenarios/s02-cost/README.md</code>。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch18-evaluation-engineering.html"><span class="pager-label">上一章</span><span class="pager-title">评估工程</span></a>
+<a class="pager-slot pager-next" href="ch20-reliability-ops.html"><span class="pager-label">下一章</span><span class="pager-title">可靠性与运维</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子同一批任务两张账单">引子：同一批任务，两张账单</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#191-账单解剖六个科目两个口径">19.1 账单解剖：六个科目，两个口径</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#192-前缀缓存缓存的是前缀不是上下文">19.2 前缀缓存：缓存的是前缀，不是“上下文”</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#193-缓存算术命中率写入费与盈亏平衡">19.3 缓存算术：命中率、写入费与盈亏平衡</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#194-上下文布局把稳定内容放前面">19.4 上下文布局：把稳定内容放前面</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#195-模型路由级联与成本-质量前沿">19.5 模型路由：级联与成本-质量前沿</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#196-批处理缓存与蒸馏把不必现在算的挪走">19.6 批处理、缓存与蒸馏：把“不必现在算”的挪走</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#197-预算护栏单任务单用户单租户">19.7 预算护栏：单任务、单用户、单租户</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#198-单位经济每成功任务成本与看板">19.8 单位经济：每成功任务成本与看板</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#199-三个失败模式">19.9 三个失败模式</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#源码考古成本数据从哪里来">源码考古：成本数据从哪里来</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

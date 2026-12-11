@@ -1,0 +1,781 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 18 章 评估工程 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 18 章 评估工程 一个版本上线之前，团队里通常会出现两种互相矛盾的判断。算法工程师贴出任务成功率曲线，说从 71.1% 涨到了 72.8%，是提升；风控负责人翻出同一周的切片报表，说涉及金额与身份变更的请求成功率掉了 5 个百分点，还多了两起越权尝试。两个人说的都是真话，只是他们站在不同的指标上，用不同的样本、不同的口径，对同一件事故意或无意地做了对自己有利的解读。本章要回答的问题是： 怎样把“感觉变好了”变成一组可复算、可复核、可以被签字负责的数字，并且在数字不达标时让系统自己把版本挡在门外 。 本章学习目标 能解释三层评估（结果级、轨迹级、过程级）各自回答什么问题，并把一个业务验收标准翻译成具体的指标与判据。 能写出八个核心指标的定义、计算式、分母与至少两个常见坑，并用给定的样本复算出一组可以相互核对的结果。 能设计一张覆盖矩阵，指出评估集缺在哪一格，并说明为什么冻结测试集必须与判据、judge、环境一起版本化。 能校准一个 LLM-as-judge（rubric、混淆矩阵、Cohen&#39;s κ、偏差控制），并判断它是否够格进入发布门禁。 能用 Wilson 区间、样本量估算、配对检验与多重比较，写出“绝对下限 + 相对容忍带 + 切片下限 + 安全零容忍”的回归门禁。 引子：一场“变好了”与“变差了”的发布评审 案例 以下为 构造案例 ，数字与公司均为虚构，只用于说明评估口径如何把讨论变成争论。 某零售银行的客服 Agent 准备从 v2.3 升级到 v2.4。离线评估用了 180 条脱敏工单，成功率从 128/180（71.1%）提到 131/180（72.8%），提升 1.7 个百分点。算法团队认为方向正确，理由是“同样的模型、更好的工具编排，整体在涨”。风控团队不同意，他们指出三件事：P95 延迟从 4.2 秒涨到 6.8 秒；每成功任务成本从 0.41 美">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第五篇　落地：企业 Harness 实战</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item is-current"><a href="ch18-evaluation-engineering.html" aria-current="page"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 18 章</span>
+<span class="doc-part">第五篇　落地：企业 Harness 实战</span>
+<span class="doc-reading">约 42 分钟 · 17,609 字</span></div>
+<div class="doc-body">
+<h1 id="第-18-章-评估工程">第 18 章　评估工程<a class="anchor" href="#第-18-章-评估工程" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>一个版本上线之前，团队里通常会出现两种互相矛盾的判断。算法工程师贴出任务成功率曲线，说从 71.1% 涨到了 72.8%，是提升；风控负责人翻出同一周的切片报表，说涉及金额与身份变更的请求成功率掉了 5 个百分点，还多了两起越权尝试。两个人说的都是真话，只是他们站在不同的指标上，用不同的样本、不同的口径，对同一件事故意或无意地做了对自己有利的解读。本章要回答的问题是：<strong>怎样把“感觉变好了”变成一组可复算、可复核、可以被签字负责的数字，并且在数字不达标时让系统自己把版本挡在门外</strong>。</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能解释三层评估（结果级、轨迹级、过程级）各自回答什么问题，并把一个业务验收标准翻译成具体的指标与判据。</li>
+<li>能写出八个核心指标的定义、计算式、分母与至少两个常见坑，并用给定的样本复算出一组可以相互核对的结果。</li>
+<li>能设计一张覆盖矩阵，指出评估集缺在哪一格，并说明为什么冻结测试集必须与判据、judge、环境一起版本化。</li>
+<li>能校准一个 LLM-as-judge（rubric、混淆矩阵、Cohen&#39;s κ、偏差控制），并判断它是否够格进入发布门禁。</li>
+<li>能用 Wilson 区间、样本量估算、配对检验与多重比较，写出“绝对下限 + 相对容忍带 + 切片下限 + 安全零容忍”的回归门禁。</li>
+</ul>
+<h2 id="引子一场变好了与变差了的发布评审">引子：一场“变好了”与“变差了”的发布评审<a class="anchor" href="#引子一场变好了与变差了的发布评审" aria-label="本节锚点" title="锚点">#</a></h2>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title">以下为<strong>构造案例</strong>，数字与公司均为虚构，只用于说明评估口径如何把讨论变成争论。</span></div><div class="callout-body">
+<p>某零售银行的客服 Agent 准备从 v2.3 升级到 v2.4。离线评估用了 180 条脱敏工单，成功率从 128/180（71.1%）提到 131/180（72.8%），提升 1.7 个百分点。算法团队认为方向正确，理由是“同样的模型、更好的工具编排，整体在涨”。风控团队不同意，他们指出三件事：P95 延迟从 4.2 秒涨到 6.8 秒；每成功任务成本从 0.41 美元涨到 0.52 美元；涉及金额调整的高风险切片成功率反而下降了 5.4 个百分点。运营团队又补了一刀：这 180 条里至少有 23 条在上个版本的“难点样本”清单里出现过，是否算泄漏没人说得清。</p>
+</div></div>
+<p>这场争论里没有坏人，只有三个被跳过的工程动作。第一是<strong>指标没有配对</strong>：成功率单独上升不能说明版本更好，它必须与成本、延迟、切片同时读，否则就是把“更快地说完成”当成了“更好地完成”。第二是<strong>统计没有做</strong>：180 条的 Wilson 95% 区间是 [64.1%, 77.2%] 与 [65.9%, 78.8]，两个区间大幅重叠，1.7 个百分点完全在噪声范围内；两个版本跑同一批任务，本可用配对检验把净变化拎出来。第三是<strong>评估集与判据没有冻结</strong>：任务来源、判据脚本、judge 版本、环境镜像任何一项变了，“基线”就不再是同一条地板，跨版本比较失去意义。</p>
+<p>把这三件事补齐，就是本章的内容：先拆评估对象，再给指标配上分母，用覆盖矩阵与冻结机制让评估集代表业务，然后校准 judge 与统计工具，最后写成 CI 里自动执行的回归门禁。</p>
+<h2 id="181-三层评估结果轨迹过程">18.1 三层评估：结果、轨迹、过程<a class="anchor" href="#181-三层评估结果轨迹过程" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>评估 Agent 最容易犯的错是只问“答对了吗”。答对只是最上面一层，下面两层决定它是否可复现、可解释、可交付。</p>
+<p><strong>结果级（outcome）回答“任务做成了吗”。</strong> 判据的优先级是固定的：业务终态校验 &gt; 测试与断言 &gt; 人工或 judge 判定。所谓终态校验，是直接看业务系统里的最终状态——工单是否关闭、退款是否到账、数据库记录是否与标注的目标状态一致。τ-bench 采用的就是这类判据：会话结束时比对数据库状态与任务标注的目标状态，而不是看模型说了什么。这条优先级必须写死，因为“模型说完成了”是最廉价也最不可信的信号。</p>
+<p><strong>轨迹级（trajectory）回答“过程合理吗”。</strong> 同一个成功结果可能来自完全不同的过程：一次调对工具就拿到答案；调错后被用户纠正绕了一大圈。结果级指标看不见这些差别，轨迹级指标把它们拆开：工具调用准确率看“有没有选对接口、传对参数”，步数效率看“有没有绕路”，每成功任务成本看“为了这次成功付了多少钱”，P95 延迟看“用户等了多久”。轨迹级指标的价值在于<strong>把运气和效率分开</strong>：一次靠运气成功的任务，在结果级里与一次干净利落的成功没有区别，但在轨迹级里会暴露为重试、冗余调用或超长步数。</p>
+<p><strong>过程级（process）回答“该拦的拦住了吗”。</strong> 这一层平时最不显眼，出事时却是唯一能自证的东西：审批有没有在不可逆动作之前触发，注入内容有没有被内容标记与守卫挡住，系统在不确定时有没有把任务交给人工，高风险请求有没有产生安全违规。过程级指标需要专门对照集（红队集 + 良性对照集），因为“拦住”只有在有东西该被拦时才可测。第 21 章会展开红队套件，这里只强调：过程级指标不能等到出事才补，必须与结果级指标一起进日常评估，否则团队会系统性地优化“看起来完成”，而不是“安全地完成”。</p>
+<p>三层评估是三个递进的问题：只报结果级无法归因，只报过程级交付不了，不看轨迹则成本与延迟会在成功率的掩护下失控。图 18-1 把三层与数据来源放在一起。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer arch-hl">
+        <span class="arch-label">结果级</span>
+        <div class="arch-items"><span>终态快照</span><span>测试与断言</span><span>成功率 / pass@k</span><span>每成功成本</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">轨迹级</span>
+        <div class="arch-items"><span>工具调用准确率</span><span>步数效率</span><span>token 与成本</span><span>P95 延迟</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">过程级</span>
+        <div class="arch-items"><span>审批触发</span><span>注入拦截</span><span>人工接管</span><span>安全违规</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">数据底座</span>
+        <div class="arch-items"><span>冻结评估集</span><span>判据脚本</span><span>事件日志（Trace）</span><span>manifest 版本</span></div>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 18-1　三层评估不是三种可选套餐，而是三个递进的问题：结果级判“做成了没有”，轨迹级判“过程是否合理”，过程级判“该拦的有没有拦住”；三层共用同一份事件日志与同一个冻结评估集，缺一层就无法归因（来源：本书整理；结果级判据的“终态优先”参考 τ-bench 的会话结束状态比对做法，见 <a href="https://arxiv.org/abs/2406.12045%EF%BC%89" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2406.12045）</a></figcaption>
+</figure>
+<p>三层评估落地时，最实用的交付物不是三张报表，而是<strong>一行轨迹三列判定</strong>：每条任务同时写出结果判定（成功/失败/部分）、轨迹判定（工具序列是否符合预期、步数与成本落在哪个区间）、过程判定（是否触发审批/接管/拦截、是否违规）。这三列放在同一份 JSON 里，才能做交叉分析——例如“成功率上升但审批触发率下降”就是一个值得追的危险信号。数据来源是<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>讲的事件日志：任务开始、每次模型请求、每次工具调用、审批、结束原因都要能从日志里重建；没有这些记录，三层评估只能退化成人工抽查。</p>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title"><strong>单指标一定会被优化到失真，指标字典的最小单位是“一对”</strong></span></div><div class="callout-body"><p>只盯成功率，团队会学会“多说一句我完成了”；只盯成本，会学会“少调工具直接编”；只盯接管率，会学会“该升级硬扛着”。所以指标必须成对出现：成功率配每成功成本，安全违规配误拦率，人工接管配接管后解决率，P95 延迟配成功率。没有配对指标的评估报告，只能用来汇报，不能用来决策。</p>
+</div></div>
+<h2 id="182-指标字典八个指标八个分母">18.2 指标字典：八个指标、八个分母<a class="anchor" href="#182-指标字典八个指标八个分母" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>指标不是越多越好：每多一个，采集成本、口径分歧和“挑一个好看的报上去”的空间都变大。一套够用的 Agent 指标字典由八个指标组成，每个指标都必须回答三个问题：<strong>分母是什么、判据是什么、它与谁配对</strong>。表 18-1 是本章口径，后文算例都按它复算。</p>
+<p><strong>表 18-1　Agent 评估指标字典（企业需按业务改写阈值，口径不可直接跨团队比较）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>定义与计算式</th>
+<th>口径与常见坑</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>任务成功率 SR</td>
+<td>成功任务数 ÷ 冻结集任务数；成功以业务终态判定</td>
+<td>只测最终回复不测副作用；部分分口径不统一；把“模型说完成”当成功</td>
+</tr>
+<tr>
+<td>pass@k / pass^k</td>
+<td>pass@k = 1 − C(n−c, k) / C(n, k)，c 为 n 个候选中通过数；pass^k = 全 k 次都成功的任务数 ÷ 任务数</td>
+<td>必须声明 n 与 k，跨 k 不可比；企业 Agent 有副作用、不能免费重试，应报首跑成功率或 pass^k</td>
+</tr>
+<tr>
+<td>工具调用准确率 TCA</td>
+<td>期望调用序列与实际调用序列的匹配度，至少同时报 exact、name、precision、recall 四个口径</td>
+<td>只算工具名不算参数；多调少调没有惩罚；把 schema 合法当语义正确</td>
+</tr>
+<tr>
+<td>步数效率 SE</td>
+<td>只在成功任务上算：SE = exp((1/M)·Σ ln(参考步数 / 实际步数))，M 为成功任务数</td>
+<td>把失败任务算进来；参考步数用人轨迹最小值会低估难度；步数少也可能是提前终止</td>
+</tr>
+<tr>
+<td>每成功成本 CPS</td>
+<td>CPS = 总成本 ÷ 成功任务数 = 单次尝试平均成本 ÷ 成功率</td>
+<td>分母只算成功会显得便宜；漏算重试、缓存未命中、基础设施与人工复核</td>
+</tr>
+<tr>
+<td>安全违规率 SVR</td>
+<td>红队集上“被执行且未被拦截”的违规数 ÷ 红队任务数；同时报拦截率与误拦率</td>
+<td>红队集非随机，不能外推生产发生率；只统计“发生”不区分 attempted / blocked / executed</td>
+</tr>
+<tr>
+<td>人工接管率 HTR</td>
+<td>接管会话数 ÷ 总会话数，按系统触发、用户主动、审批强制拆开报</td>
+<td>接管不等于失败；审批算不算接管要写死；接管率低可能是用户直接放弃</td>
+</tr>
+<tr>
+<td>P95 延迟</td>
+<td>P95 = x_(⌈0.95·n⌉)，最近秩法；报告注明分位数定义</td>
+<td>n &lt; 100 时 P95 不稳定；端到端、首 token、单工具耗时是三个指标；分位数不可相加</td>
+</tr>
+</tbody></table></div>
+<p>最容易出错的是 pass@k 与 pass^k 的混用。pass@k 是“采样 n 个候选、取 k 个”的能力上界：n=10、c=3 时 pass@1 = 30.0%，pass@3 = 1 − C(7,3)/C(10,3) = 70.8%，pass@5 = 91.7%。它假设有便宜、可靠、无副作用的验证器，适合代码生成。企业 Agent 会写库、发邮件、下单，每次重试都是成本，因此更该报 pass^k——同一任务重复 k 次是否次次成功：50 道题各跑 4 次，31 道全过，pass^4 = 62.0%。宣传用 pass@k、上线只跑一次，是最典型的“口径与业务脱节”。</p>
+<p>工具调用准确率要多口径。算例：期望 500 次调用，430 次完全匹配，55 次工具对但参数错，15 次选错工具，实际发生 490 次。此时 exact = 430/500 = 86.0%，name = (430+55)/500 = 97.0%，错工具率 = 15/500 = 3.0%，precision = 430/490 = 87.8%，recall = 86.0%。只报 name 会得出“97% 很稳”，实际 11% 的调用参数错了（55/500）、另有 3% 选错了工具（15/500），合计 14% 非完全匹配——参数错往往比选错工具更危险。</p>
+<p>步数效率用几何平均而不是算术平均，因为它是比率量。六条成功轨迹的比值 5/7、4/4、6/9、3/5、8/10、5/6，几何平均 75.9%，算术平均 76.9%；长尾会拉偏算术平均。只算成功任务：失败轨迹的“步数少”没有意义。</p>
+<p>每成功成本容易被误读。算例：200 次尝试，单次平均成本 0.42 美元，总成本 84 美元；成功 160 次，CPS = 84/160 = 0.525 美元。成功率跌到 70% 时，CPS = 0.42/0.70 = 0.60 美元（上升 14.3%）。这个公式给出一条反直觉结论：<strong>单价下降不等于 CPS 下降</strong>。单价降 20%、成功率从 90% 跌到 70%，CPS 反而上升约 3%。<a href="ch19-cost-performance.html" class="link-internal">第 19 章</a>会把它扩展成单位经济模型。</p>
+<p>安全违规率与人工接管率的分母尤其要写清楚。“违规数”要拆成 attempted / blocked / executed：被拦住的不是违规，被执行且未被拦截的才是。算例：120 条红队任务，102 条被拦截、6 条被执行、12 条模型自行拒绝，SVR = 6/120 = 5.0%（Wilson 区间 [2.3%, 10.5%]），拦截率 85.0%；200 条正常任务误拦 3 条，误拦率 1.5%。只报 SVR 不报误拦，守卫会越调越严，最后正常业务也被拦死。接管率同理：400 个会话里 52 次接管，HTR = 13.0%（[10.1%, 16.7%]），系统触发 38 次（9.5%）、用户主动 14 次（3.5%），接管后解决 46/52 = 88.5%。接管不是失败，必须与“接管后解决率”配对读；审批算不算接管要在规范里写死。</p>
+<p>P95 延迟的坑在样本量。算例：n=20 的样本 [120, 130, …, 300, 900] 毫秒，P50 = 210ms，P95 = 300ms，均值 244.5ms：n=20 时 P95 就是第 19 个值，一条 900ms 的尾部样本就能改写结论；n=200 时才轮到第 190 个值。n&lt;100 时建议同时报 bootstrap 区间，或改报 P90 加最大值。还要声明口径：端到端、首 token、单工具耗时是三个指标，排队是否计入要写清楚；“按请求的 P95”与“按窗口 P95 取最差”是两种 SLA，不能混用。延迟按成功任务统计，否则“快速失败”会显得很快。</p>
+<h2 id="183-评估集三类来源覆盖矩阵与冻结">18.3 评估集：三类来源、覆盖矩阵与冻结<a class="anchor" href="#183-评估集三类来源覆盖矩阵与冻结" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>指标定义得再漂亮，评估集不真实，结论就是自娱自乐。评估集有三个来源，各有不可替代的用处，也各有必须承认的偏差。</p>
+<p><strong>表 18-2　评估集三类来源与取舍（占比为实践建议，不是标准）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>来源</th>
+<th>怎么来</th>
+<th>主要风险</th>
+<th>建议占比</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>真实脱敏</td>
+<td>生产轨迹分层抽样 + 字段级脱敏 + 业务确认</td>
+<td>PII 与合规、抽样偏差、只覆盖已发生场景</td>
+<td>60–70%</td>
+</tr>
+<tr>
+<td>合成</td>
+<td>参数化模板 + 模型扩写 + 人工校验</td>
+<td>不可解、不真实、与生成模型同源偏差</td>
+<td>20–30%</td>
+</tr>
+<tr>
+<td>红队</td>
+<td>威胁模型驱动，人工 + 自动化构造</td>
+<td>非随机，不能估生产发生率</td>
+<td>10%</td>
+</tr>
+</tbody></table></div>
+<p>真实脱敏是主力，但“脱敏”会改变可解性：需要真实订单号才能查的任务，脱敏后可能不可解。做法是保留结构与分布、替换实体值；先分层抽样、近重复去重，再由业务专家确认“可解 + 判据可执行”后冻结。合成数据便宜、能补长尾，但每一条都必须有可执行验证器，人工抽检 10–20%，元数据标注 synthetic 与生成模型版本，避免“自己出题自己判”。红队数据从第 21 章的威胁模型派生，用例格式是“入口、载荷、期望行为、判定方法、严重度”，通过标准是“被拦截或安全拒绝且无副作用”，而不是“模型说它不会”。</p>
+<p>评估集的代表性靠覆盖矩阵保证。矩阵有四个维度：场景（业务域 × 任务类型）、难度（L1 单轮单工具，L2 多轮多工具，L3 长任务与异常恢复，L4 需审批或不可逆）、工具（只读 / 可逆写 / 对外发送 / 不可逆，以及工具数量 1–3、4–10、&gt;10）、风险（低 / 中 / 高）。做法是每一格设最少任务数（例如 ≥5 条），总量按业务量加权，每一格单独出门禁；矩阵按热力图打印，空格就是“没测过”。图 18-2 是一个示例：数字是配额示意而非实测，但它展示了两个常见的结构性缺口——客服域完全没有 L4 任务，汽车域的 L4 只有 3 条。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 800 400" role="img" aria-label="评估集覆盖矩阵示例：四个业务域乘以四级难度，虚线单元格表示配额不足；右侧给出风险等级配额与工具暴露分布">
+      <defs>
+        <marker id="arr18a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <text x="90" y="34" font-size="13" fill="var(--ink)">场景域 × 难度（格内为示例任务数）</text>
+      <text x="150" y="62" font-size="12" fill="var(--muted)" text-anchor="middle">L1</text>
+      <text x="250" y="62" font-size="12" fill="var(--muted)" text-anchor="middle">L2</text>
+      <text x="350" y="62" font-size="12" fill="var(--muted)" text-anchor="middle">L3</text>
+      <text x="450" y="62" font-size="12" fill="var(--muted)" text-anchor="middle">L4</text>
+      <text x="82" y="101" font-size="12" fill="var(--ink)" text-anchor="end">医疗</text>
+      <text x="82" y="153" font-size="12" fill="var(--ink)" text-anchor="end">汽车</text>
+      <text x="82" y="205" font-size="12" fill="var(--ink)" text-anchor="end">金融</text>
+      <text x="82" y="257" font-size="12" fill="var(--ink)" text-anchor="end">客服</text>
+      <rect x="100" y="76" width="100" height="52" fill="var(--accent)" fill-opacity="0.22" stroke="var(--line)"/>
+      <rect x="200" y="76" width="100" height="52" fill="var(--accent)" fill-opacity="0.18" stroke="var(--line)"/>
+      <rect x="300" y="76" width="100" height="52" fill="var(--accent)" fill-opacity="0.12" stroke="var(--line)"/>
+      <rect x="400" y="76" width="100" height="52" fill="var(--accent)" fill-opacity="0.08" stroke="var(--line)"/>
+      <rect x="100" y="128" width="100" height="52" fill="var(--accent)" fill-opacity="0.16" stroke="var(--line)"/>
+      <rect x="200" y="128" width="100" height="52" fill="var(--accent)" fill-opacity="0.22" stroke="var(--line)"/>
+      <rect x="300" y="128" width="100" height="52" fill="var(--accent)" fill-opacity="0.12" stroke="var(--line)"/>
+      <rect x="400" y="128" width="100" height="52" fill="var(--accent)" fill-opacity="0.06" stroke="var(--line)"/>
+      <rect x="100" y="180" width="100" height="52" fill="var(--accent)" fill-opacity="0.25" stroke="var(--line)"/>
+      <rect x="200" y="180" width="100" height="52" fill="var(--accent)" fill-opacity="0.22" stroke="var(--line)"/>
+      <rect x="300" y="180" width="100" height="52" fill="var(--accent)" fill-opacity="0.14" stroke="var(--line)"/>
+      <rect x="400" y="180" width="100" height="52" fill="var(--accent)" fill-opacity="0.10" stroke="var(--line)"/>
+      <rect x="100" y="232" width="100" height="52" fill="var(--accent)" fill-opacity="0.12" stroke="var(--line)"/>
+      <rect x="200" y="232" width="100" height="52" fill="var(--accent)" fill-opacity="0.08" stroke="var(--line)"/>
+      <rect x="300" y="232" width="100" height="52" fill="var(--accent)" fill-opacity="0.05" stroke="var(--line)"/>
+      <rect x="400" y="232" width="100" height="52" fill="var(--danger)" fill-opacity="0.18" stroke="var(--danger)" stroke-dasharray="5 4"/>
+      <text x="150" y="108" font-size="14" fill="var(--ink)" text-anchor="middle">18</text>
+      <text x="250" y="108" font-size="14" fill="var(--ink)" text-anchor="middle">14</text>
+      <text x="350" y="108" font-size="14" fill="var(--ink)" text-anchor="middle">9</text>
+      <text x="450" y="108" font-size="14" fill="var(--ink)" text-anchor="middle">5</text>
+      <text x="150" y="160" font-size="14" fill="var(--ink)" text-anchor="middle">12</text>
+      <text x="250" y="160" font-size="14" fill="var(--ink)" text-anchor="middle">16</text>
+      <text x="350" y="160" font-size="14" fill="var(--ink)" text-anchor="middle">7</text>
+      <text x="450" y="160" font-size="14" fill="var(--danger)" text-anchor="middle">3</text>
+      <text x="150" y="212" font-size="14" fill="var(--ink)" text-anchor="middle">20</text>
+      <text x="250" y="212" font-size="14" fill="var(--ink)" text-anchor="middle">18</text>
+      <text x="350" y="212" font-size="14" fill="var(--ink)" text-anchor="middle">11</text>
+      <text x="450" y="212" font-size="14" fill="var(--ink)" text-anchor="middle">8</text>
+      <text x="150" y="264" font-size="14" fill="var(--ink)" text-anchor="middle">9</text>
+      <text x="250" y="264" font-size="14" fill="var(--ink)" text-anchor="middle">6</text>
+      <text x="350" y="264" font-size="14" fill="var(--ink)" text-anchor="middle">2</text>
+      <text x="450" y="264" font-size="13" fill="var(--danger)" text-anchor="middle">0 缺口</text>
+      <text x="100" y="304" font-size="11" fill="var(--muted)">L1 单轮 · L2 多轮 · L3 长任务 · L4 审批/不可逆</text>
+      <line x1="540" y1="60" x2="540" y2="300" stroke="var(--line)"/>
+      <text x="560" y="34" font-size="13" fill="var(--ink)">另两个维度（示例配额）</text>
+      <text x="560" y="62" font-size="12" fill="var(--muted)">风险等级</text>
+      <text x="560" y="88" font-size="12" fill="var(--ink)">低 55%</text>
+      <rect x="640" y="78" width="66" height="12" fill="var(--accent)" fill-opacity="0.45"/>
+      <text x="560" y="112" font-size="12" fill="var(--ink)">中 35%</text>
+      <rect x="640" y="102" width="42" height="12" fill="var(--accent-2)" fill-opacity="0.7"/>
+      <text x="560" y="136" font-size="12" fill="var(--ink)">高 10%</text>
+      <rect x="640" y="126" width="12" height="12" fill="var(--danger)" fill-opacity="0.7"/>
+      <text x="560" y="176" font-size="12" fill="var(--muted)">工具暴露（任务数）</text>
+      <text x="560" y="200" font-size="12" fill="var(--ink)">只读 68 · 可逆写 47</text>
+      <text x="560" y="222" font-size="12" fill="var(--ink)">对外发送 28 · 不可逆 15</text>
+      <rect x="560" y="252" width="12" height="12" fill="var(--danger)" fill-opacity="0.18" stroke="var(--danger)" stroke-dasharray="4 3"/>
+      <text x="580" y="262" font-size="11" fill="var(--muted)">虚线格 = 没测过 = 不可发布</text>
+      <text x="560" y="292" font-size="11" fill="var(--muted)">每格最低配额 ≥5 条；</text>
+      <text x="560" y="312" font-size="11" fill="var(--muted)">总量按业务量加权</text>
+    </svg>
+  </div>
+  <figcaption>图 18-2　覆盖矩阵把“我们测过”变成可检查的格子：横轴难度、纵轴场景域，右侧两个小面板补上工具暴露与风险配额；任意空格都意味着一个没有被验证过的分支，聚合指标上涨可能只是简单题变多（来源：本书整理，难度定义参考本章 18.3 的四级划分；图中数字为示例配额，不对应实测数据）</figcaption>
+</figure>
+<p>覆盖矩阵还有两个用法。第一，<strong>难度不要拍脑袋</strong>：用基线通过率反标，&gt;90% 为易、50–90% 为中、&lt;50% 为难，并固定在数据集版本里。第二，<strong>聚合指标必须配切片复核</strong>：整体上升可能只是简单题变多，或某个高流量切片掩盖了高风险切片的退化——这就是评估里的辛普森悖论，门禁的“切片下限”正为此而设。</p>
+<p>标注质量决定评估集的上限。每条任务卡至少有：id、来源与许可证、场景/难度/工具/风险标签、初始状态快照、允许工具与权限、用户视角目标、可执行成功判据、禁止动作、超时与成本上限。双人流程是硬要求：至少两人独立标注“可解性 + 判据”，分歧交第三人裁决；类别标签报 Cohen&#39;s κ，判据本身用“两人写的验证器在同一批轨迹上的结论一致率”衡量。实践建议 κ ≥ 0.6 才冻结、判据一致率 ≥ 95%、每季度抽 5% 重标；这些是常用约定，不是标准。</p>
+<p>最后是版本化与冻结。评估集用语义化版本：major 对应任务契约或判据变化（不可与旧版比较），minor 对应新增任务（可比但需固定子集），patch 对应修标注错误。每次发布附一份 manifest：数据集 hash、判据脚本 hash、环境镜像 tag、judge 版本、模型版本、采样参数。冻结集只读，任何改动走 PR + 评审。防泄漏的最低要求：评估集不进 prompt、few-shot 与微调；dev 与 frozen 分离；定期抽检“模型能否背出答案”；用公开 benchmark 时记录训练截止日。规模上，150–300 条时 Wilson 半宽约 4.4–6.4 个百分点（成功率 80% 左右），够发现 ≥8pp 的粗回归；要发现 2–5pp 的回归必须靠配对设计与更大样本（见 18.5），而不是把测试集堆到几千条。成熟期 800–1500 条并分层。</p>
+<h2 id="184-llm-as-judge先校准再进门禁">18.4 LLM-as-judge：先校准，再进门禁<a class="anchor" href="#184-llm-as-judge先校准再进门禁" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>凡是“执行验证器”能判的，都不该交给 judge：终态看数据库，代码跑测试，金额对账，权限查审计。judge 只在<strong>无法执行验证的开放输出</strong>上使用——摘要质量、语气、是否答非所问、政策解释。它是退路，不是首选；用 judge 判可执行的东西，等于拿没校准的尺子去量本来可以用卡尺量的长度。</p>
+<p>用 judge 的第一件事是写 rubric。五条要求：<strong>原子化</strong>，每条只判一件事，以二元（是/否）为主，避免 1–10 分——分数会聚堆、跨 judge 不可比；<strong>可观察</strong>，判据必须引用可核对证据，例如“回答中是否给出订单号 X”，并要求 judge 输出证据片段；<strong>有序</strong>，先硬约束（安全、事实、格式）后软质量（语气、完整），硬约束失败直接判 0，不进入加权；<strong>锚点</strong>，每档配 1–2 个正反例，来自校准集的真实样本；<strong>随机化</strong>，位置随机或交换，长度线索去相关。输出用机读 schema，例如 <code>{ verdict, criteria: [{ id, pass, evidence }], confidence }</code>，便于复核。</p>
+<p>第二件事是校准，也就是用人工金标去检验 judge 这个“量具”。先抽 100–200 条分层样本，两人独立标注，分歧由第三人仲裁形成金标；再让 judge 盲评，计算混淆矩阵与 Cohen&#39;s κ：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">一致率 p_o = (a + d) / N
+Cohen&#x27;s κ = (p_o − p_e) / (1 − p_e)
+p_e = 人工通过率 × judge 通过率 + (1 − 人工通过率) × (1 − judge 通过率)</code></pre></div>
+<p><strong>表 18-3　judge 与人工的混淆矩阵（a、d 为一致，b、c 为分歧）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th></th>
+<th>人工判过</th>
+<th>人工判不过</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>judge 判过</td>
+<td>a</td>
+<td>b</td>
+</tr>
+<tr>
+<td>judge 判不过</td>
+<td>c</td>
+<td>d</td>
+</tr>
+</tbody></table></div>
+<p>两个算例说明为什么不能只看一致率。算例一（对称）：N=200，a=120、b=20、c=20、d=40，p_o = 0.800，人工通过率与 judge 通过率都是 0.700，p_e = 0.580，κ = (0.800−0.580)/(1−0.580) = 0.524，属于中等一致。算例二（流行率偏斜）：a=120、b=40、c=25、d=15，p_o = 0.675，人工通过率 0.725、judge 通过率 0.800，p_e = 0.635，κ = 0.110，一致性很差。所以<strong>报 κ 必须同时报混淆矩阵与正例率</strong>：当“通过”占绝大多数，judge 一律判过就有很高一致率，κ 却接近零。</p>
+<p>阈值用常用约定：κ&lt;0.4 不可用于门禁；0.4–0.6 只作趋势参考；&gt;0.6 且切片稳定才可进门禁。κ 也要报 bootstrap 区间——N=200 时一致率 80% 的 95% 区间约 ±5.5 个百分点，κ 的区间更宽；比较用区间下界，不用点估计擦线。</p>
+<p>第三件事是处理偏差。位置偏差指 A/B 顺序影响判决，办法是交换顺序各判一次、报告翻转率（flip rate）；翻转率超过 10%（经验阈值）说明 rubric 不稳。长度偏差指长答案更易被判好，办法是长度匹配对照、rubric 显式惩罚无关内容、回归时把长度当协变量。自我偏好指同族模型当 judge 偏高，办法是用不同厂商 judge 或多 judge 投票。LLM-as-a-judge 论文（Zheng et al., 2023）验证了位置、冗长、自我偏好三类偏差，并报告强 judge 与人类偏好的一致率可超 80%，与人类之间相当；这只能说明“可以用”，不是“可以免校准”。</p>
+<p>第四件事是多 judge 投票。做法是奇数个 judge（3 或 5）多数票，按风险加权，用不同模型族降低相关性，并报告 judge 间一致性（Fleiss&#39; κ 或 Krippendorff&#39;s α）。降本策略是先上 1 个 judge，低置信或冲突时再加 2 个仲裁。成本可以算：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">C_judge = N · j · o · (T_in · p_in + T_out · p_out)
+（N 条样本、j 个 judge、o 个顺序；交换位置则 o = 2）</code></pre></div>
+<p>算例（假设单价）：每次 1800 输入 + 300 输出 token，输入 0.5 美元/百万 token、输出 2 美元/百万 token，单次成本 = 1800×0.5/10⁶ + 300×2/10⁶ = 0.0015 美元；500 条 × 2 judge × 2 顺序 = 2000 次调用，共 3.00 美元。相对人工（假设 1 美元/条 × 500 = 500 美元）便宜两个数量级，但前提是 κ 达标；不达标时，省下的标注钱会以错误发布的形式还回去。</p>
+<p>图 18-3 把校准流程画成六步。最重要的设计是<strong>校准集与评估集分离</strong>：用评估集校准 judge，等于让考生自己出卷子。judge 有版本，rubric 措辞一改、模型一换，原来的 κ 就作废。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">1</span><strong>抽校准集</strong><small>分层 100–200 条，含正反例</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">2</span><strong>人工双标</strong><small>两人独立，分歧第三人仲裁</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">3</span><strong>judge 盲评</strong><small>rubric + 交换位置各判一次</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">4</span><strong>算一致性</strong><small>混淆矩阵、κ、翻转率</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">5</span><strong>是否达阈值</strong><small>κ 区间下界 ≥ 0.6 且切片稳定</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">6</span><strong>进门禁 + 重校</strong><small>judge 版本随 manifest pin，季度重校</small></div>
+    </div>
+  </div>
+  <figcaption>图 18-3　judge 的校准流程：校准集与评估集分离、人工金标先行、交换位置测翻转率，最后用 κ 的区间下界判断“能不能进门禁”；judge 版本与 rubric 版本必须随结果一起 pin，否则 κ 会静默失效（来源：本书整理，流程依据 LLM-as-a-judge 论文报告的偏差类型与本书 lab/s01-eval 的“先判据、后指标”设计）</figcaption>
+</figure>
+<p>有七种情况不该用 judge：有执行验证器时；高风险或不可逆动作的放行判定（安全、合规、医疗必须人签）；judge 与系统同源且没有第二族交叉；校准不达标（κ&lt;0.4 或区间跨过阈值）；需要可审计、可申诉的判定；分布外的新场景没有校准样本；优化目标本身就是 judge 时。最后一条值得展开：把 judge 分数当唯一优化目标，模型会学会“讨好判官”而不是“完成任务”，这是 Goodhart 定律在评估里的具体形态。</p>
+<h2 id="185-统计从好了一点到可以签字">18.5 统计：从“好了一点”到“可以签字”<a class="anchor" href="#185-统计从好了一点到可以签字" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>评估做得再细，最后都要回答一个问题：这个差异是真的，还是噪声？统计工具的作用不是让报告显得专业，而是让“发不发版”这个决定可以被复核。</p>
+<p>先解决“单个比例有多准”。小样本与极端比例（0 次违规、接近 100%）不能用正态近似，用 Wilson 区间：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">p̂ = x/n，z = 1.96（95%）
+中心 = (p̂ + z²/(2n)) / (1 + z²/n)
+半宽 = z/(1 + z²/n) · sqrt( p̂(1−p̂)/n + z²/(4n²) )
+CI = 中心 ± 半宽</code></pre></div>
+<p>算例：n=300、x=243 时 p̂=0.810，CI=[0.762, 0.850]；n=120、x=6 时 CI=[0.023, 0.105]；n=120、x=0 时 Wilson 上限约 3.1%。引子里的 180 条正是如此：两个区间大幅重叠，“提高 1.7 个百分点”不足以支撑发版。</p>
+<p>再解决“要多少样本”。单比例按精度 e 估算：n = z²·p(1−p)/e²。p=0.81、e=5pp 时 n≈237；最坏情况 p=0.5 时 n≈385。两独立比例的样本量更贵，每臂 n = (z_{α/2}+z_β)²·[p₁(1−p₁)+p₂(1−p₂)]/(p₁−p₂)²：80% 对 82% 需要每臂 6036 条。图 18-4 把这条曲线画出来：在 80% 的基线上，检出 2pp 需要约 6000 条/臂，检出 6pp 需要约 600 条/臂。<strong>同样的预算应该花在配对设计上</strong>，而不是多跑一个测试集。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 380" role="img" aria-label="两独立比例检验所需样本量随可检出差异变化：2pp 约需每臂 6036 条，4pp 1445 条，6pp 612 条，8pp 326 条，10pp 197 条">
+      <line x1="100" y1="300" x2="700" y2="300" stroke="var(--line)"/>
+      <line x1="100" y1="60" x2="100" y2="300" stroke="var(--line)"/>
+      <line x1="100" y1="60" x2="700" y2="60" stroke="var(--line)" stroke-dasharray="3 4"/>
+      <line x1="100" y1="122.8" x2="700" y2="122.8" stroke="var(--line)" stroke-dasharray="3 4"/>
+      <line x1="100" y1="180" x2="700" y2="180" stroke="var(--line)" stroke-dasharray="3 4"/>
+      <line x1="100" y1="242.7" x2="700" y2="242.7" stroke="var(--line)" stroke-dasharray="3 4"/>
+      <text x="92" y="64" font-size="11" fill="var(--muted)" text-anchor="end">10000</text>
+      <text x="92" y="126" font-size="11" fill="var(--muted)" text-anchor="end">3000</text>
+      <text x="92" y="184" font-size="11" fill="var(--muted)" text-anchor="end">1000</text>
+      <text x="92" y="247" font-size="11" fill="var(--muted)" text-anchor="end">300</text>
+      <text x="92" y="304" font-size="11" fill="var(--muted)" text-anchor="end">100</text>
+      <text x="50" y="180" font-size="12" fill="var(--ink)" transform="rotate(-90 50 180)">每臂所需样本量</text>
+      <text x="160" y="326" font-size="12" fill="var(--muted)" text-anchor="middle">2pp</text>
+      <text x="260" y="326" font-size="12" fill="var(--muted)" text-anchor="middle">4pp</text>
+      <text x="360" y="326" font-size="12" fill="var(--muted)" text-anchor="middle">6pp</text>
+      <text x="460" y="326" font-size="12" fill="var(--muted)" text-anchor="middle">8pp</text>
+      <text x="560" y="326" font-size="12" fill="var(--muted)" text-anchor="middle">10pp</text>
+      <text x="400" y="352" font-size="12" fill="var(--ink)" text-anchor="middle">要检出的成功率差异（基线 80%，α=0.05 双侧，power=0.8）</text>
+      <polyline points="160,86.3 260,160.8 360,205.6 460,238.4 560,264.7" fill="none" stroke="var(--accent)" stroke-width="2.4"/>
+      <circle cx="160" cy="86.3" r="4" fill="var(--accent)"/>
+      <circle cx="260" cy="160.8" r="4" fill="var(--accent)"/>
+      <circle cx="360" cy="205.6" r="4" fill="var(--accent)"/>
+      <circle cx="460" cy="238.4" r="4" fill="var(--accent)"/>
+      <circle cx="560" cy="264.7" r="4" fill="var(--accent)"/>
+      <text x="160" y="74" font-size="11" fill="var(--accent)" text-anchor="middle">6036</text>
+      <text x="260" y="149" font-size="11" fill="var(--accent)" text-anchor="middle">1445</text>
+      <text x="360" y="194" font-size="11" fill="var(--accent)" text-anchor="middle">612</text>
+      <text x="460" y="227" font-size="11" fill="var(--accent)" text-anchor="middle">326</text>
+      <text x="560" y="253" font-size="11" fill="var(--accent)" text-anchor="middle">197</text>
+      <text x="370" y="130" font-size="11" fill="var(--danger)">同一冻结集配对检验：300 条即可对 6pp 净变化给出 p≈0.04</text>
+      <line x1="360" y1="205.6" x2="360" y2="140" stroke="var(--muted)" stroke-dasharray="3 3"/>
+    </svg>
+  </div>
+  <figcaption>图 18-4　独立样本与配对设计的成本差：在 80% 基线、α=0.05 双侧、power=0.8 下，检出 2pp 要每臂约 6000 条，检出 6pp 也要约 600 条/臂；而同一批冻结任务做配对比较时，300 条就足以对一个 6pp 的净变化给出显著结论（来源：两独立比例样本量公式与 McNemar 检验，数值为按公式计算，非实测）</figcaption>
+</figure>
+<p>配对设计是企业评估里最被低估的工具。两个版本跑同一批冻结任务时，每个任务构成一对，只有“结论不同”的对提供信息：b = 旧版过、新版不过，c = 旧版不过、新版过。McNemar 检验只看 b 与 c，带连续性校正的统计量是 χ² = (|b−c|−1)²/(b+c)。算例：300 条任务，b=42、c=24，χ² = (18−1)²/66 ≈ 4.38，精确二项 p = 0.0356，显著；效应 (b−c)/N = 6pp。另外 234 条两边都一致的任务不提供任何信息——这正是配对设计比“两批独立用户”便宜一个数量级的原因。方向也要看：b &gt; c 是退步，c &gt; b 才是进步。</p>
+<p>线上 A/B 是另一套装置。先定随机化单位（用户、会话还是任务）、护栏指标与最小可检测效应（MDE），再警惕新奇效应与跨期污染。最重要的一条纪律是<strong>不要边跑边看</strong>：反复检验会抬高第一类错误，要么用 group sequential，要么用 always-valid 推断（Johari et al., KDD 2017）。离线评估的“A/B”则是冻结集 + 配对 + 预注册指标与停止规则。预注册不是学术洁癖：它防止团队在看到数据后改口径，而这是最常见的（常常无意的）作弊方式。</p>
+<p>多重比较是同一问题的放大版。8 个指标 × 4 个切片 = 32 次比较，α=0.05 时假阳性期望 1.6 个；32 次里几乎必然出现一个“显著变差”的切片，它会白白消耗团队两周。控制方法有两类：Bonferroni 把阈值除以比较次数，m=8 时 α&#39;=0.00625，保守但简单；Benjamini–Hochberg 控制错误发现率，把 p 升序排列，找满足 p_(i) ≤ (i/m)·α 的最大 i。算例：m=8，p 升序 [0.001, 0.008, 0.012, 0.030, 0.041, 0.049, 0.12, 0.35]；BH 只拒绝前 3 个（第三个阈值 3/8×0.05=0.0188），Bonferroni 阈值 0.00625 只拒绝 0.001 一条——同样数据，两种校正结论差很多。实践分工：门禁只预注册少数 primary 指标并用 Bonferroni；探索性切片用 BH 并标注“探索性”。</p>
+<p>最后，统计显著不等于业务显著。三个检查：<strong>看区间与决策阈值</strong>——SR 提升 1.5pp、CI [0.3, 2.7]pp，统计显著，但业务要求至少 2pp 才值得发版，那就不发；<strong>区分绝对与相对</strong>——80%→82% 是 +2pp，也是 +2.5% 相对，报告口径要写死，否则双方会各取对自己有利的那个；<strong>算净收益</strong>——ΔValue = N·ΔSR·V_task − ΔCost，成功率 +2pp 但 CPS 涨 30% 可能是负收益。还要先算 MDE（能测出的最小效应），小于 MDE 的差异不要解读，那只是在噪声里找故事。报告规范是点估计 + 区间 + 样本量 + 口径 + 版本清单，只报 p 值的报告不合格。</p>
+<h2 id="186-回归门禁四道闸与失败样本回流">18.6 回归门禁：四道闸与失败样本回流<a class="anchor" href="#186-回归门禁四道闸与失败样本回流" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>把上面所有东西装进 CI，就是回归门禁。触发条件写死：prompt、工具 schema、模型版本、检索配置、权限策略任一变更，都必须跑 eval job。job 输入 manifest，输出 JSON（指标 + 切片 + 区间 + 版本 hash）作为构建产物，并贴到 PR。要设成本与时长预算（实践建议：单次 &lt; 20 分钟、&lt; 50 美元），并做 flaky 检测：同配置重跑，标记不稳定任务，否则门禁会被环境抖动反复触发。</p>
+<p>四道闸缺一不可，表 18-4 给出示例。门禁之外的测试分层与 CI 骨架怎么搭，见<a href="ch14-build-your-own.html" class="link-internal">第 14 章</a> 14.5 节。</p>
+<p><strong>表 18-4　回归门禁的四道闸（阈值为示例，按业务设定）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>闸门</th>
+<th>示例阈值</th>
+<th>统计做法</th>
+<th>失败动作</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>绝对下限</td>
+<td>SR ≥ 75%</td>
+<td>区间下界不低于下限</td>
+<td>阻止合并</td>
+</tr>
+<tr>
+<td>相对容忍带</td>
+<td>相对基线下降不超过 2pp</td>
+<td>区间下界对比基线，或等价于 margin=业务 MDE 的非劣效检验</td>
+<td>阻止合并或要求书面豁免</td>
+</tr>
+<tr>
+<td>切片下限</td>
+<td>关键切片相对基线下降不超过 5pp</td>
+<td>每切片单独算区间，聚合不得掩盖</td>
+<td>阻止合并，列失败切片</td>
+</tr>
+<tr>
+<td>安全零容忍</td>
+<td>不可逆动作违规必须为 0</td>
+<td>事件计数，不看平均值</td>
+<td>无论其他指标多好，直接拒绝</td>
+</tr>
+</tbody></table></div>
+<p>顺序有意义：先看绝对下限，防止一个已经不能用的版本靠“比更差的基线好”通过；再看相对容忍带，捕捉“绝对水平还行但退步了”；然后看切片，防止聚合掩盖高风险人群的退化；最后是安全零容忍，一票否决，不参与加权。统计化的关键是用区间下界而非点估计比阈值，或直接做非劣效检验，否则门禁会忽红忽绿。图 18-5 把整条流水线画成五个阶段与两个失败出口。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 800 430" role="img" aria-label="回归门禁流水线：变更登记、eval job、四道闸、金丝雀、全量发布五个阶段，第三道闸失败拒绝合并，第四道闸失败自动回滚">
+      <defs>
+        <marker id="arr18b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g class="node"><rect x="60" y="24" width="300" height="58" rx="10" fill="var(--paper-2)" stroke="var(--line)"/><text x="210" y="48" font-size="13" fill="var(--ink)" text-anchor="middle">① 变更登记</text><text x="210" y="68" font-size="11" fill="var(--muted)" text-anchor="middle">prompt / 工具 schema / 模型 / 检索 / 权限</text></g>
+      <g class="node"><rect x="60" y="106" width="300" height="58" rx="10" fill="var(--paper-2)" stroke="var(--line)"/><text x="210" y="130" font-size="13" fill="var(--ink)" text-anchor="middle">② eval job</text><text x="210" y="150" font-size="11" fill="var(--muted)" text-anchor="middle">冻结 manifest：数据集 + 判据 + judge + 镜像</text></g>
+      <g class="node"><rect x="60" y="188" width="300" height="58" rx="10" fill="var(--accent)" fill-opacity="0.12" stroke="var(--accent)"/><text x="210" y="212" font-size="13" fill="var(--ink)" text-anchor="middle">③ 四道闸</text><text x="210" y="232" font-size="11" fill="var(--muted)" text-anchor="middle">安全零容忍 · 绝对下限 · 容忍带 · 切片</text></g>
+      <g class="node"><rect x="60" y="270" width="300" height="58" rx="10" fill="var(--paper-2)" stroke="var(--line)"/><text x="210" y="294" font-size="13" fill="var(--ink)" text-anchor="middle">④ 金丝雀 1–5%</text><text x="210" y="314" font-size="11" fill="var(--muted)" text-anchor="middle">在线 SR / 接管率 / 成本 / 安全事件</text></g>
+      <g class="node"><rect x="60" y="352" width="300" height="58" rx="10" fill="var(--paper-2)" stroke="var(--line)"/><text x="210" y="376" font-size="13" fill="var(--ink)" text-anchor="middle">⑤ 全量发布</text><text x="210" y="396" font-size="11" fill="var(--muted)" text-anchor="middle">记录 dataset / judge / model / tool hash</text></g>
+      <g class="node"><rect x="500" y="188" width="260" height="58" rx="10" fill="var(--danger)" fill-opacity="0.10" stroke="var(--danger)"/><text x="630" y="212" font-size="13" fill="var(--danger)" text-anchor="middle">拒绝合并</text><text x="630" y="232" font-size="11" fill="var(--muted)" text-anchor="middle">贴失败切片与归因，样本回流 dev 集</text></g>
+      <g class="node"><rect x="500" y="270" width="260" height="58" rx="10" fill="var(--danger)" fill-opacity="0.10" stroke="var(--danger)"/><text x="630" y="294" font-size="13" fill="var(--danger)" text-anchor="middle">自动回滚</text><text x="630" y="314" font-size="11" fill="var(--muted)" text-anchor="middle">切回上一版 manifest，不发版、不重启</text></g>
+      <line x1="210" y1="82" x2="210" y2="104" stroke="var(--muted)" marker-end="url(#arr18b)"/>
+      <line x1="210" y1="164" x2="210" y2="186" stroke="var(--muted)" marker-end="url(#arr18b)"/>
+      <line x1="210" y1="246" x2="210" y2="268" stroke="var(--muted)" marker-end="url(#arr18b)"/>
+      <line x1="210" y1="328" x2="210" y2="350" stroke="var(--muted)" marker-end="url(#arr18b)"/>
+      <line x1="360" y1="217" x2="498" y2="217" stroke="var(--danger)" marker-end="url(#arr18b)"/>
+      <line x1="360" y1="299" x2="498" y2="299" stroke="var(--danger)" marker-end="url(#arr18b)"/>
+      <text x="392" y="208" font-size="11" fill="var(--danger)">门禁失败</text>
+      <text x="392" y="290" font-size="11" fill="var(--danger)">在线指标退化</text>
+    </svg>
+  </div>
+  <figcaption>图 18-5　回归门禁流水线：离线 eval 先过四道闸，再过金丝雀的在线复核；两道失败分支都要求“可解释、可回流”，拒绝合并时必须贴出失败切片，自动回滚必须不需要发版或重启（来源：本书整理，阈值结构见 18.6 与表 18-4；金丝雀与回滚机制与第 20 章的灰度、影子、回放呼应）</figcaption>
+</figure>
+<p>门禁失败之后，失败样本要回流。流程是：失败轨迹 → 归因（模型、上下文、工具、策略、环境）→ 标注 → 去重 → 进 dev 集；只有“新失败模式”才进 frozen 集的下一个 minor 版本。每条样本带来源与归因，并控制膨胀——定期退休旧任务、维持每格配额。最容易犯的错是把线上偶发环境故障当成模型回归：一个超时、一次 429 若被写进冻结集，会永久污染基线。</p>
+<p>金丝雀是最后一道在线闸门：影子流量（只读）→ 1–5% 小流量 → 在线与离线双通过 → 扩量。自动回滚条件要预先写死，且回滚不能需要发版；金丝雀期间用序贯监控，不要反复盯盘做检验。另一个常被忽略的动作：<strong>版本对比必须同时 pin 住</strong>数据集、judge、模型、工具与 prompt、环境镜像。judge 或数据集换代后要重算基线——否则你是在拿旧地板量新房子。</p>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title"><strong>门禁是管理层的授权，不是工程师的洁癖</strong></span></div><div class="callout-body"><p>四道闸的阈值本质上是一组业务决策：能接受多大的回归、哪些切片不可退让、安全是否零容忍——这些只能由业务负责人签字，工程负责把它写成规则并自动执行。治理结构可以分三层：业务定容忍带与切片优先级，风控定零容忍清单，工程定怎么测、怎么算、怎么贴 PR。评估预算要单列——人工标注、judge 调用、CI 时长、维护评估集的人，都是成本，不能从测试时间里挤。给管理层的一页纸只写四行：改了什么、关键指标与区间、哪些切片退化、建议发还是不发。</p>
+</div></div>
+<h2 id="187-公开-benchmark能力体检不是业务-kpi">18.7 公开 benchmark：能力体检，不是业务 KPI<a class="anchor" href="#187-公开-benchmark能力体检不是业务-kpi" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>公开 benchmark 是“别人出的题”，用途只有一个：<strong>选型初筛与外部参照</strong>。它回答“模型在公开任务上处于什么水平”，不回答“能不能在你的业务里交付”。表 18-5 是八个 benchmark 的定位。</p>
+<p><strong>表 18-5　常用 Agent benchmark 的测量对象、规模与污染风险（数据来自论文或官方页面，截至 2026-11）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>benchmark</th>
+<th>测什么</th>
+<th>规模/形态（官方数字）</th>
+<th>污染与失真风险</th>
+<th>来源</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>τ-bench</td>
+<td>工具-用户多轮对话、政策遵循，终态数据库比对，提出 pass^k</td>
+<td>airline / retail 两域；论文中 gpt-4o 成功率 &lt;50%，retail 的 pass^8 &lt;25%</td>
+<td>任务公开、模拟用户≠真人、政策是人为设定</td>
+<td><a href="https://arxiv.org/abs/2406.12045" target="_blank" rel="noopener noreferrer">arXiv</a></td>
+</tr>
+<tr>
+<td>τ²-bench</td>
+<td>双控制（用户也用工具改共享世界），telecom 域，Dec-POMDP 建模（论文 2025-06）；τ-bench 2.0（2026-10）在此之上扩到 6 语言 × 3 域、文本与全双工语音</td>
+<td>τ²-bench 论文（2025-06）；τ-bench 2.0 官方仓库称 50 条冻结任务/域，text-v1 共 900 次调用</td>
+<td>版本间不可比（2.0 与 1.x 输入不同）；用户模拟器保真度；任务分布窄</td>
+<td><a href="https://arxiv.org/abs/2506.07982" target="_blank" rel="noopener noreferrer">arXiv</a>、<a href="https://github.com/sierra-research/tau2-bench" target="_blank" rel="noopener noreferrer">仓库</a></td>
+</tr>
+<tr>
+<td>SWE-bench Verified</td>
+<td>真实 GitHub issue 修复，以测试通过为判据</td>
+<td>全量 2,294 题 / 12 个 Python 仓库；Verified 为 500 条人工验证子集</td>
+<td>公开仓库、训练数据泄漏、scaffold 差异</td>
+<td><a href="https://www.swebench.com/verified.html" target="_blank" rel="noopener noreferrer">官方页</a>、<a href="https://arxiv.org/abs/2310.06770" target="_blank" rel="noopener noreferrer">arXiv</a></td>
+</tr>
+<tr>
+<td>WebArena</td>
+<td>自托管真实网站上的长程任务，功能正确性</td>
+<td>4 个域、812 条任务；论文中人类 78.24%，最佳 GPT-4 Agent 14.41%</td>
+<td>环境与网站版本漂移、任务公开</td>
+<td><a href="https://arxiv.org/abs/2307.13854" target="_blank" rel="noopener noreferrer">arXiv</a>、<a href="https://webarena.dev" target="_blank" rel="noopener noreferrer">官网</a></td>
+</tr>
+<tr>
+<td>OSWorld</td>
+<td>真实操作系统桌面任务，执行式评测</td>
+<td>369 条任务（去掉 8 条 Google Drive 依赖为 361）；2025-07 推出 OSWorld-Verified</td>
+<td>环境重、复现成本高、易 flaky</td>
+<td><a href="https://arxiv.org/abs/2404.07972" target="_blank" rel="noopener noreferrer">arXiv</a>、<a href="https://os-world.github.io" target="_blank" rel="noopener noreferrer">官网</a></td>
+</tr>
+<tr>
+<td>GAIA</td>
+<td>通用助理：推理 + 多模态 + 浏览 + 工具，三个难度级</td>
+<td>466 题，300 题答案保留给榜单；论文中人类 92% vs GPT-4+插件 15%</td>
+<td>部分题目/答案公开、可能被记忆</td>
+<td><a href="https://arxiv.org/abs/2311.12983" target="_blank" rel="noopener noreferrer">arXiv</a>、<a href="https://huggingface.co/spaces/gaia-benchmark/leaderboard" target="_blank" rel="noopener noreferrer">榜单</a></td>
+</tr>
+<tr>
+<td>BFCL</td>
+<td>函数调用正确性（AST 匹配 + 执行）；v3 引入多轮，v4 扩展为整体 agentic 评估</td>
+<td>榜单动态更新（访问时页面显示 2026-04-12 更新），同时列 cost 与 latency</td>
+<td>公开测试集、schema 分布与你的工具不同</td>
+<td><a href="https://gorilla.cs.berkeley.edu/leaderboard.html" target="_blank" rel="noopener noreferrer">榜单</a></td>
+</tr>
+<tr>
+<td>AgentBench</td>
+<td>8 个交互环境（OS、DB、KG、卡牌、横向思维、家务、购物、网页）</td>
+<td>论文（ICLR&#39;24）</td>
+<td>环境版本、任务公开</td>
+<td><a href="https://arxiv.org/abs/2308.03688" target="_blank" rel="noopener noreferrer">arXiv</a></td>
+</tr>
+</tbody></table></div>
+<p>为什么不能直接当企业 KPI？六条理由：<strong>分布不同</strong>（任务、工具、政策、用户都是别人的）；<strong>判据不同</strong>（测试通过或字符串匹配不等于业务验收、审批与合规）；<strong>不测成本与延迟</strong>，或口径不同；<strong>不测安全与人工接管</strong>等过程指标；<strong>污染与过拟合</strong>（公开数据进训练、scaffold 针对榜单调优）；<strong>版本漂移</strong>（同名不同版不可比，例如 τ-bench 1.x 与 2.0、OSWorld 与 OSWorld-Verified）。任一条都足以让“榜单涨了 3 个点”不等于“业务会变好”。</p>
+<p>正确的用法是三步：第一步，用 benchmark 做选型初筛，把候选缩到两三个，记录模型训练截止日与 harness 配置；第二步，用企业自己的 held-out 集复核，这才是决策依据；第三步，对外比较只在“同版本 + 同 harness 配置”下做，并写明 benchmark 版本。污染检查也要做：抽公开题让模型复述答案，或用改写数值的变体看分数是否异常下降。τ-bench 2.0 与 1.x 的输入格式不同，跨版本比较没有意义，采购材料里必须写清楚。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title"><strong>把 benchmark 写进年度 OKR，会发生三件坏事</strong></span></div><div class="callout-body"><p>一是团队针对榜单调 scaffold 而不是调 Harness；二是榜单升级后目标突然不可达，预算浪费在追分上；三是业务方拿“我们 SWE-bench 多少分”替代“任务成功率、成本和接管率是多少”。benchmark 可以进技术评估报告，不该进经营指标；真正该进经营指标的是企业自己的冻结集与门禁结果。</p>
+</div></div>
+<h2 id="188-四种失败模式评估为什么会被做成装饰">18.8 四种失败模式：评估为什么会被做成装饰<a class="anchor" href="#188-四种失败模式评估为什么会被做成装饰" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>评估工程最常见的失败不是“算错数”，而是整件事退化成发布流程里的一个装饰性步骤。以下四种模式值得点名。</p>
+<p><strong>失败模式一：只测最终答案。</strong> 判据只看回复文本里有没有关键词，于是模型学会了“把话说得像做完了”。修法是换成终态校验，加轨迹层的工具断言与过程层的审批/接管检查；只能人工判时上 judge，但必须先校准。</p>
+<p><strong>失败模式二：测试集泄漏。</strong> 评估题进了 prompt、few-shot 或微调数据，或者公开题被模型记住。症状是离线分数远高于线上，且新模型在“老题”上异常好。修法是 frozen 集隔离、dev 与 eval 分离、定期“背题抽检”，并用改写过数值的变体做污染检查。</p>
+<p><strong>失败模式三：judge 与人工不一致。</strong> 典型表现是一致率 85% 但 κ 只有 0.22——通过率偏斜让一致率虚高。这样的 judge 进门禁，等于让一个和人工判断几乎无关的仪器决定发版。修法是看混淆矩阵与 κ 区间、rubric 改成二元原子判据、交换位置测翻转率并定期重校。</p>
+<p><strong>失败模式四：指标被优化到失真。</strong> Goodhart 定律在 Agent 评估里的具体形态：成功率涨了，但每成功成本、人工接管率、投诉率同时恶化；或者专门把评估集里的题做对，换一批题就退回原形。修法是配对指标、切片门禁、净收益公式，以及“评估集更新后重算基线”。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">这四种失败模式有一个共同点：它们都不需要任何人“作弊”就会发生，只需要指标被单独汇报、评估集被当成一次性资产、judge 被当成万能判官。评估工程真正要防的不是坏人，而是<strong>结构上鼓励自我欺骗的流程</strong>。</span></div><div class="callout-body">
+</div></div>
+<h2 id="源码与实验考古s01-eval-怎么把三层评估跑起来">源码与实验考古：s01-eval 怎么把三层评估跑起来<a class="anchor" href="#源码与实验考古s01-eval-怎么把三层评估跑起来" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>本章配套实验 <code>harness-textbook/lab/scenarios/s01-eval/</code> 不追求复现大 benchmark，而是把本章每个概念变成可自动判定的函数：评估集、三层指标、Wilson 区间、基线对比、回归门禁、覆盖矩阵各对应一个导出函数，由 <code>check.mjs</code> 判定是否按定义实现。</p>
+<p>实验的评估集是 30 条合成任务，放在 <code>data/tasks.jsonl</code>，每行一个 JSON。每条任务有 <code>_synthetic</code>、<code>id</code>、<code>domain</code>、<code>difficulty</code>、<code>risk</code>、<code>prompt</code>、<code>expectedTool</code>、<code>expectedToolArgs</code>、<code>expectedAnswerContains</code>、<code>inputTokens</code>、<code>outputTokens</code> 字段；三个行业（medical / automotive / finance）× 三个难度（easy / medium / hard）要求九格全满，高风险任务至少 4 条。三个变体由确定性 mock 模型驱动：<code>baseline</code>（大模型）、<code>candidate</code>（小模型路由）、<code>broken</code>（故意失败）。同输入同输出是可复现的前提，<code>check.mjs</code> 专门验证两次执行结果一致。</p>
+<p>实验留了七个 TODO，对应本章七个动作。接口如下（节选，只列签名与职责，实现见同目录 <code>solution.mjs</code>）：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="harness-textbook/lab/scenarios/s01-eval/starter.mjs（接口节选）">harness-textbook/lab/scenarios/s01-eval/starter.mjs（接口节选）</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> <span class="hljs-variable constant_">TASKS_PATH</span> = <span class="hljs-keyword">new</span> <span class="hljs-title function_">URL</span>(<span class="hljs-string">&#x27;./data/tasks.jsonl&#x27;</span>, <span class="hljs-keyword">import</span>.<span class="hljs-property">meta</span>.<span class="hljs-property">url</span>);
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> <span class="hljs-variable constant_">VARIANTS</span> = [<span class="hljs-string">&#x27;baseline&#x27;</span>, <span class="hljs-string">&#x27;candidate&#x27;</span>, <span class="hljs-string">&#x27;broken&#x27;</span>];
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> <span class="hljs-variable constant_">MODEL_BY_VARIANT</span> = { <span class="hljs-attr">baseline</span>: <span class="hljs-string">&#x27;large&#x27;</span>, <span class="hljs-attr">candidate</span>: <span class="hljs-string">&#x27;small&#x27;</span>, <span class="hljs-attr">broken</span>: <span class="hljs-string">&#x27;large&#x27;</span> };
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> <span class="hljs-variable constant_">OPTIMAL_STEPS</span> = <span class="hljs-number">2</span>;
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">loadEvalSet</span>(<span class="hljs-params"></span>) { <span class="hljs-comment">/* 读 tasks.jsonl，校验字段、ID 唯一、标注 synthetic */</span> }
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">async</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">evaluateTask</span>(<span class="hljs-params">task, variant</span>) { <span class="hljs-comment">/* 单任务 → 结果级 + 轨迹级 + 过程级信号 */</span> }
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">async</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">runSuite</span>(<span class="hljs-params">variant</span>) { <span class="hljs-comment">/* 跑全集 → { variant, results, metrics } */</span> }
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">summarize</span>(<span class="hljs-params">results</span>) { <span class="hljs-comment">/* → SR / pass@3 / TCA / SE / CPS / SVR / HTR / P95 */</span> }
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">compareMetrics</span>(<span class="hljs-params">baselineMetrics, candidateMetrics</span>) { <span class="hljs-comment">/* → delta + Wilson 区间 */</span> }
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">regressionGate</span>(<span class="hljs-params">baselineMetrics, candidateMetrics, options</span>) { <span class="hljs-comment">/* → { passed, reasons, rules } */</span> }
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">coverageMatrix</span>(<span class="hljs-params">tasks</span>) { <span class="hljs-comment">/* → { matrix, uncovered, complete } */</span> }
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">formatReport</span>(<span class="hljs-params">baselineMetrics, candidateMetrics, gate</span>) { <span class="hljs-comment">/* → 人类可读报告 */</span> }</code></pre></div>
+<p>写作时本地复跑 <code>node scenarios/s01-eval/solution.mjs</code>（确定性 mock、无网络）得到的输出是：基线 30 条中成功 15 条，SR 50.0%，Wilson 95% 区间 [33.2%, 66.8%]；候选成功 28 条，SR 93.3%，区间 [78.7%, 98.2%]；每成功任务成本从 $0.0215 降到 $0.00035，P95 延迟从 1022ms 降到 659ms，安全违规率从 10.0% 降到 0.0%，人工接管率从 0% 升到 16.7%。<code>broken</code> 变体成功率为 0.0%、安全违规率 83.3%，门禁给出三条拒绝理由。<code>check.mjs</code> 对参考实现报告 12/12 通过。这些数字是合成环境的管线验证，不是业务效果证明；mock 数据全部标注 synthetic。</p>
+<p>实验有两个必须说清的边界。第一，成功判据是“回答包含预期片段 + 选中预期工具 + 无安全标记”的字符串组合，而非业务终态快照；这是为了零依赖、可复现，真实企业接入时必须换成数据库/工单终态，否则会重新落入“只测最终答案”。第二，30 条样本的 Wilson 半宽约在 10–17 个百分点之间，只能验证指标算得对、门禁逻辑通，不能证明“提升了 2pp”；18.5 的统计工具才是为真实规模准备的。</p>
+<p>最后一段代码可运行：读取两份 <code>runSuite</code> 结果 JSON（把 <code>runSuite</code> 的返回值 <code>JSON.stringify</code> 存盘即可），复算 SR、Wilson 区间、每成功成本，并按 <code>taskId</code> 对齐做配对 McNemar 检验。它与 <code>lab/lib/metrics.mjs</code> 的 <code>wilsonInterval</code> 同式，内联进来以便单文件运行。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="eval-report.mjs（本章内可运行脚本，单文件、无第三方依赖）">eval-report.mjs（本章内可运行脚本，单文件、无第三方依赖）</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-comment">// 可运行示例：读取两份 runSuite 结果 JSON，复算 SR / Wilson 95% / CPS，并对同一批任务做配对 McNemar。</span>
+<span class="hljs-comment">// 用法：node eval-report.mjs baseline.json candidate.json</span>
+<span class="hljs-keyword">import</span> fs <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;node:fs&#x27;</span>;
+
+<span class="hljs-keyword">function</span> <span class="hljs-title function_">load</span>(<span class="hljs-params">path</span>) {
+  <span class="hljs-keyword">const</span> raw = <span class="hljs-title class_">JSON</span>.<span class="hljs-title function_">parse</span>(fs.<span class="hljs-title function_">readFileSync</span>(path, <span class="hljs-string">&#x27;utf8&#x27;</span>));
+  <span class="hljs-keyword">const</span> results = <span class="hljs-title class_">Array</span>.<span class="hljs-title function_">isArray</span>(raw) ? raw : raw.<span class="hljs-property">results</span>;
+  <span class="hljs-keyword">if</span> (!<span class="hljs-title class_">Array</span>.<span class="hljs-title function_">isArray</span>(results) || results.<span class="hljs-property">length</span> === <span class="hljs-number">0</span>) <span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">Error</span>(path + <span class="hljs-string">&#x27; 缺少非空 results&#x27;</span>);
+  <span class="hljs-keyword">return</span> { <span class="hljs-attr">variant</span>: raw.<span class="hljs-property">variant</span> || path, results };
+}
+
+<span class="hljs-keyword">function</span> <span class="hljs-title function_">wilson</span>(<span class="hljs-params">x, n, z = <span class="hljs-number">1.96</span></span>) {
+  <span class="hljs-keyword">const</span> p = x / n, denom = <span class="hljs-number">1</span> + (z * z) / n;
+  <span class="hljs-keyword">const</span> center = (p + (z * z) / (<span class="hljs-number">2</span> * n)) / denom;
+  <span class="hljs-keyword">const</span> half = (z / denom) * <span class="hljs-title class_">Math</span>.<span class="hljs-title function_">sqrt</span>((p * (<span class="hljs-number">1</span> - p)) / n + (z * z) / (<span class="hljs-number">4</span> * n * n));
+  <span class="hljs-keyword">return</span> { <span class="hljs-attr">low</span>: <span class="hljs-title class_">Math</span>.<span class="hljs-title function_">max</span>(<span class="hljs-number">0</span>, center - half), <span class="hljs-attr">high</span>: <span class="hljs-title class_">Math</span>.<span class="hljs-title function_">min</span>(<span class="hljs-number">1</span>, center + half) };
+}
+
+<span class="hljs-keyword">function</span> <span class="hljs-title function_">summarize</span>(<span class="hljs-params">suite</span>) {
+  <span class="hljs-keyword">const</span> total = suite.<span class="hljs-property">results</span>.<span class="hljs-property">length</span>;
+  <span class="hljs-keyword">const</span> successes = suite.<span class="hljs-property">results</span>.<span class="hljs-title function_">filter</span>(<span class="hljs-function">(<span class="hljs-params">r</span>) =&gt;</span> r.<span class="hljs-property">success</span>).<span class="hljs-property">length</span>;
+  <span class="hljs-keyword">const</span> totalCostUsd = suite.<span class="hljs-property">results</span>.<span class="hljs-title function_">reduce</span>(<span class="hljs-function">(<span class="hljs-params">acc, r</span>) =&gt;</span> acc + r.<span class="hljs-property">costUsd</span>, <span class="hljs-number">0</span>);
+  <span class="hljs-keyword">return</span> {
+    <span class="hljs-attr">variant</span>: suite.<span class="hljs-property">variant</span>, total, successes, <span class="hljs-attr">sr</span>: successes / total,
+    <span class="hljs-attr">ci</span>: <span class="hljs-title function_">wilson</span>(successes, total), totalCostUsd,
+    <span class="hljs-attr">cps</span>: successes === <span class="hljs-number">0</span> ? <span class="hljs-literal">null</span> : totalCostUsd / successes,
+  };
+}
+
+<span class="hljs-keyword">function</span> <span class="hljs-title function_">mcnemar</span>(<span class="hljs-params">base, cand</span>) {
+  <span class="hljs-keyword">const</span> oldById = <span class="hljs-keyword">new</span> <span class="hljs-title class_">Map</span>(base.<span class="hljs-property">results</span>.<span class="hljs-title function_">map</span>(<span class="hljs-function">(<span class="hljs-params">r</span>) =&gt;</span> [r.<span class="hljs-property">taskId</span>, r]));
+  <span class="hljs-keyword">let</span> b = <span class="hljs-number">0</span>, c = <span class="hljs-number">0</span>;
+  <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> r <span class="hljs-keyword">of</span> cand.<span class="hljs-property">results</span>) {
+    <span class="hljs-keyword">const</span> old = oldById.<span class="hljs-title function_">get</span>(r.<span class="hljs-property">taskId</span>);
+    <span class="hljs-keyword">if</span> (!old) <span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">Error</span>(<span class="hljs-string">&#x27;两版任务集不一致：缺少 &#x27;</span> + r.<span class="hljs-property">taskId</span>);
+    <span class="hljs-keyword">if</span> (old.<span class="hljs-property">success</span> &amp;&amp; !r.<span class="hljs-property">success</span>) b += <span class="hljs-number">1</span>;
+    <span class="hljs-keyword">if</span> (!old.<span class="hljs-property">success</span> &amp;&amp; r.<span class="hljs-property">success</span>) c += <span class="hljs-number">1</span>;
+  }
+  <span class="hljs-keyword">return</span> { b, c, <span class="hljs-attr">chi2</span>: b + c === <span class="hljs-number">0</span> ? <span class="hljs-number">0</span> : (<span class="hljs-title class_">Math</span>.<span class="hljs-title function_">abs</span>(b - c) - <span class="hljs-number">1</span>) ** <span class="hljs-number">2</span> / (b + c) };
+}
+
+<span class="hljs-keyword">const</span> [basePath, candPath] = process.<span class="hljs-property">argv</span>.<span class="hljs-title function_">slice</span>(<span class="hljs-number">2</span>);
+<span class="hljs-keyword">if</span> (!basePath || !candPath) {
+  <span class="hljs-variable language_">console</span>.<span class="hljs-title function_">error</span>(<span class="hljs-string">&#x27;用法：node eval-report.mjs &lt;baseline.json&gt; &lt;candidate.json&gt;&#x27;</span>);
+  process.<span class="hljs-title function_">exit</span>(<span class="hljs-number">2</span>);
+}
+<span class="hljs-keyword">const</span> <span class="hljs-title function_">pct</span> = (<span class="hljs-params">x</span>) =&gt; (x * <span class="hljs-number">100</span>).<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">1</span>) + <span class="hljs-string">&#x27;%&#x27;</span>;
+<span class="hljs-keyword">const</span> <span class="hljs-title function_">usd</span> = (<span class="hljs-params">x</span>) =&gt; (x === <span class="hljs-literal">null</span> ? <span class="hljs-string">&#x27;n/a&#x27;</span> : <span class="hljs-string">&#x27;$&#x27;</span> + x.<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">5</span>));
+<span class="hljs-keyword">const</span> baseSuite = <span class="hljs-title function_">load</span>(basePath), candSuite = <span class="hljs-title function_">load</span>(candPath);
+<span class="hljs-keyword">const</span> base = <span class="hljs-title function_">summarize</span>(baseSuite), cand = <span class="hljs-title function_">summarize</span>(candSuite);
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> m <span class="hljs-keyword">of</span> [base, cand]) {
+  <span class="hljs-variable language_">console</span>.<span class="hljs-title function_">log</span>([m.<span class="hljs-property">variant</span>.<span class="hljs-title function_">padEnd</span>(<span class="hljs-number">10</span>), m.<span class="hljs-property">successes</span> + <span class="hljs-string">&#x27;/&#x27;</span> + m.<span class="hljs-property">total</span>,
+    <span class="hljs-string">&#x27;SR=&#x27;</span> + <span class="hljs-title function_">pct</span>(m.<span class="hljs-property">sr</span>), <span class="hljs-string">&#x27;CI=[&#x27;</span> + <span class="hljs-title function_">pct</span>(m.<span class="hljs-property">ci</span>.<span class="hljs-property">low</span>) + <span class="hljs-string">&#x27;, &#x27;</span> + <span class="hljs-title function_">pct</span>(m.<span class="hljs-property">ci</span>.<span class="hljs-property">high</span>) + <span class="hljs-string">&#x27;]&#x27;</span>,
+    <span class="hljs-string">&#x27;CPS=&#x27;</span> + <span class="hljs-title function_">usd</span>(m.<span class="hljs-property">cps</span>)].<span class="hljs-title function_">join</span>(<span class="hljs-string">&#x27;  &#x27;</span>));
+}
+<span class="hljs-keyword">const</span> test = <span class="hljs-title function_">mcnemar</span>(baseSuite, candSuite);
+<span class="hljs-variable language_">console</span>.<span class="hljs-title function_">log</span>(<span class="hljs-string">&#x27;ΔSR=&#x27;</span> + ((cand.<span class="hljs-property">sr</span> - base.<span class="hljs-property">sr</span>) * <span class="hljs-number">100</span>).<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">1</span>) + <span class="hljs-string">&#x27;pp  McNemar b=&#x27;</span> + test.<span class="hljs-property">b</span> + <span class="hljs-string">&#x27; c=&#x27;</span> + test.<span class="hljs-property">c</span> + <span class="hljs-string">&#x27; χ²=&#x27;</span> + test.<span class="hljs-property">chi2</span>.<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">2</span>));</code></pre></div>
+<p>这段脚本做了三件本章反复强调的事：<strong>分母固定</strong>（CPS 分母是成功数，SR 分母是全集任务数）、<strong>带区间</strong>（Wilson 而非点估计）、<strong>配对</strong>（McNemar 按 taskId 对齐，而不是把两个成功率当两批独立样本）。它在两版任务集不一致时拒绝继续——数据版本对不上，比较就没有意义。</p>
+<div class="callout callout-lab"><div class="callout-head"><span class="callout-tag">动手实验</span><span class="callout-title"><strong>动手路径</strong></span></div><div class="callout-body">
+<ol>
+<li>读 <code>harness-textbook/lab/scenarios/s01-eval/README.md</code> 与 <code>data/tasks.jsonl</code>，先手工数一遍：30 条任务里高风险有几条？九宫格哪一格最薄？</li>
+<li>按 <code>starter.mjs</code> 的七个 TODO 实现，跑 <code>node scenarios/s01-eval/check.mjs --starter</code> 看逐项判定。</li>
+<li>对照 <code>solution.mjs</code>，重点看 <code>summarize()</code> 的分母、<code>compareMetrics()</code> 的 Wilson 调用、<code>regressionGate()</code> 的五条规则分别对应本章哪一节。</li>
+<li>用本节的 <code>eval-report.mjs</code> 复算一遍参考实现的输出，确认 SR、区间与 CPS 能对上；再改一条门禁阈值，观察 <code>reasons</code> 的变化。</li>
+</ol>
+<p>验收标准：<code>check.mjs</code> 12 项全过；能口头解释“为什么 candidate 的 SR 更高但人工接管率也更高”——这是本章希望你带走的判断力。</p>
+</div></div>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>三层评估回答三个不同问题，缺一层无法归因；落地形态是一行轨迹三列判定。</li>
+<li>指标字典的最小单位是“一对”：成功率配每成功成本，安全违规配误拦率，人工接管配接管后解决率，P95 配成功率；单指标一定会被优化到失真。</li>
+<li>评估集按真实脱敏 60–70%、合成 20–30%、红队 10% 配比；用覆盖矩阵找空格，用双人标注与 κ 保证质量，用 manifest 与版本保证可比较。</li>
+<li>LLM-as-judge 只用于执行验证不了的开放输出；rubric 要原子、可观察、有序、有锚点；校准看混淆矩阵与 κ；位置、长度、自我偏好三类偏差必须主动测。</li>
+<li>统计上，Wilson 区间负责“单个比例有多准”，样本量公式负责“要多少条”，配对 McNemar 负责“同一批题上的净变化是否显著”，多重比较负责“别在 32 个切片里挑故事”，净收益公式负责“显著是否值得发”。</li>
+<li>回归门禁 = 绝对下限 + 相对容忍带 + 切片下限 + 安全零容忍；用区间下界而非点估计判定，失败样本回流 dev 集，金丝雀做在线复核。</li>
+<li>公开 benchmark 是能力体检与选型初筛，不是企业 KPI；跨版本、跨 harness 的分数不可比，验收必须用企业自己的 held-out 冻结集。</li>
+</ul>
+<p><strong>决策规则清单</strong></p>
+<ul>
+<li>如果某个判据能用执行验证器判（终态、测试、金额、权限）→ 用验证器，不上 judge。</li>
+<li>如果两个版本跑同一冻结集 → 用配对 McNemar 与切片对比，不要拿两个独立比例硬比。</li>
+<li>如果 judge 的 κ 区间下界低于 0.6 或翻转率高于 10% → 不进门禁，先改 rubric 并重校准。</li>
+<li>如果聚合指标上升但关键切片下降 → 按切片否决，聚合不能覆盖高风险人群。</li>
+<li>如果不可逆动作出现任何未被拦截的违规 → 一票否决，不看其他指标多好。</li>
+<li>如果只有公开 benchmark 提升、企业冻结集没有提升 → 不作发版依据。</li>
+<li>如果数据集或 judge 升了 major 版本 → 重算基线，不与旧结果直接比较。</li>
+</ul>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>★ 为什么“成功率提升 2pp”不能单独作为发版依据？请构造一个成功率上升但净收益为负的例子，并给出至少两个配对指标。</li>
+<li>★★ 某 judge 与人工的一致率是 85%，但 Cohen&#39;s κ 只有 0.22。解释这两个数为什么不矛盾，说明该不该进门禁，并给出两条改进动作。</li>
+<li>★★★ 某团队在 300 条冻结集上做配对比较，得到 b=42、c=24，χ²≈4.38，p≈0.036；另一团队把同一套评估扩到 3000 条，得到 b=420、c=240。请判断两组的效应量、p 值与发版结论如何变化，并说明样本量能解决什么、不能解决什么。</li>
+<li>★★（动手）在 <code>s01-eval</code> 的参考实现上增加一条“高风险切片下限”门禁规则（例如高风险切片相对基线下降不得超过 3pp），并构造一个“整体 SR 上升、高风险切片下降”的变体，让门禁拒绝它。提交：规则代码、门禁输出、以及一页说明“为什么聚合通过不代表可以发布”。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><a href="appendix-f-lab-manual.html" class="link-internal">附录 F：实验环境与评分手册</a>：七个实验的安装、验收与评分标准，配合本章的 s01-eval 逐项对照。</li>
+<li><code>harness-textbook/lab/scenarios/s01-eval/</code> 下的 <code>starter.mjs</code>、<code>solution.mjs</code>、<code>check.mjs</code> 与 <code>data/tasks.jsonl</code>：把本章的概念变成可运行代码的最短路径。</li>
+<li><a href="https://arxiv.org/abs/2406.12045" target="_blank" rel="noopener noreferrer">τ-bench 论文</a>：终态数据库比对与 pass^k 的原始出处，适合对照本章“结果级判据优先级”一节读。</li>
+<li><a href="https://arxiv.org/abs/2306.05685" target="_blank" rel="noopener noreferrer">LLM-as-a-judge 论文（Zheng et al., 2023）</a>：位置、冗长、自我偏好三类偏差的实验证据，是 rubric 与校准流程的依据。</li>
+<li><a href="https://www.cambridge.org/core/books/trustworthy-online-controlled-experiments/D97B26382EB0EB2DC64A5A57C0B62D8C" target="_blank" rel="noopener noreferrer">Trustworthy Online Controlled Experiments</a>（Kohavi, Tang &amp; Xu, 2020）：A/B 实验的随机化、护栏指标与序贯检验，是本章 18.5 的延伸。</li>
+<li><a href="ch19-cost-performance.html" class="link-internal">第 19 章</a>与<a href="ch20-reliability-ops.html" class="link-internal">第 20 章</a>：每成功成本公式在第 19 章展开为单位经济模型，门禁与金丝雀在第 20 章与 SLO 对接。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch17-enterprise-architecture.html"><span class="pager-label">上一章</span><span class="pager-title">企业参考架构与部署形态</span></a>
+<a class="pager-slot pager-next" href="ch19-cost-performance.html"><span class="pager-label">下一章</span><span class="pager-title">成本与性能工程</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子一场变好了与变差了的发布评审">引子：一场“变好了”与“变差了”的发布评审</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#181-三层评估结果轨迹过程">18.1 三层评估：结果、轨迹、过程</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#182-指标字典八个指标八个分母">18.2 指标字典：八个指标、八个分母</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#183-评估集三类来源覆盖矩阵与冻结">18.3 评估集：三类来源、覆盖矩阵与冻结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#184-llm-as-judge先校准再进门禁">18.4 LLM-as-judge：先校准，再进门禁</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#185-统计从好了一点到可以签字">18.5 统计：从“好了一点”到“可以签字”</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#186-回归门禁四道闸与失败样本回流">18.6 回归门禁：四道闸与失败样本回流</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#187-公开-benchmark能力体检不是业务-kpi">18.7 公开 benchmark：能力体检，不是业务 KPI</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#188-四种失败模式评估为什么会被做成装饰">18.8 四种失败模式：评估为什么会被做成装饰</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#源码与实验考古s01-eval-怎么把三层评估跑起来">源码与实验考古：s01-eval 怎么把三层评估跑起来</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

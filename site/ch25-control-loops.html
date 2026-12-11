@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 25 章 一节课上线以前：谁执行，谁叫醒，谁签收？ · Agent Harness 原理与工程</title>
+<meta name="description" content="第 25 章 一节课上线以前：谁执行，谁叫醒，谁签收？ 周四下午四点，虚构的「春芽课堂」只剩一页习题没有校对。编辑愿意审稿，但说：「上周有人告诉我任务已经完成，我打开的却是上一版。」你预算只够维护一种新增工具。你会换一个更强的模型、装一个自动化服务，还是先给交付物编个号？请把选择和理由写下来；本章结尾再改一次。 读完要交什么 ：一张四列表、一份有编号的交接单，以及一句「这里不用部署」的理由。第一次读可只看 25.1、图和 25.4；已经在带项目的人再读状态、权限与证据。 25.1 把“做好这件事”拆成三个不同的问题 拿三张纸，在第一张写「把草稿第 2 题的答案与解析核对」，第二张写「每次更新都记得核对」，第三张写「周五编辑打开哪一版、谁决定能发」。把第一张交给一个细心的助教就能有结果；后两张即使换十个助教，也还需要值班安排和签收办法。 执行：这一轮怎么做对？ 普通 Harness 在这门课里不是某个品牌，而是围住模型的那组程序：给它材料和工具，执行调用，把观察送回去，达成目标或触及限制就停。第 3 章的最小实现已经是 Harness，不必有看板、守护进程或多个 Agent。 唤醒：下一轮何时开始？ 一次改动、一个定时点、一次人的答复，都可能触发新一轮。MelonAgentAutoLoop（项目内名 Agent Autoloop，简称 Melon）把事件、规则、执行程序和人的答复连起来。即使检查失败，它仍可能很好地完成了「按时派发」这件事。 问责：谁接手，谁验收？ Multica 把任务、负责人、一次次运行与审核组织在同一工作区。看板能让另一人接班；但卡片变绿不是证据，仍要打开对应版本的产物。 DeepSeek Harness（DSH）是可实际工作的执行环境，不只是最小循环。它也能委派子任务、维护目标和安排计划任务。因此这三个问题是 判断主要责任的尺子，不是互斥的产品类别 。">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第六篇　项目决策：从一项工作到一组项目</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item is-current"><a href="ch25-control-loops.html" aria-current="page"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 25 章</span>
+<span class="doc-part">第六篇　项目决策：从一项工作到一组项目</span>
+<span class="doc-reading">约 7 分钟 · 3,084 字</span></div>
+<div class="doc-body">
+<h1 id="第-25-章-一节课上线以前谁执行谁叫醒谁签收">第 25 章　一节课上线以前：谁执行，谁叫醒，谁签收？<a class="anchor" href="#第-25-章-一节课上线以前谁执行谁叫醒谁签收" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>周四下午四点，虚构的「春芽课堂」只剩一页习题没有校对。编辑愿意审稿，但说：「上周有人告诉我任务已经完成，我打开的却是上一版。」你预算只够维护一种新增工具。你会换一个更强的模型、装一个自动化服务，还是先给交付物编个号？请把选择和理由写下来；本章结尾再改一次。</p>
+<p><strong>读完要交什么</strong>：一张四列表、一份有编号的交接单，以及一句「这里不用部署」的理由。第一次读可只看 25.1、图和 25.4；已经在带项目的人再读状态、权限与证据。</p>
+<h2 id="251-把做好这件事拆成三个不同的问题">25.1 把“做好这件事”拆成三个不同的问题<a class="anchor" href="#251-把做好这件事拆成三个不同的问题" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>拿三张纸，在第一张写「把草稿第 2 题的答案与解析核对」，第二张写「每次更新都记得核对」，第三张写「周五编辑打开哪一版、谁决定能发」。把第一张交给一个细心的助教就能有结果；后两张即使换十个助教，也还需要值班安排和签收办法。</p>
+<ul>
+<li><strong>执行：这一轮怎么做对？</strong> 普通 Harness 在这门课里不是某个品牌，而是围住模型的那组程序：给它材料和工具，执行调用，把观察送回去，达成目标或触及限制就停。第 3 章的最小实现已经是 Harness，不必有看板、守护进程或多个 Agent。</li>
+<li><strong>唤醒：下一轮何时开始？</strong> 一次改动、一个定时点、一次人的答复，都可能触发新一轮。MelonAgentAutoLoop（项目内名 Agent Autoloop，简称 Melon）把事件、规则、执行程序和人的答复连起来。即使检查失败，它仍可能很好地完成了「按时派发」这件事。</li>
+<li><strong>问责：谁接手，谁验收？</strong> Multica 把任务、负责人、一次次运行与审核组织在同一工作区。看板能让另一人接班；但卡片变绿不是证据，仍要打开对应版本的产物。</li>
+</ul>
+<p>DeepSeek Harness（DSH）是可实际工作的执行环境，不只是最小循环。它也能委派子任务、维护目标和安排计划任务。因此这三个问题是<strong>判断主要责任的尺子，不是互斥的产品类别</strong>。同理，Multica 有自己的定时自动化，Melon 也有运行历史。若现有 DSH 已能按时唤醒一次固定会话，不必为「能定时」再装一套服务。</p>
+<div data-decision-lab="layers">用同一张课程勘误单对照四种实现：最小循环解释原理，DSH 完成会话任务，Melon 组织事件和续办，Multica 管分工与验收。</div>
+<h2 id="252-同一份输入四种交付契约">25.2 同一份输入，四种交付契约<a class="anchor" href="#252-同一份输入四种交付契约" aria-label="本节锚点" title="锚点">#</a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>观察点</th>
+<th>教学最小 Harness</th>
+<th>DeepSeek Harness</th>
+<th>MelonAgentAutoLoop</th>
+<th>Multica</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>谁发起</td>
+<td>脚本喂入一项任务</td>
+<td>人在工作区发起会话，也可由目标续轮、计划等机制推动</td>
+<td>事件/定时命中规则、人工触发或答复</td>
+<td>人或自动化创建、指派工单等触发运行</td>
+</tr>
+<tr>
+<td>真正执行什么</td>
+<td>模型选工具，程序执行工具</td>
+<td>会话中模型与可用工具迭代，必要时委派</td>
+<td>规则指定的 Agent 插件调用执行程序；调度内核不是另一个模型</td>
+<td>服务端组织任务，在线 daemon 通过相应 provider 驱动 CLI</td>
+</tr>
+<tr>
+<td>出错先查哪里</td>
+<td>工具是否返回、循环是否终止</td>
+<td>该会话的工具结果、权限与上下文</td>
+<td>事件是否匹配、是否被暂停、这一轮为什么醒来</td>
+<td>查工单关联的 run、目标 runtime 在线情况和输出</td>
+</tr>
+<tr>
+<td>可交给下一人的证据</td>
+<td>单次输入、输出与测试</td>
+<td>产物版本、会话记录、可复算检查</td>
+<td>事件 → 规则 → 轮次 → 结果/待答问题</td>
+<td>工单 → 运行 → 对应版本的产物 → 人工验收</td>
+</tr>
+<tr>
+<td>不会自动保证</td>
+<td>跨轮可靠调度</td>
+<td>跨项目的组织责任、商业验收</td>
+<td>跨团队的权责与发布签字</td>
+<td>下层 Agent 的正确性、外部写入成功或资料绝不出机</td>
+</tr>
+</tbody></table></div>
+<p><strong>能否配合？</strong> 两个仓库都不是只能「概念上搭配」DSH：Melon 有 <code>plugins/dsh/agent.ts</code>，Multica 的 provider 表包含 <code>dsh</code>，并有协议适配。可以分别形成「Melon → DSH CLI」或「Multica → daemon → DSH CLI」。这<strong>不等于</strong>三者共享会话、权限、账本，也不表示桌面应用已向终端提供兼容的 <code>dsh</code>。本教材核实的是两份适配的存在，不是这台电脑的三方联调结果。版本、CLI 参数和凭据要按第 26、27 章分别验。</p>
+<h2 id="253-为什么不能把三个绿色勾当成一件事">25.3 为什么不能把三个绿色勾当成一件事<a class="anchor" href="#253-为什么不能把三个绿色勾当成一件事" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>第一关，执行证据。</strong> 假定草稿版本 <code>lesson-r3</code> 有 3 题，第 2 题答案是 B，解析结尾却写 A。请让 DSH 只列「位置／矛盾／建议／待确认」，不得改题库、不得推送。好答案应指明第 2 题，<strong>不能</strong>自行裁定 A 或 B。读到材料和作出学科判断是两种不同的权限。</p>
+<p><strong>第二关，唤醒证据。</strong> 次日又交来 <code>lesson-r4</code>，编辑连续点了两次「提交」。调度者可能合并事件，也可能确实派了两轮。两次叫醒都不能成为两次发布授权。给同一业务动作固定键 <code>春芽-第1课-r4-发布前检查</code>；更新版本才换键。验收时查这个键下有没有重复产物或重复的外部副作用，而不是数 Agent 回复了几次。</p>
+<p><strong>第三关，签收证据。</strong> 助教完成 <code>r3</code>，却有同事把 <code>r4</code> 的工单移到「已完成」。这不是模型推理问题。工单必须同时写明目标版本、产物版本、复核人、判定和时间。缺一项就停在待复核；工具调用失败或网络超时也不能被「运行结束」覆盖。把签收与真实发布分开，试点完全不需要发布权限。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>教学交接单（手工即可，无须 API）</th>
+<th>示例填写</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>任务 / 版本 / 唯一键</td>
+<td>春芽第 1 课 / r4 / 春芽-第1课-r4-发布前检查</td>
+</tr>
+<tr>
+<td>允许输入与动作</td>
+<td>仅合成草稿副本；检查三题一致性；只产报告</td>
+</tr>
+<tr>
+<td>运行证据</td>
+<td>运行标识 M-02（虚构）／检查 3 项／发现 1 处矛盾／报告绑定 r4</td>
+</tr>
+<tr>
+<td>责任与退出</td>
+<td>编辑甲核验并签收；发现输入不符、资料未授权、执行状态不明就停；发布另开授权</td>
+</tr>
+</tbody></table></div>
+<p><strong>两种合理的组合</strong>：一个人整理周报时，DSH 出草稿，编辑签字即可；如果每周都忘了取材，再让一个调度者接管唤醒。多位编辑轮班而无人知道谁审哪一版时，先建一个共享工单，把执行证据手工回填。如果同一事件同时由两套系统监听，或两方都能自动重试写入，先关掉一个触发源。试点坚持<strong>一个派单入口、一个可写副本、一个业务验收记录</strong>，别把重复劳动自动化两遍。</p>
+<h2 id="254-董事会给你-5-分钟还装不装">25.4 董事会给你 5 分钟：还装不装？<a class="anchor" href="#254-董事会给你-5-分钟还装不装" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>一次性校对，编辑就在屏幕前。<strong>首选：已有 DSH 或手工</strong>；若只是固定字段的机械比对，普通脚本甚至比 Agent 合适。验收看差异清单，不看会话有多长。</li>
+<li>每周同类检查频繁漏做，要根据外部事件派给不同 CLI，偶尔停下来等编辑。<strong>候选：Melon</strong>。先预演规则、只读样本、一次人工答复，不接生产通知；更多情形见<a href="24-melon-autoloop.html" class="link-internal">第 26 章</a>。</li>
+<li>两个课程组都在改材料，争议是「谁接、谁审、哪版」而不是「何时跑」。<strong>候选：Multica</strong>。用一张工单和一次运行验证交接，不急着自托管；更多情形见<a href="25-multica.html" class="link-internal">第 27 章</a>。</li>
+<li>需求只说「我有很多目录」。<strong>不据此部署任何服务</strong>；目录数不是活跃项目数。抽一周真实的漏办与交接成本，再用<a href="26-portfolio-decision.html" class="link-internal">第 28 章</a>做试点选择。最后到<a href="27-practicum.html" class="link-internal">第 29 章</a>提交一页决策书。</li>
+</ol>
+<p><strong>回到开场</strong>：若问题只发生过一次，给文件编版本号并让编辑签收比装新平台更便宜。若三周里每次都漏审、责任多次转手，结论才应改变。请写两句话：「我现在选择 __，因为观察到 __；如果下周观察到 __，我会改选 __。」能说出哪条新证据会改变主意，才算学会选型。</p>
+<h2 id="证据怎么复核">证据怎么复核<a class="anchor" href="#证据怎么复核" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><strong>本机安装态</strong>（2026-12-11 核读）：Desktop 内 <code>@deepseek-ai/dsh/package.json</code> 为 <code>0.2.2-rc.5</code>。随包 <code>docs/user/guide/index.zh.md</code> 说明工作区、会话、工具与权限；<code>docs/user/guide/schedule.zh.md</code> 说明计划任务。可对照<a href="https://deepseek-harness.github.io/deepseek-harness/" target="_blank" rel="noopener noreferrer">公开指南</a>。前五篇的源码考古保留 <code>research/dsh-repo</code> 教学快照 <code>4b399c3</code>；包版本、教学源码和第三方 CLI 适配不是同一个版本承诺。</li>
+<li><strong>本地源码事实</strong>：<a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/plugins/dsh/agent.ts" target="_blank" rel="noopener noreferrer">Melon 的 DSH 适配器</a>，<a href="https://github.com/multica-ai/multica/blob/dd0bdf5d64efc46ede0c7244adbf5316e44542f1/README.zh.md" target="_blank" rel="noopener noreferrer">Multica 支持的 CLI 与架构</a>。精确运行条件、诊断和失败处理见后两章。</li>
+<li><strong>教学假设</strong>：春芽课堂、版本号、人名、运行编号均为虚构，不是本机日志；交接单是工作方法，不是三个系统宣称实现的公共协议。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch24-scale-up.html"><span class="pager-label">上一章</span><span class="pager-title">从试点到规模化</span></a>
+<a class="pager-slot pager-next" href="24-melon-autoloop.html"><span class="pager-label">下一章</span><span class="pager-title">MelonAgentAutoLoop</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#251-把做好这件事拆成三个不同的问题">25.1 把“做好这件事”拆成三个不同的问题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#252-同一份输入四种交付契约">25.2 同一份输入，四种交付契约</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#253-为什么不能把三个绿色勾当成一件事">25.3 为什么不能把三个绿色勾当成一件事</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#254-董事会给你-5-分钟还装不装">25.4 董事会给你 5 分钟：还装不装？</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#证据怎么复核">证据怎么复核</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

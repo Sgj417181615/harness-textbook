@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 10 章 子代理与多智能体 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 10 章 子代理与多智能体 一个 lead agent 把“研究资料、写两章、审一遍”分给四个子代理（subagent）并行推进，四十分钟后收工：有人重复了别人已经做完的研究，两个人先后改了同一个文件，任务板上六个已完成的条目里有两个其实只交了半成品。单看每个子代理都很能干，合起来却像一支没有排班的施工队。本章要回答的是：委派在运行时层到底怎么发生，父子之间如何通信与打断，上下文继承到什么程度，以及多个 agent 共用一个文件系统时靠什么不互相踩踏。 本章学习目标 能解释子代理作为能力 seam 的三个角色（服务定义、提供方、消费方），并说清运行时管理器与提供方各拥有什么。 能画出一次委派的完整时序，说明 activation、命名、收件箱、完成通知各自在哪个环节发生。 能对比 fork 与新建的上下文继承边界，判断一个子任务该用哪种方式起。 能说清 Agent Teams 任务板的 DAG、owner、write scope 与 claim 的比较并设置语义，并解释“写入范围只是提示不是锁”。 能识别子代理重复劳动、上下文污染、消息风暴、任务板假完成四类失败模式，并给出并行写入的协调原则。 引子：正在发生的写作现场 本章的案例不是编的：它就是这本书的写作过程。此刻这套教材由一位 lead（根代理）、两名研究员、五名作者并行推进，全部工作登记在同一块共享任务板上。作者开工前要做三件事：读 STYLEGUIDE.md 、 FIGURES.md 、 BRIEFS.md 与 course.json ；读取自己那条任务；用最新 revision 认领（claim），然后才动笔。Lead 派活时的原话是：“只允许写你任务 write scope 内的文件；不要修改别人的章节、course.json、STYLEGUIDE、FIGURES、BRIEFS、build 脚本、asset">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+<link rel="stylesheet" href="assets/css/mechanism.css">
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第二篇　机制：解剖 DeepSeek Harness</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item is-current"><a href="ch10-subagents.html" aria-current="page"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 10 章</span>
+<span class="doc-part">第二篇　机制：解剖 DeepSeek Harness</span>
+<span class="doc-reading">约 36 分钟 · 14,930 字</span></div>
+<div class="doc-body">
+<h1 id="第-10-章-子代理与多智能体">第 10 章　子代理与多智能体<a class="anchor" href="#第-10-章-子代理与多智能体" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>一个 lead agent 把“研究资料、写两章、审一遍”分给四个子代理（subagent）并行推进，四十分钟后收工：有人重复了别人已经做完的研究，两个人先后改了同一个文件，任务板上六个已完成的条目里有两个其实只交了半成品。单看每个子代理都很能干，合起来却像一支没有排班的施工队。本章要回答的是：委派在运行时层到底怎么发生，父子之间如何通信与打断，上下文继承到什么程度，以及多个 agent 共用一个文件系统时靠什么不互相踩踏。</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能解释子代理作为能力 seam 的三个角色（服务定义、提供方、消费方），并说清运行时管理器与提供方各拥有什么。</li>
+<li>能画出一次委派的完整时序，说明 activation、命名、收件箱、完成通知各自在哪个环节发生。</li>
+<li>能对比 fork 与新建的上下文继承边界，判断一个子任务该用哪种方式起。</li>
+<li>能说清 Agent Teams 任务板的 DAG、owner、write scope 与 claim 的比较并设置语义，并解释“写入范围只是提示不是锁”。</li>
+<li>能识别子代理重复劳动、上下文污染、消息风暴、任务板假完成四类失败模式，并给出并行写入的协调原则。</li>
+</ul>
+<h2 id="引子正在发生的写作现场">引子：正在发生的写作现场<a class="anchor" href="#引子正在发生的写作现场" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>本章的案例不是编的：它就是这本书的写作过程。此刻这套教材由一位 lead（根代理）、两名研究员、五名作者并行推进，全部工作登记在同一块共享任务板上。作者开工前要做三件事：读 <code>STYLEGUIDE.md</code>、<code>FIGURES.md</code>、<code>BRIEFS.md</code> 与 <code>course.json</code>；读取自己那条任务；用最新 revision 认领（claim），然后才动笔。Lead 派活时的原话是：“只允许写你任务 write scope 内的文件；不要修改别人的章节、course.json、STYLEGUIDE、FIGURES、BRIEFS、build 脚本、assets。”</p>
+<p>这套安排里已经藏着本章要讲的全部要素：一个根与若干后代构成的代理树、按名称寻址的消息、每项任务显式声明的写入范围、按 revision 比较并设置的认领，以及一条“任务变更不会唤醒任何人”的协作规则。它也立刻暴露出问题：任务板在我开工时就已经给出一对警告——研究员 A 与研究员 B 的写入范围重叠；另外，作者之间互相引用的章节文件还没写出来。这一章先拆机制，最后一节回到这个现场复盘。值得先记一笔：这套“任务板 + 写域 + 认领”的流程本身就是 DSH Agent Teams 的一次真实使用，而不是事后补写的案例。</p>
+<h2 id="101-为什么委派隔离换成本">10.1 为什么委派：隔离换成本<a class="anchor" href="#101-为什么委派隔离换成本" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>委派的第一个理由是<strong>上下文隔离</strong>。主代理的上下文窗口是有限预算，一个“查资料”的子任务会产生几十次搜索与工具调用；如果这些中间过程都留在主代理的历史里，真正需要它思考的部分就被挤掉了。子代理带一份干净的独立上下文去做脏活，只交回结论、证据和未决问题，主代理再汇总——这是资料 1 对子代理分工的总结，“分工为隔离，不为热闹”。</p>
+<p>第二个理由是<strong>并行</strong>。彼此独立的子任务（查故障、查合同、查历史）可以同时推进；串行的、前后强依赖的活拆开反而增加协调成本。</p>
+<p>第三个理由是<strong>专业分工</strong>。子代理可以装配不同的 preset、模型或工具集：一个便宜模型做资料筛选，一个强模型做方案评审，一个带写权限的代理做代码修改。</p>
+<p>但委派不是免费的。资料 1 引用了一组 Anthropic 公布的数据：以普通对话的 token 消耗为 1，单智能体约 4 倍，多智能体约 15 倍（据资料 1 转引，本书未独立复现）。原因不难理解：每个子代理都要重新装配系统提示词、工具 schema 与技能目录，还要把任务描述清楚、把结果汇总回来。所以判断标准很直接：<strong>能拆开、能并行、且子任务自足，才分；前后强依赖或需要共享大量隐式上下文的活，一个代理干。</strong> 资料 1 的说法是“分工为隔离，不为热闹”。</p>
+<p>在 DSH 里，委派不是写死在循环里的 if 分支，而是一条<strong>能力 seam（接缝）</strong>：服务定义、提供方、消费方三个角色分开，换后端只换提供方（seam 的概念见 <a href="ch05-dsh-overview.html" class="link-internal">第 5 章</a>，工具侧的另一条 seam 见 <a href="ch07-tools-pipeline.html" class="link-internal">第 7 章</a>）。理解这一点，才能理解后面所有行为为什么长成现在这样。</p>
+<h2 id="102-seam-与-provider-约定谁拥有子代理">10.2 Seam 与 Provider 约定：谁拥有子代理<a class="anchor" href="#102-seam-与-provider-约定谁拥有子代理" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>DSH 的委派服务是 <code>ctx.subagents</code>（<code>SubagentRuntime</code>），它本身不做任何“怎么跑子代理”的决定，只做三件事：维护<strong>具名提供方注册表</strong>、统一管理 <strong>activation</strong> 的生命周期、提供发现与消息的基础设施。</p>
+<p>提供方（Provider）的约定是一个很小的接口，全部字段都在 <code>packages/subagent/subagent/src/types.ts</code> 里：</p>
+<ul>
+<li><code>name</code>：注册名，例如 <code>spawn</code>、<code>fork</code>、<code>acp</code>、<code>codex</code>。</li>
+<li><code>capabilities</code>：启动时支持哪些能力——<code>agentOptions</code>（模型与推理强度覆盖）、<code>agentPreset</code>（独立 preset）、<code>outputSchema</code>（结构化输出）、<code>depthLimit</code>（委派深度上限）。管理器在创建前逐项校验，请求了不支持的能力就以 <code>UNSUPPORTED_CAPABILITY</code> 拒绝。</li>
+<li><code>inheritsParentContext</code>：<strong>只用于措辞</strong>。它声明子级是否能看到父级已完成的对话，模型工具据此生成“它看不到这段对话”或“它看不到当前进行中的轮次”的说明。它不表示工具注册、注入服务或权限的继承。</li>
+<li><code>start(request)</code>：建立一个<strong>外部执行</strong>，返回 <code>SubagentRun</code> 句柄（一次性执行，不接受后续消息）。</li>
+<li><code>prepareContinuable(request)</code>：可选方法，存在即选择<strong>本地可继续子级</strong>分支。它只贡献“这个子级的创建输入与别的子级有什么区别”——对 <code>spawn</code> 是“不继承任何历史”，对 <code>fork</code> 是“继承父级已完成轮次前缀”。之后的一切（身份预留、组装、创建 Agent、投递提示词、冷恢复、所有权、释放）都由管理器拥有，提供方<strong>看不到</strong>子级的 Agent 实例、句柄、轮次或拆除过程。</li>
+</ul>
+<div class="code-block"><div class="code-title"><span class="code-file" title="示意：一个最小可继续提供方的骨架（接口名与字段均为真实 API）">示意：一个最小可继续提供方的骨架（接口名与字段均为真实 API）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">// 示意：省略错误处理、类型导入与持久化细节</span>
+<span class="hljs-keyword">const</span> <span class="hljs-attr">provider</span>: <span class="hljs-title class_">SubagentProvider</span> = {
+  <span class="hljs-attr">name</span>: <span class="hljs-string">&#x27;spawn&#x27;</span>,
+  <span class="hljs-attr">capabilities</span>: { <span class="hljs-attr">agentOptions</span>: <span class="hljs-literal">true</span>, <span class="hljs-attr">agentPreset</span>: <span class="hljs-literal">true</span>, <span class="hljs-attr">outputSchema</span>: <span class="hljs-literal">true</span>, <span class="hljs-attr">depthLimit</span>: <span class="hljs-literal">true</span> },
+  <span class="hljs-attr">inheritsParentContext</span>: <span class="hljs-literal">false</span>,
+  <span class="hljs-keyword">async</span> <span class="hljs-title function_">prepareContinuable</span>(<span class="hljs-params"><span class="hljs-attr">request</span>: <span class="hljs-title class_">ContinuableCreateRequest</span></span>) {
+    <span class="hljs-comment">// spawn 返回空，表示不继承任何父级历史；fork 在这里返回父级已完成轮次前缀作为 seed</span>
+    <span class="hljs-keyword">return</span> {}
+  },
+}
+<span class="hljs-keyword">const</span> disposeProvider = ctx.<span class="hljs-property">subagents</span>.<span class="hljs-title function_">registerProvider</span>(provider)</code></pre></div>
+<p>这个分工是整条 seam 最关键的设计：<strong>提供方只回答“从哪来”，管理器回答“怎么活”。</strong> 如果让提供方自己管理子代理生命周期，每接一个后端就要重写一遍容量、取消、消息、发现与清理逻辑，而这些恰恰是最容易出并发 bug 的部分（图 10-1）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg class="cycle" viewBox="0 0 760 400" role="img" aria-label="代理树与消息总线：lead 根代理下有 reviewer、writer、researcher，reviewer 下有 checker；消息在同一棵树内按名称寻址">
+      <defs>
+        <marker id="arr-ch10-tree" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g class="node"><rect x="300" y="30" width="160" height="46" rx="10"/><text x="380" y="50">lead（根）</text><text x="380" y="66" font-size="11" fill="var(--muted)">任务板所有者</text></g>
+      <g class="node"><rect x="60" y="150" width="160" height="46" rx="10"/><text x="140" y="170">reviewer</text><text x="140" y="186" font-size="11" fill="var(--muted)">审校</text></g>
+      <g class="node"><rect x="300" y="150" width="160" height="46" rx="10"/><text x="380" y="170">writer</text><text x="380" y="186" font-size="11" fill="var(--muted)">作者</text></g>
+      <g class="node"><rect x="540" y="150" width="160" height="46" rx="10"/><text x="620" y="170">researcher</text><text x="620" y="186" font-size="11" fill="var(--muted)">研究员</text></g>
+      <g class="node"><rect x="60" y="270" width="160" height="46" rx="10"/><text x="140" y="290">reviewer/checker</text><text x="140" y="306" font-size="11" fill="var(--muted)">嵌套子代理</text></g>
+      <path d="M 340 76 L 180 146" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-tree)"/>
+      <path d="M 380 76 L 380 146" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-tree)"/>
+      <path d="M 420 76 L 580 146" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-tree)"/>
+      <path d="M 140 196 L 140 266" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-tree)"/>
+      <line x1="40" y1="352" x2="720" y2="352" stroke="var(--line)" stroke-dasharray="4 6"/>
+      <text x="380" y="376" text-anchor="middle" font-size="12" fill="var(--accent)">消息总线：同一棵树内按名称寻址（lead、reviewer、reviewer/checker）</text>
+      <text x="380" y="392" text-anchor="middle" font-size="11" fill="var(--muted)">跨树消息被拒绝；任务变更不产生消息；广播需要逐条 send_message</text>
+    </svg>
+  </div>
+  <figcaption>图 10-1　代理树与消息总线：根名固定为 lead，后代名是从根出发的斜杠路径；整棵树共享一个消息空间与容量池，普通 Session fork 会成为另一棵独立的树（来源：docs/subsystems/subagent.zh.md 与 packages/subagent/subagent/README.zh.md）</figcaption>
+</figure>
+<p>名称系统值得单独说。Session id 才是路由、授权、持久化与任务归属的唯一执行身份；名称只是<strong>面向模型的引用</strong>。根永远叫 <code>lead</code>；后代名是从根开始的斜杠路径（如 <code>reviewer/checker</code>），每一级在创建者的子级之间唯一，规则是 1–32 个小写字母、数字或连字符、以字母开头，省略时依次选 <code>agent-1</code>、<code>agent-2</code>。名称一旦占用就不能改、不能复用。<code>resolveName()</code> 只做解析、<strong>不授予任何权限</strong>——消息、中断与任务分配都会对解析出的 Session id 重新授权。这个设计避免了“知道名字就能使唤它”的越权路径。</p>
+<h2 id="103-activation-与运行时树">10.3 Activation 与运行时树<a class="anchor" href="#103-activation-与运行时树" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>一次委派在运行时里表现为一个 <strong>activation</strong>：<code>ctx.subagents.startActivation(spec)</code> 返回 <code>{ childId, name, messageId?, result, dispose }</code>。它有几个关键性质：</p>
+<ul>
+<li><strong>兑现即发布。</strong> <code>startActivation()</code> 只在子级已接受初始任务、并且句柄已经能取消这次执行之后才返回；返回之前失败会清理部分资源，不会留下“半发布”的子代理。</li>
+<li><strong>本地与外部两条路径共享一套准入。</strong> 本地子级有持久 Session、最多一个在线 activation、接受后续消息、支持冷恢复；外部子级（ACP、Codex、Claude Code、DSH SDK）只有一次性执行，释放后仍可被发现但不能再接收输入。</li>
+<li><strong>结果在清理之后结算。</strong> <code>result</code> 返回 <code>SubagentResult { output, structured?, diagnostic?, stopReason }</code>；<code>stopReason</code> 是 <code>completed</code>、<code>aborted</code>、<code>error</code>、<code>max-tokens</code>、<code>refusal</code> 之一。清理失败不会覆盖已捕获的结果：<code>dispose()</code> 拒绝，而结果与父级通知保留原值。</li>
+<li><strong>容量是树级共享的。</strong> 每棵子代理树有一个默认上限为 8 的名额池（<code>maxActiveSubagents</code>），根不占名额；启动中、空闲驻留、停止中的子级都算占用。容量耗尽时新建或冷恢复以 <code>ACTIVATION_LIMIT_REACHED</code> 拒绝，不排队——排队会让等待后代的父代理又等自己占用的名额。容量只在当前进程有效，不限制历史会话或 token。</li>
+<li><strong>深度是独立策略。</strong> <code>maxDepth</code> 默认 1（Host 设置），<code>0</code> 禁止委派；工具在达到上限时仍然可见，但每次启动都会检查调用者的当前深度并以 <code>DEPTH_EXCEEDED</code> 拒绝。</li>
+</ul>
+<div class="code-block"><div class="code-title"><span class="code-file" title="示意：父代理派发一次委派（真实 API 名）">示意：父代理派发一次委派（真实 API 名）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">// 示意：工具层最终做的也是这次调用；这里省略能力校验与工具结果映射</span>
+<span class="hljs-keyword">const</span> activation = <span class="hljs-keyword">await</span> ctx.<span class="hljs-property">subagents</span>.<span class="hljs-title function_">startActivation</span>({
+  <span class="hljs-attr">provider</span>: <span class="hljs-string">&#x27;fork&#x27;</span>,
+  <span class="hljs-attr">label</span>: <span class="hljs-string">&#x27;审阅第 9–10 章&#x27;</span>,
+  <span class="hljs-attr">name</span>: <span class="hljs-string">&#x27;reviewer&#x27;</span>,
+  <span class="hljs-attr">prompt</span>: [{ <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;text&#x27;</span>, <span class="hljs-attr">text</span>: <span class="hljs-string">&#x27;审阅 ch09 与 ch10，输出问题清单与行号。&#x27;</span> }],
+  <span class="hljs-attr">parent</span>: agent,
+  <span class="hljs-attr">signal</span>: exec.<span class="hljs-property">signal</span>,
+  <span class="hljs-attr">delivery</span>: <span class="hljs-string">&#x27;parent&#x27;</span>,
+})
+<span class="hljs-comment">// 工具调用拿到 { kind: &#x27;activation&#x27;, name } 后立即返回；程序调用方可以 await activation.result，</span>
+<span class="hljs-comment">// 但正常情况下应该结束本轮，让完成通知启动下一轮。</span></code></pre></div>
+<p>“树”不是一个抽象说法，它有明确的归属规则：<code>ctx.subagents.rootOf(caller)</code> 解析出调用方所在的树根；中间创建者离线不改变树根；同 id 的替代实例不能继承成员身份；<strong>普通 Session fork 会产生一棵新的独立树</strong>。树根也是生命周期事件的派发载体——<code>subagent/start</code> 与 <code>subagent/end</code> 以树根为作用域键，根级监听者能看到整棵树的激活与结束。</p>
+<p>发现则通过<strong>父级拥有的目录投影</strong>完成，而不是扫描会话库：每次创建都会向父 Session 追加 <code>subagent/catalog</code> 事实，<code>SubagentRuntime.listDescendants(rootSessionId)</code> 以稳定前序递归读取这些目录，保留每个父级的事件顺序，不激活任何 Agent。外部子级是没有本地 Session 的叶节点；未知模式产生 <code>unsupported</code> 诊断，读不出的目录产生 <code>corrupt</code> 或 <code>unavailable</code>，只停止该分支。这解释了 <code>list_agents</code> 的一个常见误读：它报告的 <code>running</code>/<code>inactive</code> 只描述当前轮次活动，<strong>不表示任务完成、成功或失败</strong>；一个 <code>inactive</code> 的子代理可能已经交付，也可能在等消息。</p>
+<h2 id="104-消息中断与收件箱">10.4 消息、中断与收件箱<a class="anchor" href="#104-消息中断与收件箱" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>子代理之间以及父子之间的通信是一条独立的控制面，它不改变任务板，也不改变上下文继承。工具侧提供四个操作：</p>
+<ul>
+<li><code>send_message(agent, message)</code>：向同一棵子代理树中的另一个成员发消息。工作中的目标在<strong>下一步</strong>接收（Steer 语义），空闲目标用这条消息<strong>开始或恢复一个轮次</strong>。成功只返回收件箱接受结果（<code>messageId</code>），不返回回复；回复是另一条显式的 <code>send_message</code>。目标的消息会带上发送者归属（<code>agent-message</code> 来源与 <code>senderSessionId</code>），模型看到的前缀是“Agent <name> sent a message:”，因此能分清哪句是人说的、哪句是别的代理说的。</li>
+<li><code>interrupt_agent(agent)</code>：请求某个后代停止当前工作。它<strong>发即返回</strong>：取消信号在返回前发出，但目标可能继续运行到观察信号为止。未认领的排队消息、activation 与已发布的后代都会保留；已认领的工作不会被重新排队。外部执行被永久停止；本地子级只是停止当前轮次，之后仍可接受新任务。授权只有两种：可信用户操作，或目标创建祖先中的确切活跃 Agent——同级、自身、过期或非祖先调用都会被拒绝。</li>
+<li><code>wait_agent(timeout_ms)</code>：等待<strong>自己</strong>的下一步收件箱，默认 30 秒，范围 10 秒到 1 小时；有新的待处理输入立即返回 <code>{ timedOut: false }</code>。它不消费输入、不启动 Agent，超时返回 <code>{ timedOut: true }</code>。</li>
+<li><code>list_agents()</code>：返回整棵树的容量与成员快照（名称、状态、描述），用于确定性寻址，不用来轮询结果。</li>
+</ul>
+<p>这套接口里最容易被误用的是 <code>wait_agent</code> 与任务板的关系。Agent Teams 的提示词明确写着：<strong>任务变更不会结束 wait_agent 调用、不会添加收件箱消息、也不会启动空闲 agent。</strong> 如果你在等一个队友完成某条任务，任务板上的状态从 pending 变成 completed 不会叫醒你；必须由对方（或 lead）发送一条明确消息。反过来，<code>wait_agent</code> 也不该用来轮询——子代理正常结束时父级会自动收到完成通知，通知到达空闲父级会启动一次独立的模型请求，所以“只等结果”时正确的动作是结束本轮，而不是睡着等。</p>
+<p>收件箱本身是 FIFO 的本地队列：运行中的目标在下一步领取，空闲目标被唤醒后领取；冷恢复只恢复目标本身，创建它的中间祖先可以保持离线。这条通道也有已知边界：中断信号发出后、目标进入空闲前被接受的消息会停在队列里，直到另一条唤醒消息到达；两个 harness 进程之间不协调收件箱，跨进程需要持久化邮箱与租约（见 <a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>）。</p>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">委派最容易被低估的成本不是 token，而是<strong>消息语义的模糊</strong>。“我完成了”到底是任务板状态改了、文件写完了、还是验收过了？DSH 用三套彼此独立的机制把这件事拆开：任务板记录协作状态，文件系统记录实际改动，完成通知只报告执行结束。三者不一致时，以文件与验收为准。</span></div><div class="callout-body">
+</div></div>
+<h2 id="105-fork-与新建上下文继承的边界">10.5 Fork 与新建：上下文继承的边界<a class="anchor" href="#105-fork-与新建上下文继承的边界" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>委派时最重要的一个选择是：子代理要不要看到父级的对话？DSH 提供的两个进程内后端给了两个答案。</p>
+<p><strong>spawn（新建）</strong>：子代理是一个全新的 <code>Agent</code>，空对话开始，只收到一条任务消息。它继承父级的工作目录、会话谱系、provider、模型、推理强度与输出 token 上限（除非显式覆盖），也能选择独立 preset；但它<strong>看不到父级的任何对话</strong>。因此任务提示必须自足：背景、目标、约束、验收标准都要写进去。适合独立研究、限定范围的实现、与当前对话无关的分析。</p>
+<p><strong>fork（继承已完成轮次）</strong>：子代理以父级日志中<strong>已配平的已完成轮次前缀</strong>作为初始内容。边界有两条：止于父级最后一个<strong>已完成</strong>的轮次（当前进行中的那次工具调用轮次绝不会被包含，因为 fork 发生时它还开着），以及前缀必须从 seq 0 连续、无损 JSON、步骤与轮次配平。因此子代理能看到“我们之前聊了什么、定了什么”，但看不到“我这条消息正在让你 fork”。这个初始内容是一次性快照：fork 之后父级记录的任何东西都不会到达子级（图 10-2 对比了 fork 与新建的差别）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="compare">
+      <div class="compare-col">
+        <h4>新建（spawn）：干净上下文</h4>
+        <ul>
+          <li>空对话开始，只收到一条任务消息</li>
+          <li>任务提示必须自足：背景、目标、约束、验收</li>
+          <li>继承 cwd、谱系、provider、模型与推理强度</li>
+          <li>工具作用域与权限都是新的，不继承父级</li>
+          <li>适合：独立研究、隔离的脏活、并行调查</li>
+        </ul>
+      </div>
+      <div class="compare-col">
+        <h4>Fork：继承已完成的轮次</h4>
+        <ul>
+          <li>初始内容 = 父级 seq 0 起的已完成轮次前缀</li>
+          <li>不包含父级当前进行中的轮次</li>
+          <li>一次性快照：fork 之后父级新记录它看不到</li>
+          <li>逐字节相同的前缀可复用 KV cache</li>
+          <li>适合：后续分析、审查、延续当前对话</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 10-2　fork 与新建的差别只有一处——初始上下文；但这一处决定了任务提示要不要自足、缓存能不能复用、以及子代理会不会把过时的叙述当现状（来源：docs/subsystems/subagent.zh.md 与 packages/subagent/subagent-fork-in-process/README.zh.md）</figcaption>
+</figure>
+<p>两者的工程后果差别很大，可以用一张表对照：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>新建（spawn）</th>
+<th>Fork</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>成本</td>
+<td>只付任务提示</td>
+<td>复制父级已完成历史，历史越长越贵</td>
+</tr>
+<tr>
+<td>缓存</td>
+<td>与父级相互独立</td>
+<td>逐字节相同的前缀可复用 KV cache</td>
+</tr>
+<tr>
+<td>权限</td>
+<td>全新的工具作用域与权限策略</td>
+<td>同样全新；继承的只是对话，不是权限</td>
+</tr>
+<tr>
+<td>风险</td>
+<td>任务提示不自足，子代理会做错方向</td>
+<td>把父级的旧叙述当现状</td>
+</tr>
+<tr>
+<td>适用</td>
+<td>独立研究、隔离的脏活、并行调查</td>
+<td>后续分析、审查、延续当前对话</td>
+</tr>
+</tbody></table></div>
+<p>什么时候用哪个，可以用一句话判断：<strong>子任务需要“我们之前说过什么”才能开始，用 fork；只需要“这件事是什么”，用新建。</strong> 如果拿不准，选新建——把必要的背景写进任务提示，比让子代理继承一堆它不需要的历史更便宜、更可控。</p>
+<p><strong>先预测：</strong> 一位助教只清点附件，另一位要延续上轮版式裁决。如果两人都准备改同一个目录文件，分叉对话能避免覆盖吗？</p>
+<div id="mechanism-ch10" data-mechanism="ch10">教学推演：独立清点附件用自足任务说明新建子任务；沿用裁决可 fork 已完成的轮次，把本轮新增约束单独传给子代理。两者都要核对写入路径；若目标文件相同，暂停并行写入，让两人分别交草稿，由一人合并。复制对话不是复制文件。</div>
+<h2 id="106-agent-teams共享任务板">10.6 Agent Teams：共享任务板<a class="anchor" href="#106-agent-teams共享任务板" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>当一棵树里的成员需要<strong>分工与依赖</strong>，DSH 提供 Agent Teams：在一棵既有子代理树之上加一块持久化共享任务板。它的边界很清晰——Team 不创建隔离工作目录、不跨进程协调、也不自动释放任务所有者；创建、发现、消息、中断仍由子代理侧负责。</p>
+<p>先看身份。一个 Team 由<strong>根 Session</strong> 隐式定义：<code>TeamId</code> 就是根 SessionId，没有单独的成员对象。Team 模式由根 Session 选择并记录为 <code>team/mode</code> 事件，后代使用存活根的选择；新 Session（包括普通 fork）默认关闭，需要显式开启。这个“默认关”很关键：它是产品层的开关，不是权限系统，打开后只影响工具可见性与协作指引。</p>
+<p>任务本身是一个<strong>整值快照 + 版本号</strong>：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/team/agent-team/src/types.ts（节选）">packages/team/agent-team/src/types.ts（节选）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">/** Whole durable task snapshot; every mutation increments {<span class="hljs-doctag">@link</span> revision}. */</span>
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">TeamTaskSnapshot</span> {
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">id</span>: <span class="hljs-title class_">TeamTaskId</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">revision</span>: <span class="hljs-built_in">number</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">subject</span>: <span class="hljs-built_in">string</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">description</span>: <span class="hljs-built_in">string</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">status</span>: <span class="hljs-title class_">TeamTaskStatus</span>
+  <span class="hljs-keyword">readonly</span> ownerId?: <span class="hljs-title class_">SessionId</span>
+  <span class="hljs-comment">/** Immutable agent path captured at assignment; absent on unnamed historical owners. */</span>
+  <span class="hljs-keyword">readonly</span> ownerName?: <span class="hljs-built_in">string</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">blockedBy</span>: <span class="hljs-title class_">TeamTaskId</span>[]
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">writeScopes</span>: <span class="hljs-built_in">string</span>[]
+}</code></pre></div>
+<p>五个字段撑起了整套协作语义：</p>
+<ul>
+<li><code>status</code>：<code>pending</code>（未开始或已释放）、<code>in_progress</code>（带 owner）、<code>completed</code>（满足依赖）、<code>deleted</code>（保留墓碑）。</li>
+<li><code>ownerId</code>/<code>ownerName</code>：负责人用 Session id 授权，名称只是展示。只有 owner 或 lead 能改任务，只有 lead 能把任务重新分配给自身或任意可达的可继续后代；其他成员<strong>自己认领</strong>就绪任务。</li>
+<li><code>blockedBy</code>：依赖边必须指向未删除任务，且必须维持无环——创建或修改时校验，循环依赖以 <code>TEAM_TASK_DEPENDENCY_CYCLE</code> 拒绝。只有 pending 且全部依赖完成的任务才 <code>ready</code>。</li>
+<li><code>writeScopes</code>：工作区相对的规范化路径前缀，不接受绝对路径或 <code>..</code>；它只用于<strong>提示</strong>“与其他进行中任务重叠”，绝不阻止认领或授权写入。</li>
+<li><code>revision</code>：每次变更递增 1，是所有修改的比较并设置前提。过期更新以 <code>TEAM_TASK_STALE_REVISION</code> 拒绝，因此不会出现“慢的更新覆盖快的更新”（图 10-3 是这个 DAG 与认领规则的示意）。</li>
+</ul>
+<figure class="fig">
+  <div class="fig-body">
+    <svg class="cycle" viewBox="0 0 720 340" role="img" aria-label="任务 DAG 示意：task-1 完成后 task-4 与 task-5 才 ready，task-4 与 task-5 又共同阻塞 task-7；每条任务带 owner 与 status">
+      <defs>
+        <marker id="arr-ch10-dag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g class="node"><rect x="40" y="40" width="170" height="62" rx="10"/><text x="125" y="64" font-size="13">task-1 平台</text><text x="125" y="84" font-size="11" fill="var(--muted)">completed · platform</text></g>
+      <g class="node"><rect x="275" y="40" width="170" height="62" rx="10"/><text x="360" y="64" font-size="13">task-2 资料精读</text><text x="360" y="84" font-size="11" fill="var(--muted)">in_progress · r-hello</text></g>
+      <g class="node"><rect x="510" y="40" width="170" height="62" rx="10"/><text x="595" y="64" font-size="13">task-3 图表精读</text><text x="595" y="84" font-size="11" fill="var(--muted)">in_progress · r-figs</text></g>
+      <g class="node"><rect x="150" y="160" width="170" height="62" rx="10"/><text x="235" y="184" font-size="13">task-4 第 1–2 章</text><text x="235" y="204" font-size="11" fill="var(--muted)">in_progress · w-found</text></g>
+      <g class="node"><rect x="380" y="160" width="170" height="62" rx="10"/><text x="465" y="184" font-size="13">task-5 第 3–4 章</text><text x="465" y="204" font-size="11" fill="var(--muted)">in_progress · w-mini</text></g>
+      <g class="node"><rect x="265" y="270" width="170" height="56" rx="10"/><text x="350" y="294" font-size="13">task-7 第 7–8 章</text><text x="350" y="312" font-size="11" fill="var(--muted)">pending · blocked</text></g>
+      <path d="M 210 102 L 235 156" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-dag)"/>
+      <path d="M 125 102 L 235 156" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-dag)"/>
+      <path d="M 320 102 L 440 156" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-dag)"/>
+      <path d="M 235 222 L 320 266" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-dag)"/>
+      <path d="M 465 222 L 380 266" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-dag)"/>
+      <text x="150" y="136" font-size="11" fill="var(--muted)">blocked_by →</text>
+      <text x="505" y="136" font-size="11" fill="var(--muted)">blocked_by →</text>
+      <text x="350" y="252" font-size="11" fill="var(--muted)">task-7 同时被 task-4、task-5 阻塞</text>
+    </svg>
+  </div>
+  <figcaption>图 10-3　任务 DAG 示意（任务编号取自本书写作任务板，依赖关系为示意）：只有 pending 且 blockedBy 全部 completed 的任务才 ready；认领用 expected_revision 做比较并设置，过期更新被拒绝（来源：docs/subsystems/agent-team.zh.md 与 packages/team/agent-team/src/task-board.ts）</figcaption>
+</figure>
+<p>工具面上，四个任务工具对应“列表、读取、新建、更新”：<code>team_task_create</code>（subject、description、可选 blocked_by 与 write_scopes）、<code>team_task_list</code>（按 status/owner/unowned/ready 过滤，分页）、<code>team_task_get</code>、<code>team_task_update</code>（task_id、expected_revision、action 与各 action 字段）。action 覆盖 claim、release、edit、set_dependencies、complete、reopen、reassign、delete 八种。所有成员看到同一套 schema 与同一段协作指引，只有执行时的权限校验区分 lead 与普通成员。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 430" role="img" aria-label="一次委派的时序：Lead 调用 startActivation，运行时预留身份与容量并接受初始任务，返回名称，子代理执行后父级收到完成通知">
+      <defs>
+        <marker id="arr-ch10-seq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <text x="90" y="24" text-anchor="middle" font-size="12" fill="var(--ink)">lead（父代理）</text>
+      <text x="290" y="24" text-anchor="middle" font-size="12" fill="var(--ink)">SubagentRuntime</text>
+      <text x="500" y="24" text-anchor="middle" font-size="12" fill="var(--ink)">子代理收件箱</text>
+      <text x="680" y="24" text-anchor="middle" font-size="12" fill="var(--ink)">子代理</text>
+      <line x1="90" y1="36" x2="90" y2="410" stroke="var(--line)" stroke-dasharray="4 6"/>
+      <line x1="290" y1="36" x2="290" y2="410" stroke="var(--line)" stroke-dasharray="4 6"/>
+      <line x1="500" y1="36" x2="500" y2="410" stroke="var(--line)" stroke-dasharray="4 6"/>
+      <line x1="680" y1="36" x2="680" y2="410" stroke="var(--line)" stroke-dasharray="4 6"/>
+      <text x="190" y="70" text-anchor="middle" font-size="11" fill="var(--muted)">① startActivation(provider, label, name, prompt)</text>
+      <path d="M 90 62 L 286 62" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-seq)"/>
+      <text x="390" y="102" text-anchor="middle" font-size="11" fill="var(--muted)">② 预留身份与容量；prepareContinuable → seed</text>
+      <path d="M 290 94 L 496 94" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-seq)"/>
+      <text x="600" y="134" text-anchor="middle" font-size="11" fill="var(--muted)">③ 接受初始任务（返回 messageId）</text>
+      <path d="M 500 126 L 676 126" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-seq)"/>
+      <text x="190" y="166" text-anchor="middle" font-size="11" fill="var(--muted)">④ 返回 { childId, name } 与 started 结果</text>
+      <path d="M 286 158 L 94 158" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-seq)"/>
+      <text x="655" y="200" text-anchor="middle" font-size="11" fill="var(--muted)">⑤ 子代理在自己的会话中执行轮次</text>
+      <path d="M 680 192 L 680 212" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-seq)"/>
+      <text x="390" y="238" text-anchor="middle" font-size="11" fill="var(--muted)">⑥ 父级目录追加 subagent/catalog 事实</text>
+      <path d="M 290 230 L 496 230" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-seq)"/>
+      <text x="190" y="276" text-anchor="middle" font-size="11" fill="var(--muted)">⑦ 完成通知（含最终回答与 stopReason）</text>
+      <path d="M 500 268 L 94 268" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-seq)"/>
+      <text x="290" y="312" text-anchor="middle" font-size="11" fill="var(--muted)">⑧ 结算：清理句柄、归还容量</text>
+      <path d="M 290 304 L 290 326" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-seq)"/>
+      <text x="190" y="352" text-anchor="middle" font-size="11" fill="var(--muted)">⑨ 合并结果、审阅 diff、给最终答案</text>
+      <path d="M 90 344 L 90 366" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch10-seq)"/>
+      <text x="380" y="404" text-anchor="middle" font-size="12" fill="var(--accent)">关键性质：④ 在子级接受任务前不会返回；⑦ 到达空闲父级会启动一次独立模型请求</text>
+    </svg>
+  </div>
+  <figcaption>图 10-4　一次委派的时序：工具调用只负责发起，activation 独立拥有执行；父级先拿到名称，结果通过完成通知回来，而不是通过工具返回值（来源：docs/subsystems/subagent.zh.md、packages/subagent/subagent/README.zh.md 与 tool-catalog.zh.md）</figcaption>
+</figure>
+<p>图 10-4 里最反直觉的是第 ④ 步与第 ⑦ 步的关系：<strong>发起委派的工具调用在子代理干完之前就返回了。</strong> 这不是偷懒，而是刻意的所有权划分——activation 拥有这项工作，工具调用只负责点火。父级如果继续工作，通知会追加到历史；如果父级只剩等待，正确的做法是结束本轮，让通知启动新的一轮。</p>
+<h2 id="107-并行写入的协调原则">10.7 并行写入的协调原则<a class="anchor" href="#107-并行写入的协调原则" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>多个 agent 共享同一个工作目录时，“谁改哪个文件”是唯一真正会造成数据损坏的问题。DSH 的协作指引把原则写得很直白（来源：<code>packages/team/tool-agent-team/src/index.ts</code> 的 team:policy 段落）：</p>
+<blockquote>
+<p>The Team Lead and all teammates share the same working directory and filesystem. Edits are immediately visible to every member. Split write work into disjoint scopes, record expected write scopes on shared tasks, and use task dependencies when work must be ordered. Write-scope overlap is advisory, not a lock.</p>
+</blockquote>
+<p>翻译成工程动作就是五条：</p>
+<ol>
+<li><strong>不重叠写域。</strong> 每项任务声明它预期会改的文件或目录前缀；并行任务之间尽量不相交。粒度要一致——一个任务写“目录 A”，另一个任务写“目录 A 下的某个文件”，就是重叠。</li>
+<li><strong>先读后写。</strong> 编辑前重新读目标文件；不要凭记忆或子代理的转述改文件。文件的“最新版本”只有磁盘上那一份。</li>
+<li><strong>依赖用 blocked_by 表达，而不是靠时间先后猜。</strong> 必须先完成的工作写成依赖边；任务板强制无环，但不会强制你去写——没写依赖就是没写。</li>
+<li><strong>单一集成者审 diff 并跑相关测试。</strong> 并行写完后，由根代理或指定集成者统一看最终改动、跑门禁；每个作者只保证自己的切片，不承担全局一致性。</li>
+<li><strong>承认工具会绕过协调。</strong> Bash、格式化器、代码生成器、脚本都可能在不检测冲突的情况下覆盖并发编辑；write scope 只是提示，不是锁。真正的防线是“一个人改一域 + 集成者审最终 diff”。</li>
+</ol>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">最危险的一句话是“我们约定好了，所以不会冲突”。约定不是锁：只要有一个代理用 <code>bash</code> 重定向写文件、或者一个格式化进程在后台跑，write scope 就形同虚设。任务板能做的是让冲突<strong>可见</strong>，不是让冲突<strong>不可能</strong>。</span></div><div class="callout-body">
+</div></div>
+<h2 id="108-第一手案例这本书是怎么并行写出来的">10.8 第一手案例：这本书是怎么并行写出来的<a class="anchor" href="#108-第一手案例这本书是怎么并行写出来的" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>回到引子的现场，把这次写作按时间线拆开，能看到机制与真实协作之间的缝隙。</p>
+<h3 id="分工与写域">分工与写域<a class="anchor" href="#分工与写域" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>角色与分工。</strong> 根代理 lead 同时是集成者：它拥有 <code>course.json</code>、<code>STYLEGUIDE.md</code>、<code>FIGURES.md</code>、<code>BRIEFS.md</code> 与构建脚本的写权限，并负责最后汇总与验收。两名研究员分别精读资料 2（Hello-Agents 第 7–12 章）与资料 1/3（图表与五层模型），产出笔记与附录。五名作者两章一组：第 1–2 章、第 3–4 章、第 5–6 章、第 7–8 章、第 9–10 章（本章与第 9 章由同一个作者完成）；其余四组任务在我写作时还是 <code>pending</code>。任务板上一共十二条任务，每条都带 <code>write_scopes</code>，互相之间不重叠。</p>
+<h3 id="差点冲突的三处">差点冲突的三处<a class="anchor" href="#差点冲突的三处" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>差点冲突一：研究笔记目录。</strong> 研究员的笔记都写在 <code>research/notes/</code> 下：资料 2 的笔记落到 <code>research/notes/datawhale.md</code>，资料 1/3 的笔记与 <code>raw/</code> 子目录也在同一目录。任务板给两条任务声明的写域分别是 <code>research/notes/datawhale.md</code>（文件）与 <code>research/notes</code>（目录）——粒度不一致。任务板的派生视图当场给出了警告：两条任务互相报告“write scopes overlap”。最终没有冲突，因为两名研究员写的是不同文件；但这是一个典型的“能看见但没拦住”的例子：如果第二位研究员恰好也写 <code>datawhale.md</code>，任务板不会阻止，只会警告。</p>
+<p><strong>差点冲突二：跨章引用。</strong> 每章都要链接其他章（例如本章链接 <a href="ch06-session-loop.html" class="link-internal">第 6 章</a>、<a href="ch09-memory-goal-plan.html" class="link-internal">第 9 章</a>、<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>、<a href="ch12-security-sandbox.html" class="link-internal">第 12 章</a>），但这些文件由别人写、且当时还没落地。写域不重叠，所以不会文件冲突；冲突被推迟到集成期——链接目标不存在、标题与 <code>course.json</code> 不一致、锚点拼写错误。这里唯一的“锁”是 <code>course.json</code> 作为文件名的唯一权威：作者不允许改它，只能按它写链接；集成者最后跑链接检查。这是“用只读契约替代协商”的一个实例。</p>
+<p><strong>差点冲突三：规范文件不在任何人的写域里。</strong> <code>STYLEGUIDE.md</code>、<code>FIGURES.md</code>、<code>BRIEFS.md</code>、<code>course.json</code> 与构建脚本都不属于任何作者的任务；作者如果发现规范缺一条规则、或某个图表组件不够用，只能报告给 lead，不能自己改。这条边界看起来低效，实际是并行写作的前提：如果每个人都能改契约，二十个章节就会长出二十套写法，集成成本远高于收益。</p>
+<p><strong>真实的时序错位。</strong> 我被要求“如研究笔记已存在则优先读”，但开工时 <code>research/notes</code> 还不存在；等我写到一半，笔记才落盘。这里没有 <code>blocked_by</code> 关系，任务板也不会为此等待——作者只能直接读官方文档与源码（这也是 <code>STYLEGUIDE</code> 的优先级：以 DSH 官方文档为准）。这件事的教训是：<strong>任务板只记录已经声明的工作，不记录隐含的依赖。</strong> 如果研究笔记真的是写前必读，它应该被写成一条 <code>blocked_by</code> 边；没写，就默认作者自己解决。</p>
+<h3 id="认领完成与集成">认领、完成与集成<a class="anchor" href="#认领完成与集成" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>认领与完成。</strong> 我读取任务时它是最新的 revision 1，用 <code>expected_revision=1</code> 认领后变成 revision 2、owner 变成我的名字、<code>ready</code> 从 true 变成 false（因为 ready 只描述“未被动过的可开工任务”）。完成任务时同样要拿最新 revision——如果在写作期间有人编辑了任务描述或依赖，旧 revision 的完成请求会被拒绝，必须重新读取。这就是比较并设置在协作里的实际手感：它不让任何人“闭着眼睛提交”。</p>
+<h3 id="机制管到哪人管到哪">机制管到哪，人管到哪<a class="anchor" href="#机制管到哪人管到哪" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>哪些地方做对了。</strong> 第一，写域按“章”切分，天然不重叠；第二，规范化文件集中在 lead 手里，作者只读；第三，每个作者都从同一份 <code>course.json</code> 取文件名与标题，避免各自命名；第四，任务板让“谁在做什么、做到哪一步”随时可查，不需要互相发消息问进度。</p>
+<p><strong>哪些地方仍然靠人。</strong> 依赖关系没有被写成 <code>blocked_by</code>（所有任务的依赖列表都是空的）；章节之间的口径一致性、案例不重复、术语统一，都没有机制强制，只能靠 lead 在集成时读一遍；跨章链接的正确性要等所有文件落地后才能验证。这不是缺陷，而是现实的边界：<strong>任务板管得住“谁在哪一域”，管不住“写出来的东西对不对”。</strong></p>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title">多代理协作的管理成本是真实的：按资料 1 转引的数据，多智能体的 token 消耗约为普通对话的 15 倍。管理者的决策不是“要不要多代理”，而是三个更具体的问题：<strong>哪些任务真的能并行</strong>（独立、自足、无共享写域）、<strong>写域怎么切</strong>（按文件/目录切，粒度一致，且只有一个集成者）、<strong>验收谁来做</strong>（集成者看 diff、跑门禁，任务板状态不能替代验收）。把这三件事写进流程，比多招几个代理更能提升吞吐。</span></div><div class="callout-body">
+</div></div>
+<h2 id="109-失败模式重复劳动污染风暴与假完成">10.9 失败模式：重复劳动、污染、风暴与假完成<a class="anchor" href="#109-失败模式重复劳动污染风暴与假完成" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>多代理系统的问题很少出在“单个代理不够聪明”，而出在协作层。四类失败模式覆盖了大多数现场事故。</p>
+<p><strong>失败模式一：子代理重复劳动。</strong> 两个代理做了同一份研究，或者同一个修改被做了两遍。根因通常是：任务板上的工作没有 owner（或 owner 没更新），依赖没有写成 <code>blocked_by</code>，或者父级没有把已有结果放进新任务的 description。防线的顺序是：先查任务板是否已有同域任务，再派活时把已有结论摘要写进任务描述，最后要求子代理在动手前先读共享产物。重复劳动的直接代价是 token 与时间，间接代价是两份不一致的结论需要人来裁决。</p>
+<p><strong>失败模式二：上下文污染。</strong> 三种常见形态：把子代理的返回文本当成已验证事实（它只是执行结束时的一段自述）；fork 出来的子代理把父级过时叙述当现状；子代理把整段 transcript 塞回父级，挤占父级上下文。机制上的防线是：要求子代理交回“结论 + 证据 + 未决问题”而不是过程；父级对关键结论回读工作区或工具结果；fork 任务提示里明确“以当前文件为准，不要相信历史叙述”。</p>
+<p><strong>失败模式三：消息风暴。</strong> 表现为每个步骤都 <code>send_message</code>、任务状态变了就反复 <code>list_agents</code> 或 <code>wait_agent</code> 轮询、广播同一条信息给所有人。机制上 DSH 已经用“任务变更不产生消息、完成通知自动送达”减少了这类流量，但模型仍可能过度沟通。防线的原则是：<strong>只在“对方的下一步行动会因此改变”时才发消息</strong>；等待结果时结束本轮，让通知来叫醒；进度通过任务板读取，不通过消息询问。</p>
+<p><strong>失败模式四：任务板假完成。</strong> 最隐蔽也最常见：task 标成 completed，实际交付物不完整或没验收；owner 没释放；依赖它的任务因此被错误放行。任务板只是一个持久记录，它不校验交付物，也不自动释放 owner。防线是三条：完成任务前先自检验收标准（description 里写了什么）；由 lead 或集成者对 completed 的任务做抽样复核；把“completed 的定义”写进任务描述，例如“文件已写入 + 门禁通过 + diff 已审”。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">这四类失败的共同点是：<strong>机制只提供记录与路由，不提供判断。</strong> 任务板记录谁在做什么，不判断做得对不对；消息通道保证送达，不保证说得有意义；完成通知报告执行结束，不报告任务达成。把记录当判断，是协作系统最常见的事故来源。</span></div><div class="callout-body">
+</div></div>
+<h2 id="源码考古">源码考古<a class="anchor" href="#源码考古" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>任务板的核心是“比较并设置 + 归属校验 + 就绪校验”三件事，全部集中在 <code>packages/team/agent-team/src/task-board.ts</code> 的 <code>update()</code> 里。下面这段是 revision 校验与 claim 分支（第 127–157 行，略有节选）：</p>
+<p><strong>文件</strong>：<code>packages/team/agent-team/src/task-board.ts</code></p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/team/agent-team/src/task-board.ts（节选）">packages/team/agent-team/src/task-board.ts（节选）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript">      <span class="hljs-keyword">if</span> (current.<span class="hljs-property">revision</span> !== request.<span class="hljs-property">expectedRevision</span>) {
+        <span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">TeamError</span>(
+          <span class="hljs-string">`stale team task &quot;<span class="hljs-subst">${current.id}</span>&quot; revision <span class="hljs-subst">${request.expectedRevision}</span>; current revision is <span class="hljs-subst">${current.revision}</span>`</span>,
+          <span class="hljs-string">&#x27;TEAM_TASK_STALE_REVISION&#x27;</span>,
+        )
+      }
+      <span class="hljs-keyword">if</span> (current.<span class="hljs-property">status</span> === <span class="hljs-string">&#x27;deleted&#x27;</span>) <span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">TeamError</span>(<span class="hljs-string">&#x27;... deleted&#x27;</span>, <span class="hljs-string">&#x27;TEAM_TASK_DELETED&#x27;</span>)
+      <span class="hljs-keyword">const</span> lead = caller === root
+      <span class="hljs-keyword">const</span> owner = current.<span class="hljs-property">ownerId</span> === caller.<span class="hljs-property">id</span>
+      <span class="hljs-keyword">const</span> authorizeOwner = (): <span class="hljs-function"><span class="hljs-params">void</span> =&gt;</span> {
+        <span class="hljs-keyword">if</span> (!lead &amp;&amp; !owner) <span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">TeamError</span>(<span class="hljs-string">&#x27;task mutation requires its owner or Team Lead&#x27;</span>, <span class="hljs-string">&#x27;TEAM_TASK_UNAUTHORIZED&#x27;</span>)
+      }
+      <span class="hljs-keyword">switch</span> (request.<span class="hljs-property">action</span>) {
+        <span class="hljs-keyword">case</span> <span class="hljs-string">&#x27;claim&#x27;</span>: {
+          <span class="hljs-keyword">if</span> (current.<span class="hljs-property">ownerId</span> !== <span class="hljs-literal">undefined</span> &amp;&amp; current.<span class="hljs-property">ownerId</span> !== caller.<span class="hljs-property">id</span>) {
+            <span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">TeamError</span>(<span class="hljs-string">&#x27;... owned by another member&#x27;</span>, <span class="hljs-string">&#x27;TEAM_TASK_ALREADY_CLAIMED&#x27;</span>)
+          }
+          <span class="hljs-keyword">if</span> (current.<span class="hljs-property">status</span> !== <span class="hljs-string">&#x27;pending&#x27;</span>) {
+            <span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">TeamError</span>(<span class="hljs-string">&#x27;... claim requires pending&#x27;</span>, <span class="hljs-string">&#x27;TEAM_TASK_BLOCKED&#x27;</span>)
+          }
+          <span class="hljs-keyword">if</span> (!<span class="hljs-title function_">taskReady</span>(state, current)) {
+            <span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">TeamError</span>(<span class="hljs-string">&#x27;... has unfinished dependencies&#x27;</span>, <span class="hljs-string">&#x27;TEAM_TASK_BLOCKED&#x27;</span>)
+          }
+          <span class="hljs-keyword">const</span> name = <span class="hljs-variable language_">this</span>.<span class="hljs-property">ctx</span>.<span class="hljs-property">subagents</span>.<span class="hljs-title function_">namesOf</span>(caller).<span class="hljs-property">self</span>
+          next = { ...<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">withoutOwner</span>(current), <span class="hljs-attr">status</span>: <span class="hljs-string">&#x27;in_progress&#x27;</span>, <span class="hljs-attr">ownerId</span>: caller.<span class="hljs-property">id</span>,
+            ...name === caller.<span class="hljs-property">id</span> ? {} : { <span class="hljs-attr">ownerName</span>: name } }
+          <span class="hljs-keyword">break</span>
+        }</code></pre></div>
+<p>读法：第一段把 <code>expectedRevision</code> 变成真正的并发控制——两个代理同时认领同一任务，只有一个能成功；第二段把“能不能改”拆成 lead 与 owner 两种身份；第三段把“能不能开工”拆成“未认领、pending、依赖全完成”三个条件，任一不满足都给出稳定错误码；最后一段把 owner 的 Session id 与名称一起写入快照（名称取自运行时身份，因此是创建时冻结的完整路径）。这段代码没有一行在判断“任务内容对不对”——那是集成者的工作。</p>
+<p>第二段源码是这条 seam 的提供方约定，它解释了为什么接一个新后端不需要改管理器：</p>
+<p><strong>文件</strong>：<code>packages/subagent/subagent/src/types.ts</code></p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/subagent/subagent/src/types.ts">packages/subagent/subagent/src/types.ts</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript">  <span class="hljs-comment">/**
+   * OPTIONAL (continuable-creation capability): contribute the detached
+   * creation inputs that distinguish this provider&#x27;s continuable children —
+   * only whether the child session is seeded with parent history. Method
+   * presence selects local activation execution. Providers without it execute
+   * through start and do not accept subsequent messages.
+   *
+   * This is the provider&#x27;s ONLY participation in a continuable child. The
+   * continuation manager owns identity reservation, composition, Agent
+   * creation, prompt delivery, cold resume, ownership, and disposal, so a
+   * provider never sees the child&#x27;s Agent, handle, turns, or teardown.
+   */</span>
+  prepareContinuable?(<span class="hljs-attr">request</span>: <span class="hljs-title class_">ContinuableCreateRequest</span>): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-title class_">ContinuableCreateSpec</span>&gt;</code></pre></div>
+<p>读法：注释把所有权写死成一句话——提供方<strong>只贡献创建输入</strong>，管理器拥有身份、组装、Agent 创建、提示词投递、冷恢复、所有权与释放。所以 <code>spawn</code> 与 <code>fork</code> 的差别只有一行数据：<code>ContinuableCreateSpec.seed</code> 有没有父级的已完成轮次前缀。这也是整条 seam 的可替换性来源：后端可以换（进程内、ACP、Codex、Claude Code），但容量、取消、消息、发现、清理的行为对所有后端一致。</p>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>委派用上下文隔离换成本：能拆开、能并行、子任务自足才分；多智能体的 token 消耗约为普通对话的 15 倍（据资料 1 转引）。</li>
+<li>子代理是能力 seam：服务维护具名提供方注册表与 activation；提供方只回答“从哪来”（seed 或一次性执行），管理器回答“怎么活”（身份、容量、消息、冷恢复、释放）。</li>
+<li>activation 是执行期记录：发布即兑现、结果在清理后结算、容量按树共享（默认 8）、深度默认 1；普通 Session fork 是另一棵树。</li>
+<li>名称只是面向模型的引用：根为 lead，后代为斜杠路径；resolveName 不授予权限，Session id 才是执行身份。</li>
+<li>消息通道与任务板是两套系统：send_message / interrupt_agent / wait_agent / list_agents 管通信与中断；任务变更不结束等待、不产生消息、不唤醒 agent。</li>
+<li>fork 继承“已完成轮次前缀”，不继承当前 turn、不继承权限、不持续同步；新建的子代理必须拿到自足的任务提示。</li>
+<li>Agent Teams 用持久任务板协调：revision 比较并设置、owner 或 lead 才能改、只有 lead 能重新分配、blockedBy 无环、write scope 只警告不阻止。</li>
+<li>并行写入靠四条：不重叠写域、先读后写、依赖写成 blocked_by、单一集成者审 diff。</li>
+<li>四类失败模式：重复劳动、上下文污染、消息风暴、任务板假完成；共同点是机制只提供记录与路由，不提供判断。</li>
+</ul>
+<p><strong>决策规则</strong></p>
+<ul>
+<li>如果子任务需要“我们之前说过什么”才能开始，那么用 fork；如果只需要“这件事是什么”，那么用新建。</li>
+<li>如果一个任务与另一个任务的写域相交，那么先切域或改成依赖，不要指望 write scope 警告能拦住。</li>
+<li>如果只剩等待子代理结果，那么结束本轮；不要 sleep、不要轮询、不要反复 list_agents。</li>
+<li>如果队友需要因任务变化而行动，那么发一条明确的 send_message；任务板状态变化不会叫醒任何人。</li>
+<li>如果一项任务标记 completed，那么先确认验收标准写在 description 里，并由集成者复核交付物。</li>
+<li>如果多个代理共享一个工作目录，那么指定唯一集成者审最终 diff 并跑门禁；write scope 不是锁。</li>
+</ul>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title"><strong>春芽课堂（虚构）｜选择并行的边界。</strong> 校对课程大纲、核查支付页文案、签署发布准备清单三件事，哪些能并行，哪件必须等前置证据齐备？画出依赖箭头，给每项分别写出负责人和验收者。若任务板显示完成却没有校对记录，由谁退回？在<a href="25-multica.html" class="link-internal">第 27 章 Multica 团队工单</a>中重新检验这个分工。</span></div><div class="callout-body">
+</div></div>
+<ol>
+<li>★ 用 seam 的三个角色解释：为什么“把子代理生命周期交给提供方管理”会让每接一个新后端就重写一遍并发逻辑？</li>
+<li>★★ 某任务需要子代理“接着我们刚才讨论的方案继续做”。用 fork 与新建各写一份任务提示，说明 fork 版可以省略什么、新建版必须补什么，并指出 fork 版最容易出错的地方。</li>
+<li>★★★ Agent Teams 的 write scope 只是提示，任务板也不会阻止重叠写入。那这套机制到底解决了什么问题？请从“可见性”“一致性”“责任”三个角度回答，并说明为什么最终仍需要集成者审 diff。</li>
+<li>★★ 动手：为你熟悉的一个多文件任务写一张任务板草案，要求每项任务有 owner、blocked_by、write_scopes 与验收标准；然后标出哪些任务可以并行、哪些必须先完成，并指出一次可能的写域冲突。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><code>research/dsh-repo/docs/subsystems/subagent.zh.md</code>：subagent 服务的类型、提供方约定、activation 与发现语义，本章 10.2–10.5 节的主要依据。</li>
+<li><code>research/dsh-repo/docs/subsystems/agent-team.zh.md</code> 与 <code>research/dsh-repo/packages/team/agent-team/src/task-board.ts</code>：任务快照、Team 模式、Web 投影与任务 DAG 校验、claim 的比较并设置。</li>
+<li><code>research/dsh-repo/packages/subagent/subagent-fork-in-process/README.zh.md</code>：fork 的初始内容边界、一次性快照与 KV cache 复用条件。</li>
+<li><code>research/dsh-repo/packages/team/tool-agent-team/src/index.ts</code>：team:policy 原文与四个任务工具的 schema，本章 10.7 节引用的协作指引就在其中。</li>
+<li><code>research/web/wechat-article.txt</code>：资料 1 第 6 节“子智能体分工”与第 4 节“压缩与隔离”，是本章委派原则的来源。</li>
+<li><a href="https://deepseek-harness.github.io/deepseek-harness/" target="_blank" rel="noopener noreferrer">DeepSeek Harness 官方文档</a>：机制细节的第一手来源。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch09-memory-goal-plan.html"><span class="pager-label">上一章</span><span class="pager-title">记忆、目标与计划</span></a>
+<a class="pager-slot pager-next" href="ch11-persistence-observability.html"><span class="pager-label">下一章</span><span class="pager-title">持久化、恢复与可观测性</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子正在发生的写作现场">引子：正在发生的写作现场</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#101-为什么委派隔离换成本">10.1 为什么委派：隔离换成本</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#102-seam-与-provider-约定谁拥有子代理">10.2 Seam 与 Provider 约定：谁拥有子代理</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#103-activation-与运行时树">10.3 Activation 与运行时树</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#104-消息中断与收件箱">10.4 消息、中断与收件箱</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#105-fork-与新建上下文继承的边界">10.5 Fork 与新建：上下文继承的边界</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#106-agent-teams共享任务板">10.6 Agent Teams：共享任务板</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#107-并行写入的协调原则">10.7 并行写入的协调原则</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#108-第一手案例这本书是怎么并行写出来的">10.8 第一手案例：这本书是怎么并行写出来的</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#分工与写域">分工与写域</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#差点冲突的三处">差点冲突的三处</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#认领完成与集成">认领、完成与集成</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#机制管到哪人管到哪">机制管到哪，人管到哪</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#109-失败模式重复劳动污染风暴与假完成">10.9 失败模式：重复劳动、污染、风暴与假完成</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#源码考古">源码考古</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+<script src="assets/js/mechanisms-a.js" defer></script><script src="assets/js/mechanisms-b.js" defer></script><script src="assets/js/mechanism-view.js" defer></script>
+</body>
+</html>

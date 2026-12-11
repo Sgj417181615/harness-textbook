@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Agent Harness 原理与工程 · 从一次 Agent 执行，到多项目派工与验收</title>
+<meta name="description" content="用一节课程的发布决策学会区分谁执行、谁叫醒、谁签收。先用已有工具做一份合格草稿，再判断什么时候值得引入 MelonAgentAutoLoop 或 Multica。原理、源码、实验与项目决策均可分线阅读。">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-home">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">课程首页</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout layout-index">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home is-current" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<div class="home">
+<section class="home-hero">
+  <p class="home-kicker">商学院教材版 v1.3 · 可点击的 DSH 机制图解</p>
+  <h1 class="home-title">Agent Harness 原理与工程</h1>
+  <p class="home-subtitle">从一次 Agent 执行，到多项目派工与验收</p>
+  <p class="home-lead">用一节课程的发布决策学会区分谁执行、谁叫醒、谁签收。先用已有工具做一份合格草稿，再判断什么时候值得引入 MelonAgentAutoLoop 或 Multica。原理、源码、实验与项目决策均可分线阅读。</p>
+  <div class="home-stats">
+    <span class="home-stat"><b>29</b>章</span>
+    <span class="home-stat"><b>9</b>附录</span>
+    <span class="home-stat"><b>6</b>篇</span>
+    <span class="home-stat"><b>38</b>份文稿就绪</span>
+  </div>
+  <div class="home-actions">
+    <a class="btn btn-primary" href="ch01-harness-intro.html">从第 1 章开始</a>
+    <a class="btn" href="ch25-control-loops.html">直接进入项目决策 →</a>
+    <a class="btn" href="#route">学习路线</a>
+  </div>
+</section>
+<section class="home-section" id="mechanism-atlas"><div class="section-head"><h2>第二篇 · 九张可点击的 DSH 机制图</h2><p>先猜一次结果，再点两种不同的条件。高亮路线表示这次经过的节点；下方给出原因和可以核对的证据。</p></div><div class="track-grid"><article class="track-card"><h3>01 · 装配与运行</h3><p>看一次请求是怎样跑起来的。</p><ul><li><a href="ch05-dsh-overview.html#mechanism-ch05">05 · 能力从哪里来？</a></li><li><a href="ch06-session-loop.html#mechanism-ch06">06 · 一轮对话为何不止一步？</a></li><li><a href="ch07-tools-pipeline.html#mechanism-ch07">07 · 选了工具就一定会执行吗？</a></li></ul></article><article class="track-card"><h3>02 · 上下文与协作</h3><p>看信息交给谁，又能留下多久。</p><ul><li><a href="ch08-context-engineering.html#mechanism-ch08">08 · 压缩以后还记得什么？</a></li><li><a href="ch09-memory-goal-plan.html#mechanism-ch09">09 · 计划、目标与记忆该用哪个？</a></li><li><a href="ch10-subagents.html#mechanism-ch10">10 · 把工作交出去时传什么？</a></li></ul></article><article class="track-card"><h3>03 · 恢复、权限与扩展</h3><p>看系统出问题时该从哪里查。</p><ul><li><a href="ch11-persistence-observability.html#mechanism-ch11">11 · 恢复对话等于恢复外部操作吗？</a></li><li><a href="ch12-security-sandbox.html#mechanism-ch12">12 · 不弹审批框表示允许吗？</a></li><li><a href="ch13-extensions.html#mechanism-ch13">13 · 要接知识、能力还是外部服务？</a></li></ul></article></div></section>
+<section class="home-section" id="clinic"><div class="section-head"><h2>先做决策，再查原理</h2><p>你准备交给智能体的是一次校对、每周巡检，还是一个跨组发布？先拿春芽课堂的同一张勘误单试三次。</p></div><div class="track-grid"><article class="track-card"><h3>第一堂课 · 15 分钟</h3><p>画出执行、叫醒、验收三项责任，写一句哪种情况下不该增加平台。</p><a href="ch25-control-loops.html">打开责任图 →</a></article><article class="track-card"><h3>部署会诊 · 30 分钟</h3><p>挑一个自己的项目，计算每次合格交付的成本，选一个能停下的试点。</p><a href="26-portfolio-decision.html">看项目组合 →</a></article><article class="track-card"><h3>阶段门答辩</h3><p>交比较矩阵、成本表、可回退试点和一页决策书，说明什么证据会让你改选。</p><a href="27-practicum.html">领取课堂作业 →</a></article></div></section>
+<section class="home-section" id="route">
+  <div class="section-head">
+    <h2>学习路线</h2>
+    <p class="section-sub">建议先通读第一篇建立框架，再以 DSH 为标本逐层解剖，最后进入构建与选型。</p>
+  </div>
+  <ol class="route-list">
+<li class="route-step">
+  <span class="route-num">01</span>
+  <div class="route-body">
+    <p class="route-meta">第 1–4 章</p>
+    <h3>建立框架</h3>
+    <p>先听懂「Harness 是什么」：解剖学、最小实现与经济学。读完应能画出一张自己的 Harness 框图，并算出一次任务的大致成本。</p>
+  </div>
+</li>
+<li class="route-step">
+  <span class="route-num">02</span>
+  <div class="route-body">
+    <p class="route-meta">第 5–13 章</p>
+    <h3>解剖 DSH</h3>
+    <p>以 DeepSeek Harness 为标本逐层拆解：插件树、Turn/Step、工具流水线、上下文、记忆、多智能体、持久化与安全。每章对照源码读一遍。</p>
+  </div>
+</li>
+<li class="route-step">
+  <span class="route-num">03</span>
+  <div class="route-body">
+    <p class="route-meta">第 3、14 章 + 附录 D</p>
+    <h3>动手构建</h3>
+    <p>把机制转成决策：自研、框架、商业三条路线怎么选；用 12 周计划推进，完成 Capstone 规格与测试策略。</p>
+  </div>
+</li>
+<li class="route-step">
+  <span class="route-num">04</span>
+  <div class="route-body">
+    <p class="route-meta">第 15–16 章 + 附录 C</p>
+    <h3>产业视野</h3>
+    <p>跳出单个 Harness，看企业 AI 五层能力模型和开源项目版图，补齐选型与采购视角。</p>
+  </div>
+</li>
+<li class="route-step">
+  <span class="route-num">05</span>
+  <div class="route-body">
+    <p class="route-meta">第 17–24 章 + 附录 E/F</p>
+    <h3>企业落地</h3>
+    <p>进入生产现场，配合实验逐项验证架构、评估、运维和规模化条件。</p>
+  </div>
+</li>
+<li class="route-step">
+  <span class="route-num">06</span>
+  <div class="route-body">
+    <p class="route-meta">第 25–29 章</p>
+    <h3>项目决策</h3>
+    <p>对照 DSH、Melon 和 Multica 的真实职责，把知识用于项目选择与阶段门答辩。</p>
+  </div>
+</li>
+  </ol>
+  <div class="track-grid">
+<article class="track-card">
+  <h3>工程师主线 · 20–30 小时，实验另计</h3>
+  <p class="track-path">必做：3 → 6 → 10 → 25–27 → 29；选读：5–13、14、附录 F</p>
+  <p class="track-desc">交付一份能对上版本的运行记录，解释一个失败来自哪一层。</p>
+  <p><a href="ch03-minimal-harness.html">起步课</a> · <a href="24-melon-autoloop.html">案例课</a> · <a href="27-practicum.html">结课实训</a></p>
+</article>
+<article class="track-card">
+  <h3>管理者路线 · 8–10 小时</h3>
+  <p class="track-path">必做：1 → 4 → 25 → 28 → 29；选读：15、17、18、21、24</p>
+  <p class="track-desc">交付比较表、成本表与投资决定，说明哪个阈值会改变决策。</p>
+  <p><a href="ch04-harness-economics.html">起步课</a> · <a href="26-portfolio-decision.html">案例课</a> · <a href="27-practicum.html">结课实训</a></p>
+</article>
+<article class="track-card">
+  <h3>落地负责人 · 12–16 小时</h3>
+  <p class="track-path">必做：17 → 18 → 20 → 24 → 26–29；选读：21–23、附录 E/F/G</p>
+  <p class="track-desc">交付一张试点责任表，展示停止派工后如何查证与接手。</p>
+  <p><a href="ch17-enterprise-architecture.html#176-四形态对照与部署决策矩阵">起步课</a> · <a href="25-multica.html">案例课</a> · <a href="27-practicum.html">结课实训</a></p>
+</article>
+<article class="track-card">
+  <h3>一周速通 · 5–6 小时</h3>
+  <p class="track-path">必做：1 → 2 → 25 → 28 → 29；选读：5、7、17、19</p>
+  <p class="track-desc">在一张图上标出谁叫醒、谁执行、谁签收，给出不要部署的反例。</p>
+  <p><a href="ch01-harness-intro.html">起步课</a> · <a href="ch25-control-loops.html">案例课</a> · <a href="27-practicum.html">结课实训</a></p>
+</article>
+  </div>
+  <p class="route-note">读法建议：每章先读导语与本章小结，再回头精读正文与源码考古；图与代码不必第一遍全部吃透，但「决策规则」清单建议逐条抄写。思考题先自己写答案，再对附录 D。</p>
+</section>
+<section class="home-section" id="parts">
+  <div class="section-head">
+    <h2>课程结构</h2>
+    <p class="section-sub">原理卷（1–16 章）讲清楚 Harness 是什么、怎么运转；落地卷（17–24 章）讲清楚企业里怎么建、怎么评估、怎么运营。项目决策卷（25–29 章）研究何时部署、如何验收。</p>
+  </div>
+  <div class="part-grid">
+<article class="part-card">
+  <p class="part-kicker">PART 01 · 第一篇</p>
+  <h3 class="part-name">基础：看懂 Harness</h3>
+  <p class="part-desc">从模型之外的那一层讲起，建立 Agent 的解剖学，并亲手写出第一个可运行的 Agent Loop。</p>
+  <p class="part-progress"><span>4 / 4 章就绪</span>
+    <span class="part-bar" style="--w:100%"><i></i></span></p>
+  <ol class="part-chapters">
+<li><a href="ch01-harness-intro.html"><span class="part-ch-num">01</span><span class="part-ch-title">Harness 导论：模型之外的那一层</span></a></li>
+<li><a href="ch02-agent-anatomy.html"><span class="part-ch-num">02</span><span class="part-ch-title">Agent 的解剖学</span></a></li>
+<li><a href="ch03-minimal-harness.html"><span class="part-ch-num">03</span><span class="part-ch-title">从零实现最小 Harness</span></a></li>
+<li><a href="ch04-harness-economics.html"><span class="part-ch-num">04</span><span class="part-ch-title">Harness 的经济学</span></a></li>
+  </ol>
+</article>
+<article class="part-card">
+  <p class="part-kicker">PART 02 · 第二篇</p>
+  <h3 class="part-name">机制：解剖 DeepSeek Harness</h3>
+  <p class="part-desc">以 DSH 为标本，逐层拆解插件树、会话循环、工具流水线、上下文工程、多智能体、持久化与安全。</p>
+  <p class="part-progress"><span>9 / 9 章就绪</span>
+    <span class="part-bar" style="--w:100%"><i></i></span></p>
+  <ol class="part-chapters">
+<li><a href="ch05-dsh-overview.html"><span class="part-ch-num">05</span><span class="part-ch-title">DSH 总览：一切皆插件</span></a></li>
+<li><a href="ch06-session-loop.html"><span class="part-ch-num">06</span><span class="part-ch-title">会话与循环</span></a></li>
+<li><a href="ch07-tools-pipeline.html"><span class="part-ch-num">07</span><span class="part-ch-title">工具系统与执行流水线</span></a></li>
+<li><a href="ch08-context-engineering.html"><span class="part-ch-num">08</span><span class="part-ch-title">上下文工程</span></a></li>
+<li><a href="ch09-memory-goal-plan.html"><span class="part-ch-num">09</span><span class="part-ch-title">记忆、目标与计划</span></a></li>
+<li><a href="ch10-subagents.html"><span class="part-ch-num">10</span><span class="part-ch-title">子代理与多智能体</span></a></li>
+<li><a href="ch11-persistence-observability.html"><span class="part-ch-num">11</span><span class="part-ch-title">持久化、恢复与可观测性</span></a></li>
+<li><a href="ch12-security-sandbox.html"><span class="part-ch-num">12</span><span class="part-ch-title">安全、权限与沙箱</span></a></li>
+<li><a href="ch13-extensions.html"><span class="part-ch-num">13</span><span class="part-ch-title">扩展生态</span></a></li>
+  </ol>
+</article>
+<article class="part-card">
+  <p class="part-kicker">PART 03 · 第三篇</p>
+  <h3 class="part-name">工程：构建你自己的 Harness</h3>
+  <p class="part-desc">把机制知识转化为架构决策、实施路线与可交付的 Capstone 项目。</p>
+  <p class="part-progress"><span>1 / 1 章就绪</span>
+    <span class="part-bar" style="--w:100%"><i></i></span></p>
+  <ol class="part-chapters">
+<li><a href="ch14-build-your-own.html"><span class="part-ch-num">14</span><span class="part-ch-title">构建你自己的 Harness</span></a></li>
+  </ol>
+</article>
+<article class="part-card">
+  <p class="part-kicker">PART 04 · 第四篇</p>
+  <h3 class="part-name">产业：企业 AI 的五层能力模型</h3>
+  <p class="part-desc">跳出单个 Harness，理解企业 AI 解决方案的五层架构与开源项目能力边界。</p>
+  <p class="part-progress"><span>2 / 2 章就绪</span>
+    <span class="part-bar" style="--w:100%"><i></i></span></p>
+  <ol class="part-chapters">
+<li><a href="ch15-enterprise-five-layers.html"><span class="part-ch-num">15</span><span class="part-ch-title">企业 AI 的五层能力模型</span></a></li>
+<li><a href="ch16-open-source-map.html"><span class="part-ch-num">16</span><span class="part-ch-title">开源项目地图与选型</span></a></li>
+  </ol>
+</article>
+<article class="part-card">
+  <p class="part-kicker">PART 05 · 第五篇</p>
+  <h3 class="part-name">落地：企业 Harness 实战</h3>
+  <p class="part-desc">从参考架构、评估、成本、可靠性、安全合规、平台运营到多行业打法与规模化路径，把机制知识变成可上线、可运营、可审计的企业系统。</p>
+  <p class="part-progress"><span>8 / 8 章就绪</span>
+    <span class="part-bar" style="--w:100%"><i></i></span></p>
+  <ol class="part-chapters">
+<li><a href="ch17-enterprise-architecture.html"><span class="part-ch-num">17</span><span class="part-ch-title">企业参考架构与部署形态</span></a></li>
+<li><a href="ch18-evaluation-engineering.html"><span class="part-ch-num">18</span><span class="part-ch-title">评估工程</span></a></li>
+<li><a href="ch19-cost-performance.html"><span class="part-ch-num">19</span><span class="part-ch-title">成本与性能工程</span></a></li>
+<li><a href="ch20-reliability-ops.html"><span class="part-ch-num">20</span><span class="part-ch-title">可靠性与运维</span></a></li>
+<li><a href="ch21-security-compliance.html"><span class="part-ch-num">21</span><span class="part-ch-title">安全、合规与红队</span></a></li>
+<li><a href="ch22-platform-operations.html"><span class="part-ch-num">22</span><span class="part-ch-title">平台化运营</span></a></li>
+<li><a href="ch23-industry-patterns.html"><span class="part-ch-num">23</span><span class="part-ch-title">行业落地模式</span></a></li>
+<li><a href="ch24-scale-up.html"><span class="part-ch-num">24</span><span class="part-ch-title">从试点到规模化</span></a></li>
+  </ol>
+</article>
+<article class="part-card">
+  <p class="part-kicker">PART 06 · 第六篇</p>
+  <h3 class="part-name">项目决策：从一项工作到一组项目</h3>
+  <p class="part-desc">春芽课堂案例诊所：对照同一个任务的四种做法，核查两份项目源码，再为自己的项目组合写试点决策书。</p>
+  <p class="part-progress"><span>5 / 5 章就绪</span>
+    <span class="part-bar" style="--w:100%"><i></i></span></p>
+  <ol class="part-chapters">
+<li><a href="ch25-control-loops.html"><span class="part-ch-num">25</span><span class="part-ch-title">一节课上线以前</span></a></li>
+<li><a href="24-melon-autoloop.html"><span class="part-ch-num">26</span><span class="part-ch-title">MelonAgentAutoLoop</span></a></li>
+<li><a href="25-multica.html"><span class="part-ch-num">27</span><span class="part-ch-title">Multica</span></a></li>
+<li><a href="26-portfolio-decision.html"><span class="part-ch-num">28</span><span class="part-ch-title">项目组合的部署决策</span></a></li>
+<li><a href="27-practicum.html"><span class="part-ch-num">29</span><span class="part-ch-title">项目经理实训</span></a></li>
+  </ol>
+</article>
+  </div>
+</section>
+<section class="home-section" id="chapters">
+  <div class="section-head">
+    <h2>29 章一览</h2>
+    <p class="section-sub">按篇排列；标「撰写中」的章节上线后会自动变为可点击。</p>
+  </div>
+  <ol class="chapter-index">
+<li class="chapter-row">
+  <span class="chapter-num">01</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch01-harness-intro.html">Harness 导论：模型之外的那一层</a>
+    <p class="chapter-sub">模型定上限，Harness 定发挥</p>
+    <p class="chapter-summary">从“同一个模型，换一层外壳，得分从 52.8% 升到 66.5%”讲起，定义 Harness，建立“一个循环 × 五件能力 × 三条贯穿带”的总框架。</p>
+    <p class="chapter-tags"><span class="badge">概念</span> <span class="badge">框架</span> <span class="badge">资料1</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">02</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch02-agent-anatomy.html">Agent 的解剖学</a>
+    <p class="chapter-sub">七要素、一个循环与五类失败</p>
+    <p class="chapter-summary">把 Agent 拆成模型、上下文、工具、循环、记忆、权限、可观测七要素，逐一给出职责、典型实现与失败模式。</p>
+    <p class="chapter-tags"><span class="badge">概念</span> <span class="badge">架构</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">03</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch03-minimal-harness.html">从零实现最小 Harness</a>
+    <p class="chapter-sub">200 行代码跑通 Agent Loop</p>
+    <p class="chapter-summary">用可运行的 JavaScript 从 v0 到 v3 逐步实现：消息协议、工具注册、循环终止、错误回填、审批闸门与日志。</p>
+    <p class="chapter-tags"><span class="badge">代码</span> <span class="badge">实验</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">04</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch04-harness-economics.html">Harness 的经济学</a>
+    <p class="chapter-sub">成本、延迟、可靠性与设计权衡</p>
+    <p class="chapter-summary">把 Harness 当作一项工程投资来算账：token 成本模型、延迟分解、失败成本、基准证据与设计权衡三角。</p>
+    <p class="chapter-tags"><span class="badge">商业</span> <span class="badge">成本</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">05</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch05-dsh-overview.html">DSH 总览：一切皆插件</a>
+    <p class="chapter-sub">Cordis、Profile 与组合包</p>
+    <p class="chapter-summary">DSH 没有特权内核：模型适配器、工具、会话日志甚至 Agent Loop 都是可替换插件。理解插件树与分层启动。</p>
+    <p class="chapter-tags"><span class="badge">DSH</span> <span class="badge">架构</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">06</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch06-session-loop.html">会话与循环</a>
+    <p class="chapter-sub">Turn / Step 状态机与事件日志</p>
+    <p class="chapter-summary">一次 Agent 运行如何被建模为可回放的 SessionEvent 日志；Turn 与 Step 的状态机、waterfall 钩子、取消与结束原因。</p>
+    <p class="chapter-tags"><span class="badge">DSH</span> <span class="badge">核心</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">07</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch07-tools-pipeline.html">工具系统与执行流水线</a>
+    <p class="chapter-sub">从 JSON Schema 到沙箱审批</p>
+    <p class="chapter-summary">拆解 ToolDefinition、作用域注册、pre/execute/post 三段瀑布、单调守卫、审批、并发调度与 PTC 子调用。</p>
+    <p class="chapter-tags"><span class="badge">DSH</span> <span class="badge">工具</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">08</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch08-context-engineering.html">上下文工程</a>
+    <p class="chapter-sub">提示词装配、压缩与技能</p>
+    <p class="chapter-summary">System Prompt 如何被多段贡献拼装，工具 schema 如何注入，上下文压力如何被剪枝与摘要，Skills 如何按需加载。</p>
+    <p class="chapter-tags"><span class="badge">DSH</span> <span class="badge">上下文</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">09</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch09-memory-goal-plan.html">记忆、目标与计划</a>
+    <p class="chapter-sub">跨会话记忆如何落地</p>
+    <p class="chapter-summary">区分事件日志（短期）、检索与记忆（长期）、Goal（跨轮目标）与 Plan/Todo（任务分解），给出各自的边界与实现。</p>
+    <p class="chapter-tags"><span class="badge">DSH</span> <span class="badge">记忆</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">10</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch10-subagents.html">子代理与多智能体</a>
+    <p class="chapter-sub">委派、Fork 与 Agent Teams</p>
+    <p class="chapter-summary">subagent 作为可替换 seam：命名、激活、消息与中断、上下文继承，以及共享任务板如何协调并行写入。</p>
+    <p class="chapter-tags"><span class="badge">DSH</span> <span class="badge">多智能体</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">11</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch11-persistence-observability.html">持久化、恢复与可观测性</a>
+    <p class="chapter-sub">崩溃之后，对话还在</p>
+    <p class="chapter-summary">JSONL 事件日志、generation 与迁移、崩溃恢复、投影管线、会话检索与 OTel 遥测。</p>
+    <p class="chapter-tags"><span class="badge">DSH</span> <span class="badge">持久化</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">12</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch12-security-sandbox.html">安全、权限与沙箱</a>
+    <p class="chapter-sub">让 Agent 只能做该做的事</p>
+    <p class="chapter-summary">从威胁模型出发，拆解审批、权限预设、单调守卫、文件沙箱与凭据管理，画出一次危险调用的拦截链路。</p>
+    <p class="chapter-tags"><span class="badge">DSH</span> <span class="badge">安全</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">13</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch13-extensions.html">扩展生态</a>
+    <p class="chapter-sub">插件、Skills、MCP 与 Web 客户端</p>
+    <p class="chapter-summary">一页看全 DSH 的扩展点：动态插件与市场、Skills 目录、MCP 连接、命令与钩子、浏览器端 slots 与资源协议。</p>
+    <p class="chapter-tags"><span class="badge">DSH</span> <span class="badge">扩展</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">14</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch14-build-your-own.html">构建你自己的 Harness</a>
+    <p class="chapter-sub">架构决策、实施路线与 Capstone</p>
+    <p class="chapter-summary">把前文机制转成决策清单：自研/框架/商业三条路线、分层蓝图、12 周实施计划、测试策略与结课项目规格。</p>
+    <p class="chapter-tags"><span class="badge">工程</span> <span class="badge">实践</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">15</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch15-enterprise-five-layers.html">企业 AI 的五层能力模型</a>
+    <p class="chapter-sub">从 AI 应用到数据底座</p>
+    <p class="chapter-summary">专章拆解资料 3 的五层架构：AI 应用、Agent 与 Skills、知识与上下文、评测与观测、数据与素材，以及基础支撑。</p>
+    <p class="chapter-tags"><span class="badge">产业</span> <span class="badge">资料3</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">16</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch16-open-source-map.html">开源项目地图与选型</a>
+    <p class="chapter-sub">Multica、WrenAI、Semantica、Cognee 们能做到什么程度</p>
+    <p class="chapter-summary">把五层架构落到具体开源项目：逐个提炼核心机制、能力边界、成熟度与组合方式，并给出选型决策树。</p>
+    <p class="chapter-tags"><span class="badge">产业</span> <span class="badge">选型</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">17</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch17-enterprise-architecture.html">企业参考架构与部署形态</a>
+    <p class="chapter-sub">四种部署、七个平面、一条信任边界</p>
+    <p class="chapter-summary">把 Harness 放进企业：SaaS 多租户 / 单租户 VPC / 私有化 / 完全离线四种形态，接入、身份、模型网关、运行时、工具执行、数据知识、观测治理七个平面的组件与接口。</p>
+    <p class="chapter-tags"><span class="badge">落地</span> <span class="badge">架构</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">18</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch18-evaluation-engineering.html">评估工程</a>
+    <p class="chapter-sub">从“感觉变好”到“证明变好”</p>
+    <p class="chapter-summary">结果级、轨迹级、过程级三层评估；评估集构建、LLM-as-judge 校准、置信区间与 A/B、回归门禁与 benchmark 选择。</p>
+    <p class="chapter-tags"><span class="badge">落地</span> <span class="badge">评估</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">19</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch19-cost-performance.html">成本与性能工程</a>
+    <p class="chapter-sub">缓存、路由、预算护栏与单位经济</p>
+    <p class="chapter-summary">账单结构、prompt caching、上下文布局、模型路由、批处理、预算护栏与单位经济模型；含可运行成本模拟器。</p>
+    <p class="chapter-tags"><span class="badge">落地</span> <span class="badge">成本</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">20</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch20-reliability-ops.html">可靠性与运维</a>
+    <p class="chapter-sub">SLO、限流、降级与事故响应</p>
+    <p class="chapter-summary">SLO/错误预算、队列与背压、超时重试幂等、模型故障转移、灰度与影子、混沌实验与事故 runbook。</p>
+    <p class="chapter-tags"><span class="badge">落地</span> <span class="badge">运维</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">21</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch21-security-compliance.html">安全、合规与红队</a>
+    <p class="chapter-sub">威胁建模、防线与监管映射</p>
+    <p class="chapter-summary">Agent 威胁建模与攻击面、红队套件、DLP 与出口控制、审计 schema，以及 HIPAA/GDPR/EU AI Act/SOC 2/ISO 42001/等保/TISAX 的映射。</p>
+    <p class="chapter-tags"><span class="badge">落地</span> <span class="badge">合规</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">22</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch22-platform-operations.html">平台化运营</a>
+    <p class="chapter-sub">把 Agent 能力做成内部产品</p>
+    <p class="chapter-summary">平台团队模式、Golden Path、能力目录、配额与 showback、支持分级、采用度指标与培训体系。</p>
+    <p class="chapter-tags"><span class="badge">落地</span> <span class="badge">组织</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">23</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch23-industry-patterns.html">行业落地模式</a>
+    <p class="chapter-sub">医疗、汽车、金融、制造、客服、研发</p>
+    <p class="chapter-summary">六个行业的业务约束、典型场景、工具集、合规要求、评估集、护栏与公开案例教训，每行业给参考架构变体与落地清单。</p>
+    <p class="chapter-tags"><span class="badge">落地</span> <span class="badge">行业</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">24</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch24-scale-up.html">从试点到规模化</a>
+    <p class="chapter-sub">阶段门、KPI 树与 90/180 天计划</p>
+    <p class="chapter-summary">G0–G4 阶段门、KPI 树、风险登记册、RFP 与自建决策、组织变革与高管汇报模板。</p>
+    <p class="chapter-tags"><span class="badge">落地</span> <span class="badge">规模化</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">25</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="ch25-control-loops.html">一节课上线以前</a>
+    <p class="chapter-sub">谁执行，谁叫醒，谁签收？</p>
+    <p class="chapter-summary">用同一次勘误比较最小 Harness、DSH、Melon 和 Multica，带走一张版本交接单。</p>
+    <p class="chapter-tags"><span class="badge">案例诊所</span> <span class="badge">管理实践</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">26</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="24-melon-autoloop.html">MelonAgentAutoLoop</a>
+    <p class="chapter-sub">把重复值守交给事件规则</p>
+    <p class="chapter-summary">从事件、答复和续办理解外层调度，在隔离的工作目录设计本机小试点。</p>
+    <p class="chapter-tags"><span class="badge">案例诊所</span> <span class="badge">管理实践</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">27</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="25-multica.html">Multica</a>
+    <p class="chapter-sub">把执行放回团队工单</p>
+    <p class="chapter-summary">追踪工单、运行与守护进程，比较托管与自托管，设计可撤回的派工。</p>
+    <p class="chapter-tags"><span class="badge">案例诊所</span> <span class="badge">管理实践</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">28</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="26-portfolio-decision.html">项目组合的部署决策</a>
+    <p class="chapter-sub">用已有项目衡量新工具值不值得</p>
+    <p class="chapter-summary">把工作负载、敏感性、交接成本放到同一张表，再决定试哪个。</p>
+    <p class="chapter-tags"><span class="badge">案例诊所</span> <span class="badge">管理实践</span></p>
+  </div>
+</li>
+<li class="chapter-row">
+  <span class="chapter-num">29</span>
+  <div class="chapter-main">
+    <a class="chapter-title" href="27-practicum.html">项目经理实训</a>
+    <p class="chapter-sub">用证据答辩</p>
+    <p class="chapter-summary">在合成样本上演练失败与验收，提交可回退的一页投资建议。</p>
+    <p class="chapter-tags"><span class="badge">案例诊所</span> <span class="badge">管理实践</span></p>
+  </div>
+</li>
+  </ol>
+</section>
+<section class="home-section" id="appendices">
+  <div class="section-head">
+    <h2>附录入口</h2>
+    <p class="section-sub">术语表、源码地图、资料精读与实验手册。</p>
+  </div>
+  <div class="appendix-grid">
+<article class="appendix-card">
+  <a class="appendix-title" href="appendix-a-glossary.html">附录 A　术语表</a>
+  <p class="appendix-file">appendix-a-glossary.md</p>
+  <span class="badge badge-ok">可阅读</span>
+</article>
+<article class="appendix-card">
+  <a class="appendix-title" href="appendix-b-source-map.html">附录 B　DSH 源码地图</a>
+  <p class="appendix-file">appendix-b-source-map.md</p>
+  <span class="badge badge-ok">可阅读</span>
+</article>
+<article class="appendix-card">
+  <a class="appendix-title" href="appendix-c1-article-figures.html">附录 C1　资料 1 图表精读</a>
+  <p class="appendix-file">appendix-c1-article-figures.md</p>
+  <span class="badge badge-ok">可阅读</span>
+</article>
+<article class="appendix-card">
+  <a class="appendix-title" href="appendix-c2-hello-agents.html">附录 C2　资料 2 第 7–12 章导读</a>
+  <p class="appendix-file">appendix-c2-hello-agents.md</p>
+  <span class="badge badge-ok">可阅读</span>
+</article>
+<article class="appendix-card">
+  <a class="appendix-title" href="appendix-c3-jai.html">附录 C3　资料 3 五层模型提炼</a>
+  <p class="appendix-file">appendix-c3-jai.md</p>
+  <span class="badge badge-ok">可阅读</span>
+</article>
+<article class="appendix-card">
+  <a class="appendix-title" href="appendix-d-labs.html">附录 D　实验手册与练习答案</a>
+  <p class="appendix-file">appendix-d-labs.md</p>
+  <span class="badge badge-ok">可阅读</span>
+</article>
+<article class="appendix-card">
+  <a class="appendix-title" href="appendix-e-case-library.html">附录 E　企业公开案例库</a>
+  <p class="appendix-file">appendix-e-case-library.md</p>
+  <span class="badge badge-ok">可阅读</span>
+</article>
+<article class="appendix-card">
+  <a class="appendix-title" href="appendix-f-lab-manual.html">附录 F　实验环境与评分手册</a>
+  <p class="appendix-file">appendix-f-lab-manual.md</p>
+  <span class="badge badge-ok">可阅读</span>
+</article>
+<article class="appendix-card">
+  <a class="appendix-title" href="appendix-g-toolkit.html">附录 G　企业落地工具包</a>
+  <p class="appendix-file">appendix-g-toolkit.md</p>
+  <span class="badge badge-ok">可阅读</span>
+</article>
+  </div>
+</section>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+</div>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+    <li class="page-toc-group"><a class="page-toc-link page-toc-h2" href="#mechanism-atlas">九张 DSH 机制图</a></li>
+    <li class="page-toc-group"><a class="page-toc-link page-toc-h2" href="#parts">课程结构</a></li>
+    <li class="page-toc-group"><a class="page-toc-link page-toc-h2" href="#chapters">章目一览</a></li>
+    <li class="page-toc-group"><a class="page-toc-link page-toc-h2" href="#appendices">附录入口</a></li>
+    <li class="page-toc-group"><a class="page-toc-link page-toc-h2" href="#route">学习路线</a></li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

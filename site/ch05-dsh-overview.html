@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 5 章 DSH 总览：一切皆插件 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 5 章 DSH 总览：一切皆插件 假设你的公司要把 DeepSeek Harness（DSH）接进内网：模型必须走内部网关，每次工具调用要留审计，危险命令要加审批。按常见的做法，你会 fork 一份源码，然后在 agent loop 里找到“该塞钩子的那一行”。DSH 给出的却是另一种答案：这些需求对应的位置，本来就不存在“内核里该改的那一行”——模型适配器、工具注册表、会话日志、甚至驱动循环的 agent-loop 本身都是插件，改行为等于在配置里换一行、或者挂一个插件。本章要回答三个问题：这句“没有特权内核”凭什么成立？一棵插件树是怎么在启动时被叠出来的？一条新行为到底该挂在哪里？ 本章学习目标 能解释 Cordis 对插件的三个承诺（贡献服务、分发类型化事件、可逆副作用），并说明“卸载即撤销”为什么是工程约束而不只是口号。 能画出 dsh 从 Profile 到运行时插件树的四层叠加顺序，并说出每一层由谁维护、改哪一层最划算。 能对照“新行为归属”决策表，为内部模型网关、工具审计、权限策略这类需求选对扩展点。 能在源码中指认六个核心包的 ctx 键与三种事件域的边界，并判断一份事实该写进会话日志还是走实时事件。 引子：一个真实的问题 我们接触过一个 12 人的平台团队，他们第一版 DSH 定制是直接 fork：在 packages/core/agent-loop 里插了一段“每次模型返回后统计 token”的代码，又在工具执行前硬编码了一层审计日志。功能一周就上线了，问题是第二次跟进 upstream 时，他们花了将近三周做 rebase：循环文件几乎每周都在改，冲突一次次落在同一段函数上。 第二次他们换了做法：内部网关做成 ctx.llm 的一个提供方，审计做成 session/event 的监听器，成本统计做成一个独立的树外插件，再把这几项写成自己 Profi">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+<link rel="stylesheet" href="assets/css/mechanism.css">
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第二篇　机制：解剖 DeepSeek Harness</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item is-current"><a href="ch05-dsh-overview.html" aria-current="page"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 5 章</span>
+<span class="doc-part">第二篇　机制：解剖 DeepSeek Harness</span>
+<span class="doc-reading">约 32 分钟 · 13,430 字</span></div>
+<div class="doc-body">
+<h1 id="第-5-章-dsh-总览一切皆插件">第 5 章　DSH 总览：一切皆插件<a class="anchor" href="#第-5-章-dsh-总览一切皆插件" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>假设你的公司要把 DeepSeek Harness（DSH）接进内网：模型必须走内部网关，每次工具调用要留审计，危险命令要加审批。按常见的做法，你会 fork 一份源码，然后在 agent loop 里找到“该塞钩子的那一行”。DSH 给出的却是另一种答案：这些需求对应的位置，本来就不存在“内核里该改的那一行”——模型适配器、工具注册表、会话日志、甚至驱动循环的 <code>agent-loop</code> 本身都是插件，改行为等于在配置里换一行、或者挂一个插件。本章要回答三个问题：这句“没有特权内核”凭什么成立？一棵插件树是怎么在启动时被叠出来的？一条新行为到底该挂在哪里？</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能解释 Cordis 对插件的三个承诺（贡献服务、分发类型化事件、可逆副作用），并说明“卸载即撤销”为什么是工程约束而不只是口号。</li>
+<li>能画出 <code>dsh</code> 从 Profile 到运行时插件树的四层叠加顺序，并说出每一层由谁维护、改哪一层最划算。</li>
+<li>能对照“新行为归属”决策表，为内部模型网关、工具审计、权限策略这类需求选对扩展点。</li>
+<li>能在源码中指认六个核心包的 <code>ctx</code> 键与三种事件域的边界，并判断一份事实该写进会话日志还是走实时事件。</li>
+</ul>
+<h2 id="引子一个真实的问题">引子：一个真实的问题<a class="anchor" href="#引子一个真实的问题" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>我们接触过一个 12 人的平台团队，他们第一版 DSH 定制是直接 fork：在 <code>packages/core/agent-loop</code> 里插了一段“每次模型返回后统计 token”的代码，又在工具执行前硬编码了一层审计日志。功能一周就上线了，问题是第二次跟进 upstream 时，他们花了将近三周做 rebase：循环文件几乎每周都在改，冲突一次次落在同一段函数上。</p>
+<p>第二次他们换了做法：内部网关做成 <code>ctx.llm</code> 的一个提供方，审计做成 <code>session/event</code> 的监听器，成本统计做成一个独立的树外插件，再把这几项写成自己 Profile 里的一层 patch。结果 upgrade 不再是“合并代码”，而是“重放 patch 层”：先看 <code>dsh --profile web --dump-config</code> 里哪些条目变了，再决定自己那几行要不要跟着改。</p>
+<p>这个转变值钱的地方，不是“插件化”这个词，而是三个可检验的工程事实：第一，插件贡献的能力有稳定的 <code>ctx</code> 键，替换提供方不影响消费方；第二，注册是可逆的副作用，卸载插件就撤销它的一切；第三，启动过程是纯叠加的配置层，任何条目都能被上层 patch 按 id 改写。本章逐条验证这三个事实，并给出“新行为挂哪里”的决策表。</p>
+<h2 id="没有内核的产品">没有内核的产品<a class="anchor" href="#没有内核的产品" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>Cordis 是 DSH 以 vendor 方式引入的插件框架（源码在 <code>vendor/</code>，同步流程见 <code>vendor/README.md</code>），DSH 官方架构文档开篇就写明：</p>
+<blockquote>
+<p>产品的每一部分都是插件，包括模型适配器、工具注册表、会话日志，以及 agent loop（智能体循环）本身，因此每个都可以从配置替换。</p>
+<p>来源：docs/architecture.zh.md（DeepSeek Harness 官方架构文档）</p>
+</blockquote>
+<p>注意这里的措辞是“可以从配置替换”，不是“提供了插件接口”。差别在于：普通框架里，插件是内核之外的可选扩展，内核仍然是最特殊的那一块；DSH 里没有“内核”这一层，只有一个<strong>加载器 + 共享上下文 + 一棵插件条目树</strong>。启动器读配置，加载器按条目把插件挂到 Context 上，插件之间通过 <code>ctx</code> 上的服务和事件互相发现。</p>
+<p>这带来一个反直觉的后果：<strong>“扩展 DSH”和“组装 DSH”是同一件事</strong>。官方文档的表述是“扩展 dsh 的方式是把插件挂载到其他插件旁边，而各项注册都是副作用，会在其插件卸载时撤销”。所以一个企业定制包不需要任何特殊身份，它在配置树里就是一行：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">yaml</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-yaml"><span class="hljs-bullet">-</span> <span class="hljs-attr">id:</span> <span class="hljs-string">acme-audit</span>
+  <span class="hljs-attr">name:</span> <span class="hljs-string">&#x27;@acme/dsh-plugin-audit&#x27;</span>
+  <span class="hljs-attr">config:</span>
+    <span class="hljs-attr">sink:</span> <span class="hljs-string">&#x27;https://audit.internal/ingest&#x27;</span></code></pre></div>
+<p>这一行能不能被替换、被禁用、被 patch 改写？能，因为它和 <code>dsh-base</code> 里那上百行没有任何结构差别。验证方式官方也给了：<code>dsh --profile web --dump-config</code> 会把本次启动的完整配置树打印出来，“它打印出的任何条目，都可以由你自己的 patch 替换”。</p>
+<p><strong>结论：</strong> “一切皆插件”不是代码风格，而是发布模型——升级 upstream 的动作从“合并 fork”变成“重放配置层”。</p>
+<h2 id="cordis-的三件事">Cordis 的三件事<a class="anchor" href="#cordis-的三件事" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>要读懂 DSH 的包，先要接受 Cordis 的三个承诺。它们分别回答“能力怎么共享”“状态怎么通知”“卸载怎么保证干净”。</p>
+<h3 id="服务一个稳定的-ctx-键">服务：一个稳定的 <code>ctx</code> 键<a class="anchor" href="#服务一个稳定的-ctx-键" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>服务</strong>是一个插件提供、其他插件通过 <code>ctx</code> 消费的具名能力。提供服务有两种写法：函数插件里 <code>ctx.plugin(MyService)</code>，或类插件 <code>class MyService extends Service</code> 并在构造函数里 <code>super(ctx, &#39;myService&#39;)</code>。注册之后，任何插件都能用 <code>ctx.myService</code> 找到它，而消费方不需要 import 提供方的具体实现。</p>
+<p>消费方用 <code>inject</code> 声明依赖：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> name = <span class="hljs-string">&#x27;consumer&#x27;</span>
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> inject = [<span class="hljs-string">&#x27;tools&#x27;</span>]
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">apply</span>(<span class="hljs-params"><span class="hljs-attr">ctx</span>: <span class="hljs-title class_">Context</span></span>) {
+  <span class="hljs-comment">// 到这里 ctx.tools 一定已经就绪</span>
+  ctx.<span class="hljs-property">tools</span>.<span class="hljs-title function_">register</span>(<span class="hljs-title function_">defineTool</span>({ <span class="hljs-comment">/* … */</span> }))
+}</code></pre></div>
+<p><code>inject</code> 不是一次性的启动检查。官方教程第 3 章明确：如果运行期间所需服务消失（提供方被卸载或热替换），每个依赖插件也会随之卸载，服务恢复后再重新加载。加载顺序因此不靠 YAML 里的行序，而靠服务依赖——行序对读者友好，对激活顺序没有语义。</p>
+<p>这也解释了 DSH 核心包为什么要暴露固定的 <code>ctx</code> 键：<code>ctx.sessions</code>、<code>ctx.systemPrompt</code>、<code>ctx.tools</code>、<code>ctx.agents</code>、<code>ctx.agentLoop</code>、<code>ctx.llm</code>。键是契约，实现挂在键下面。</p>
+<p><strong>先预测再点图：</strong> 春芽课堂的校对工具没有出现在本步工具单上。请分别选“注册表尚未提供”和“这一步条件为假”，指出应该检查哪个环节，而不是重新安装插件。</p>
+<div id="mechanism-ch05" data-mechanism="ch05">依赖就绪：插件取得工具注册表 → 注册校对工具 → 本步条件通过 → 出现在工具单。依赖缺失：插件等候注册表，尚未注册。条件为假：工具已经注册，却不在本步工具单；其他工具不因此停用。比较注册定义和本步工具清单，就能区分后两种情况。示意依据：本机 DSH 0.2.2-rc.5《开发一个工具》与 dsh-tools README 的 Conditional tools。</div>
+<h3 id="事件类型化且分发模式是公开契约">事件：类型化，且分发模式是公开契约<a class="anchor" href="#事件类型化且分发模式是公开契约" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>Cordis 的第二个承诺是<strong>类型化事件</strong>。Harness 的事件用 TypeScript 声明合并登记事件名和 payload，再用五种分发模式之一分发。模式不同，监听器能做的事也不同：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>模式</th>
+<th>是否 await</th>
+<th>分发顺序</th>
+<th>是否有返回值</th>
+<th>典型用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>emit</code></td>
+<td>否</td>
+<td>按注册顺序观察</td>
+<td>否</td>
+<td>通知、遥测、UI 刷新</td>
+</tr>
+<tr>
+<td><code>waterfall</code></td>
+<td>否</td>
+<td>按注册顺序包装</td>
+<td>是</td>
+<td>拦截、改写、短路决策</td>
+</tr>
+<tr>
+<td><code>parallel</code></td>
+<td>是</td>
+<td>所有监听器并行</td>
+<td>否</td>
+<td>扇出到多个独立消费者</td>
+</tr>
+<tr>
+<td><code>serial</code></td>
+<td>是</td>
+<td>按注册顺序串行</td>
+<td>是</td>
+<td>有序检查点（如轮次收尾）</td>
+</tr>
+<tr>
+<td><code>bail</code></td>
+<td>否</td>
+<td>按注册顺序直到首个 bail 值</td>
+<td>是</td>
+<td>投票式裁决</td>
+</tr>
+</tbody></table></div>
+<p>表本身不稀奇，稀奇的是最后一句：<strong>分发模式是事件公开约定的一部分</strong>。Harness 要求每个新事件用 <code>@mode</code> 标签记录自己的模式，生成目录会把声明与调用点交叉校验。这相当于给“这个钩子能不能被拦截”立了法：<code>emit</code> 的监听器改不了任何东西，<code>waterfall</code> 的监听器必须调用 <code>next()</code> 才会把控制权交下去，不调用就直接短路。<a href="ch06-session-loop.html" class="link-internal">第 6 章</a>会看到，这套语义正是 Turn/Step 生命周期的骨架。</p>
+<h3 id="effect注册即副作用卸载即撤销">effect：注册即副作用，卸载即撤销<a class="anchor" href="#effect注册即副作用卸载即撤销" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>第三个承诺是<strong>可逆副作用</strong>。Cordis 里有两类东西：</p>
+<ul>
+<li>由 Cordis API 管理的注册（<code>ctx.on(...)</code>、<code>ctx.plugin(child)</code>、<code>ctx.tools.register(...)</code>）本身就是 effect，插件卸载时自动撤销；</li>
+<li>不由 Cordis 管理的资源（定时器、连接、watcher），必须包进 <code>ctx.effect()</code> 并返回一个 disposer。</li>
+</ul>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript">ctx.<span class="hljs-title function_">effect</span>(<span class="hljs-function">() =&gt;</span> {
+  <span class="hljs-keyword">const</span> timer = <span class="hljs-built_in">setInterval</span>(sync, <span class="hljs-number">30_000</span>)
+  <span class="hljs-keyword">return</span> <span class="hljs-function">() =&gt;</span> <span class="hljs-built_in">clearInterval</span>(timer)   <span class="hljs-comment">// 卸载、热重载时都会执行</span>
+})</code></pre></div>
+<p>官方教程还给了两个容易踩的细节：disposer 按注册顺序的<strong>逆序</strong>启动，但多个<strong>异步</strong> disposer 会并发运行——如果拆除必须有序，就把它们放进同一个 effect 里依次 await。另一个细节是 Fiber 状态机：<code>PENDING → LOADING → ACTIVE → UNLOADING → DISPOSED</code>，另有 <code>FAILED</code> 分支。PENDING 是“依赖的服务还没出现”，它不会报错、不会输出、也不会让 Node 的事件循环保持活跃，所以一个依赖没满足的插件可以静默地什么都不做、进程以 0 退出。这个状态是排查“我的插件为什么没生效”时的第一站。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="cards cards-3">
+      <div class="card">
+        <span class="card-kicker">01</span>
+        <h4>服务：稳定的 ctx 键</h4>
+        <p>能力按名字共享，消费方不 import 实现；依赖消失时自动卸载重载。</p>
+        <span class="card-tag">ctx.tools / ctx.llm / ctx.agents</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">02</span>
+        <h4>类型化事件：五种分发</h4>
+        <p>emit 观察、waterfall 拦截、serial 串行裁决；模式是公开契约。</p>
+        <span class="card-tag">@mode 标签</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">03</span>
+        <h4>effect：可逆副作用</h4>
+        <p>注册返回 disposer；卸载与热重载都按 effect 撤销。</p>
+        <span class="card-tag">ctx.effect / ctx.on</span>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 5-1　Cordis 的三个承诺共同支撑“卸载即撤销”，缺任何一个插件树都不可组合（来源：docs/cordis-primer.zh.md）</figcaption>
+</figure>
+<p><strong>结论：</strong> 共享能力用服务，观察与拦截用事件，外部资源用 effect；一条规则能覆盖 DSH 里绝大多数插件写法（如图 5-1）。</p>
+<h2 id="启动四层-patch-叠出一棵插件树">启动：四层 patch 叠出一棵插件树<a class="anchor" href="#启动四层-patch-叠出一棵插件树" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>理解了插件怎么写，下一个问题是：一次 <code>dsh</code> 启动到底从哪里得到这张插件清单？</p>
+<p>答案在 <code>packages/boot/app-boot/src/profile.ts</code> 的模块头注释与架构文档里，两处说法一致：</p>
+<ul>
+<li><strong>Profile</strong> 是放在 Harness home 里的具名组装，目录为 <code>$DSH_HOME/profiles/&lt;name&gt;</code>。它有一个 <code>package.json</code>，其中 <code>dsh.profile.bundles</code> 字段按序排列<strong>组合包列表</strong>；同一目录下还有用户自己的 <code>cordis.patch.yml</code>。</li>
+<li><strong>组合包（bundle）</strong> 是“配置项 + 挂载代码”的分发格式，在它自己的 <code>package.json</code> 里用 <code>dsh.bundle.patch</code> 声明一个 patch 文件或有序的 patch 文件列表，因此它插入的内容始终可被上层 patch。</li>
+<li>启动时，各层依次应用在<strong>空条目列表</strong>之上：先是 profile 中有序的组合包层，然后是 profile 自己的 <code>cordis.patch.yml</code>，再是 home patch（<code>$DSH_HOME/cordis.patch.yml</code>），最后是命令行 <code>--patch</code> overlay。<code>profile-context.ts</code> 的 <code>readProfilePatches()</code> 把这个顺序写成了四个展开项，一一对应（如图 5-2）。</li>
+</ul>
+<p>patch 的语义值得单独强调：一条 patch 按 <code>id</code> 定位某个条目，<strong>替换它的整个 <code>config</code>，或插入一条新条目</strong>。<code>preset</code> patch 则是在目标声明的 <code>config.plugins</code> 内应用同样的操作。这个语义直接决定了两件事：第一，你只能按 id 改自己关心的行，不能“往上一行里塞个字段”；第二，因为替换是整段替换，想改一个字段必须重写整段配置——这正是 <code>dsh-base</code> 的 patch 文件里为什么反复提醒“某行的值按模式不同就放到各模式组合包里，避免一行跨两层”。</p>
+<p>内置的五个 Profile 与组合包的对应关系如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Profile</th>
+<th>组合包顺序</th>
+<th>适用场景</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>web</code></td>
+<td><code>dsh-base</code> → <code>dsh-web-app</code></td>
+<td>浏览器应用，含 Host/Client 与完整工具集</td>
+</tr>
+<tr>
+<td><code>headless</code></td>
+<td><code>dsh-base</code> → <code>dsh-headless</code></td>
+<td>一次性运行器，不带服务器</td>
+</tr>
+<tr>
+<td><code>sdk</code></td>
+<td><code>dsh-base</code> → <code>dsh-sdk-app</code></td>
+<td>SDK JSON-RPC 服务器</td>
+</tr>
+<tr>
+<td><code>acp</code></td>
+<td><code>dsh-base</code> → <code>dsh-acp-app</code></td>
+<td>仅自动化场景的 ACP 服务器</td>
+</tr>
+<tr>
+<td><code>sdk-minimal</code></td>
+<td><code>dsh-sdk-minimal</code></td>
+<td>刻意保留的例外：独立完整配置树，不套 <code>dsh-base</code></td>
+</tr>
+</tbody></table></div>
+<p><code>dsh-base</code> 是 <code>web</code>、<code>headless</code>、<code>sdk</code>、<code>acp</code> 的共享第一层：模型适配器、工具、持久化、沙箱与审批策略、设置、凭据、遥测。模式组合包只追加自己那块：<code>dsh-web-app</code> 加浏览器应用，<code>dsh-headless</code> 加无服务器运行器，<code>dsh-sdk-app</code> 加 JSON-RPC 服务器，<code>dsh-acp-app</code> 加自动化服务器。<code>sdk-minimal</code> 是官方文档点名的例外，它不应用 <code>dsh-base</code>，拥有一棵完整的显式 SDK 配置树——这正是“组合包可以完全替换默认组装”的证明。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer">
+        <span class="arch-label">入口</span>
+        <div class="arch-items"><span>dsh CLI</span><span>Desktop Host</span><span>TypeScript SDK</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">Profile</span>
+        <div class="arch-items"><span>$DSH_HOME/profiles/web</span><span>dsh.profile.bundles</span><span>cordis.patch.yml</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">组合包</span>
+        <div class="arch-items"><span>dsh-base</span><span>dsh-web-app</span></div>
+      </div>
+      <div class="arch-layer arch-hl">
+        <span class="arch-label">Patch 叠层</span>
+        <div class="arch-items"><span>bundle patches</span><span>profile patch</span><span>home patch</span><span>--patch</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">运行时</span>
+        <div class="arch-items"><span>插件条目树</span><span>ctx 服务</span><span>事件分发</span></div>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 5-2　四层 patch 依次覆盖在空条目列表上，最终得到一棵可按 id 寻址的运行时插件树（来源：packages/boot/app-boot/src/profile-context.ts）</figcaption>
+</figure>
+<p>启动链路上还有两个工程细节。其一是 HMR：base 启用只监听配置的 <code>dsh-hmr</code>，headless、SDK 与 ACP 禁用它，<code>sdk-minimal</code> 干脆不包含它；Profile patch 可以覆盖这些默认值。其二是 launcher：受支持的 Node 应用只能通过具名 profile 启动（<code>dsh --profile &lt;name&gt;</code> 或 <code>dsh &lt;name&gt;</code>），launcher 提供 profile 数据与就绪信号。Profile 同时是<strong>版本隔离单位</strong>：树外插件装在 profile 目录自己的依赖里，组合包先按安装位置解析、再按 profile 目录解析，而 profile 自己的 <code>node_modules</code> 里由 pnpm 管理的条目优先，因此同一台机器上的 <code>web</code> 与 <code>sdk</code> 可以各自锁定插件版本，互不牵连。桌面应用是另一条入口：Electron 壳在签名资源里携带精确匹配的生产运行时，拥有保留的 <code>$DSH_HOME/profiles/desktop</code>，与 npm CLI 共享产品数据，但包、启用选择与锁文件保持独立——这也是为什么“桌面里能用、CLI 里不能用”这类问题，第一步应该比对两边 profile 的条目树。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">两个最常见的事故模式。第一，<strong>把 patch 当深合并用</strong>：patch 只替换整个 <code>config</code>，你在自己的 patch 里只写 <code>maxParallelToolCalls</code>，会把原条目里其他配置一起清掉。第二，<strong>依赖缺失却静默退出</strong>：插件 <code>inject</code> 了一个没被加载的服务，它会停在 PENDING，不报错、不输出、进程以 0 退出；排查时先看 <code>--dump-config</code> 里提供方那一行在不在，再看插件是否处于 PENDING。</span></div><div class="callout-body">
+</div></div>
+<p><strong>结论：</strong> 升级 DSH 的实际工作量，取决于你的定制分布在 patch 层还是散落在源码里；前者是重放配置，后者是合并分支。</p>
+<h2 id="核心包与它们的-ctx-键">核心包与它们的 <code>ctx</code> 键<a class="anchor" href="#核心包与它们的-ctx-键" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>DSH 的核心包不多，且每个都对应一个 <code>ctx</code> 键。下表按官方架构文档整理：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>包</th>
+<th>职责</th>
+<th><code>ctx</code> 键</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>core/session</code></td>
+<td>仅追加的 <code>SessionEvent</code> 日志和内存存储</td>
+<td><code>ctx.sessions</code></td>
+</tr>
+<tr>
+<td><code>core/system-prompt</code></td>
+<td>提示词片段与工具 schema 的组装</td>
+<td><code>ctx.systemPrompt</code></td>
+</tr>
+<tr>
+<td><code>core/tools</code></td>
+<td>作用域化的工具注册表与带把关的执行流水线</td>
+<td><code>ctx.tools</code></td>
+</tr>
+<tr>
+<td><code>core/agent</code></td>
+<td><code>Agent</code> 接口、活跃 agent 注册表与 <code>agent/*</code> 事件</td>
+<td><code>ctx.agents</code></td>
+</tr>
+<tr>
+<td><code>core/agent-loop</code></td>
+<td>实现该接口的默认驱动器</td>
+<td><code>ctx.agentLoop</code></td>
+</tr>
+<tr>
+<td><code>core/scope</code></td>
+<td>按 agent 划分作用域的注册原语</td>
+<td>库，无 <code>ctx</code> 键</td>
+</tr>
+<tr>
+<td><code>llm/llm</code></td>
+<td>消息与流式词汇表，以及适配器 seam</td>
+<td><code>ctx.llm</code></td>
+</tr>
+</tbody></table></div>
+<p>一个轮次按同一条循环流经其中六个包：<code>agent-loop</code> 里的 driver 认领一条排队提示词，在会话日志（<code>ctx.sessions</code>）上开启轮次，通过 <code>system-prompt</code>（<code>ctx.systemPrompt</code>）组装请求前缀并从日志派生历史，经 LLM seam（<code>ctx.llm</code>）流式获取响应，经工具注册表（<code>ctx.tools</code>）分发调用，再把每个模型可见的事实追加回日志，供下一步派生。</p>
+<p><code>core/scope</code> 是这里唯一的非服务包：一个零依赖库（<code>createScope</code>/<code>scopeOf</code>/<code>scopeTarget</code>），在模块图中位于 <code>session/</code> 与 <code>system-prompt/</code> 之下，正是为了让它们消费它而不形成环。<code>agent-loop</code> 则是公开 <code>Agent</code> 约定的唯一具体实现，它在 <code>ctx.agents.withInitiator()</code> 内运行每个 driver；<strong>扩展插件依赖 <code>agent</code> 而非 <code>agent-loop</code></strong>，所以循环保持可替换。这句话是“没有特权内核”最硬的一块：连“驱动 agent 的那层循环”本身都只是个实现了接口的插件。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="cards cards-4">
+      <div class="card"><span class="card-kicker">core</span><h4>agent / agent-loop / scope</h4><p>Agent 接口、默认驱动器、按 agent 的作用域原语。</p><span class="card-tag">ctx.agents / ctx.agentLoop</span></div>
+      <div class="card"><span class="card-kicker">session</span><h4>事件日志与持久化</h4><p>仅追加日志、持久化 seam、投影、查询。</p><span class="card-tag">ctx.sessions</span></div>
+      <div class="card"><span class="card-kicker">prompt</span><h4>system-prompt</h4><p>提示词段落与工具 schema 的组装。</p><span class="card-tag">ctx.systemPrompt</span></div>
+      <div class="card"><span class="card-kicker">tools</span><h4>tools 与工具包</h4><p>注册表、执行流水线，以及 fs/bash/jobs 等具体工具。</p><span class="card-tag">ctx.tools</span></div>
+      <div class="card"><span class="card-kicker">llm</span><h4>LLM 适配器</h4><p>消息与流式词汇，以及可替换的提供方。</p><span class="card-tag">ctx.llm</span></div>
+      <div class="card"><span class="card-kicker">boot</span><h4>app-boot / bundle</h4><p>Profile 解析、patch 叠层、官方组合包。</p><span class="card-tag">launcher</span></div>
+      <div class="card"><span class="card-kicker">exec</span><h4>fs / shell / sandbox</h4><p>同一个执行世界的文件、进程、终端与沙箱策略。</p><span class="card-tag">ctx.fs / ctx.shell</span></div>
+      <div class="card"><span class="card-kicker">surface</span><h4>web / host / client</h4><p>Web 服务器、GUI Host、浏览器客户端与 slots。</p><span class="card-tag">ui 扩展点</span></div>
+    </div>
+  </div>
+  <figcaption>图 5-3　按职责把包分成八组：每组都对应可替换的服务或订阅的事件，而不是“内核的一部分”（来源：packages/README.md 与 docs/architecture.zh.md）</figcaption>
+</figure>
+<p><strong>结论：</strong> 包表真正的用途不是背名字，而是给出“可替换清单”（如图 5-3 的八组）——每个 <code>ctx</code> 键都是一个可以自研、外购或替换的接缝位置。</p>
+<h2 id="三种事件域事实控制与策略">三种事件域：事实、控制与策略<a class="anchor" href="#三种事件域事实控制与策略" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>插件之间除了服务，还靠事件通信。DSH 把事件分成三个域，这个划分比“事件列表”重要得多，因为它决定了每个事实的归属与生命周期。</p>
+<ul>
+<li><strong>会话事件</strong>是追加到日志并通过 <code>session/event</code> 广播的<strong>持久事实</strong>。典型如 <code>turn/start</code>、<code>step/start</code>、<code>user/message</code>、<code>assistant/message</code>、<code>tool/call</code>、<code>tool/result</code>、<code>request/header</code>。判断标准只有一条：这个事实必须在重新加载后仍然存在吗？</li>
+<li><strong>Agent 事件</strong>（<code>agent/*</code>）携带活跃 <code>Agent</code>，覆盖 inbox、步骤、状态、请求、验证与续跑。典型如 <code>agent/status</code>、<code>agent/pre-step</code>、<code>agent/request-error</code>、<code>agent/turn-stopping</code>、<code>agent/inbox/claimed</code>。要<strong>观察或拦截进行中的工作</strong>，用它。三者的持久化边界如图 5-4。</li>
+<li><strong>能力事件</strong>让你<strong>无需导入循环</strong>就向某个 seam（<code>fs/*</code>、<code>tools/*</code>、<code>telemetry/*</code>）附加策略和适配器。它们不写日志，只在调用路径上起作用。</li>
+</ul>
+<p>还有一个容易被忽略的时序事实：<code>session/event</code> 是<strong>同步通知</strong>。挂载的持久化后端按会话 id 把事件路由进活跃写句柄的有界 write-behind 窗口，而不阻塞生产方；<code>ctx.sessions.flush(session)</code> 才是持久化屏障。这意味着插件监听 <code>session/event</code> 时看到的是“已提交到内存日志”的事实，不一定是“已落盘”的事实。要读盘后数据，必须自己等待 flush（见<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 720 380" role="img" aria-label="三种事件域与持久化边界：会话事件写入仅追加日志，Agent 事件与能力事件留在进程内">
+      <defs>
+        <marker id="arr-event" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g class="node"><rect x="60" y="18" width="600" height="58" rx="10"/><text x="360" y="42" text-anchor="middle" font-size="14">会话事件（持久事实）</text><text x="360" y="63" text-anchor="middle" font-size="11" fill="var(--muted)">turn/start · step/start · user/message · assistant/message · tool/call · tool/result</text></g>
+      <path d="M 360 76 L 360 106" fill="none" stroke="var(--muted)" marker-end="url(#arr-event)"/>
+      <g class="node"><rect x="60" y="110" width="600" height="58" rx="10"/><text x="360" y="134" text-anchor="middle" font-size="14">仅追加日志 + session/event 广播</text><text x="360" y="155" text-anchor="middle" font-size="11" fill="var(--muted)">JSONL 物理承载（第 11 章）；deriveMessages() 从同一份日志投影模型历史</text></g>
+      <line x1="30" y1="196" x2="690" y2="196" stroke="var(--accent-2)" stroke-dasharray="6 6"/>
+      <text x="30" y="188" font-size="11" fill="var(--accent-2)">持久化边界：线以上重启后仍在，线以下随进程消失</text>
+      <g class="node"><rect x="60" y="214" width="600" height="58" rx="10"/><text x="360" y="238" text-anchor="middle" font-size="14">Agent 事件（实时控制与状态）</text><text x="360" y="259" text-anchor="middle" font-size="11" fill="var(--muted)">agent/pre-step · agent/request-error · agent/turn-stopping · agent/inbox/claimed · agent/status</text></g>
+      <g class="node"><rect x="60" y="294" width="600" height="58" rx="10"/><text x="360" y="318" text-anchor="middle" font-size="14">能力事件（seam 策略与适配器）</text><text x="360" y="339" text-anchor="middle" font-size="11" fill="var(--muted)">fs/* · tools/pre-execute · tools/execute · tools/post-execute · telemetry/*</text></g>
+    </svg>
+  </div>
+  <figcaption>图 5-4　判断一个事实该放哪，只需问“重启后还必须存在吗”：是则进会话日志，否则用 agent 事件或能力事件（来源：docs/architecture.zh.md#events）</figcaption>
+</figure>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">持久化边界不是存储细节，而是<strong>事实归属规则</strong>。DSH 有一条硬约束：“模型可见即已记录”——每个模型请求都必须能从日志重建，新增模型可见输入就必须新增会话事件。反过来，<code>agent/*</code> 这类实时控制事件可以丢，因为重启后由日志重算即可。把“想持久化的东西”塞进 agent 事件，或把“只影响当前这一步的策略”写进日志，都是把边界弄反。</span></div><div class="callout-body">
+</div></div>
+<p>一个具体判断练习：想统计“每次工具调用花了多少时间”，用于事后审计——这是持久事实的派生需求，应该从 <code>tool/call</code> 与 <code>tool/result</code> 的日志派生，或在插件自己的日志事件里记录；想给 UI 做一个“工具正在执行”的转圈——这是实时状态，订阅 <code>agent/*</code> 或驱动 <code>session/event</code> 的增量即可，不必持久化。</p>
+<p><strong>结论：</strong> 三种事件域划分的是“事实 / 控制 / 策略”，不是“重要程度”；放错域通常在两件事上暴露：恢复后不一致，或者策略在重启后失效。</p>
+<h2 id="seam一个能力三种角色">seam：一个能力，三种角色<a class="anchor" href="#seam一个能力三种角色" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>架构文档对<strong>能力 seam（接缝）<strong>的定义很克制：一项可替换能力，包含三种角色——声明接口的 <strong>Service Definition</strong>、实现它的 <strong>Service Provider</strong>、使用它的 <strong>Consumer</strong>（通常是面向模型的工具）。一个包可以合并承担多个角色，但</strong>单一角色本身不是 seam</strong>；添加一项能力意味着把三者一并设计。</p>
+<p>文件系统是最好懂的完整例子：</p>
+<ul>
+<li><strong>Service Definition</strong>：<code>dsh-fs</code> 拥有 <code>ctx.fs</code> 和受防护的文件变更操作；</li>
+<li><strong>Service Provider</strong>：<code>dsh-fs-local</code> 实现本地磁盘后端，<code>dsh-fs-sandbox</code> 提供沙箱后的实现；</li>
+<li><strong>Consumer</strong>：<code>dsh-tool-fs</code> 直接执行面向模型的 read/write/edit 并渲染结果；</li>
+<li><strong>策略</strong>：<code>dsh-fs-observation-policy</code> 不是第四个角色，而是通过 <code>fs/*</code> 事件追加“先读后写”新鲜度规则的可选插件。</li>
+</ul>
+<p>官方文档特意强调：替换后端<strong>不会改变策略或工具 schema</strong>。这就是三角色的价值——三边可以独立演化（如图 5-5）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 560 380" role="img" aria-label="能力 seam 的三种角色：Service Definition、Provider、Consumer">
+      <defs>
+        <marker id="arr-seam" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g class="node"><rect x="170" y="30" width="220" height="66" rx="10"/><text x="280" y="58" text-anchor="middle" font-size="14">Service Definition</text><text x="280" y="80" text-anchor="middle" font-size="11" fill="var(--muted)">接口 + 事件词汇（ctx.fs / fs/*）</text></g>
+      <g class="node"><rect x="40" y="250" width="220" height="66" rx="10"/><text x="150" y="278" text-anchor="middle" font-size="14">Service Provider</text><text x="150" y="300" text-anchor="middle" font-size="11" fill="var(--muted)">dsh-fs-local / dsh-fs-sandbox</text></g>
+      <g class="node"><rect x="300" y="250" width="220" height="66" rx="10"/><text x="410" y="278" text-anchor="middle" font-size="14">Consumer</text><text x="410" y="300" text-anchor="middle" font-size="11" fill="var(--muted)">dsh-tool-fs（面向模型的工具）</text></g>
+      <path d="M 210 246 C 210 190 230 140 250 100" fill="none" stroke="var(--muted)" marker-end="url(#arr-seam)"/>
+      <text x="60" y="180" font-size="12" fill="var(--muted)">实现（implements）</text>
+      <path d="M 350 246 C 350 190 330 140 312 100" fill="none" stroke="var(--muted)" marker-end="url(#arr-seam)"/>
+      <text x="370" y="180" font-size="12" fill="var(--muted)">消费（uses）</text>
+      <text x="280" y="352" text-anchor="middle" font-size="12" fill="var(--accent)">替换 Provider，Consumer 与 Definition 都不用改</text>
+    </svg>
+  </div>
+  <figcaption>图 5-5　seam 的三个角色必须一起设计：只写接口不写提供方，或只写提供方不定义消费方，都不构成可替换能力（来源：docs/architecture.zh.md#capability-seams）</figcaption>
+</figure>
+<p>seam 也是“一个提供方改变整个产品”的机关。官方举的例子是：文件系统与进程提供方共享同一个执行世界，因此把它们指向远程沙箱，也就把 Bash、PTY 和 LSP 一并搬了过去，无需提供方专用 fork。子代理提供方同理，同一个接口之后可以是“新建一个子 agent”，也可以是“把一个轮次委派给另一个产品”——<a href="ch10-subagents.html" class="link-internal">第 10 章</a>会展开。</p>
+<p><strong>结论：</strong> 判断一个扩展点是不是 seam，数角色而不是数包：Definition、Provider、Consumer 是否都能在仓库里指出来；只有 Provider 的那是硬编码，只有 Definition 的那是空接口。</p>
+<h2 id="新行为挂在哪里">新行为挂在哪里<a class="anchor" href="#新行为挂在哪里" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>现在到了最实用的一张表。官方架构文档有一节“新行为的归属位置”，原则是：新行为附加到已有文档记录的扩展点；改动循环本身时，这张映射要随之更新。下面按企业定制最常见的需求重写为一张决策表：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>你的目标</th>
+<th>挂载机制</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>接入内部模型网关</td>
+<td>在 <code>ctx.llm</code> 上注册一个适配器（提供方）</td>
+</tr>
+<tr>
+<td>增加一个面向模型的能力</td>
+<td>在 <code>ctx.tools</code> 上 <code>register</code>；schema 自动进入提示词组装</td>
+</tr>
+<tr>
+<td>让某个会话拥有不同能力集</td>
+<td>组装一个 agent preset；组内服务行需要 <code>isolate</code> realm</td>
+</tr>
+<tr>
+<td>换 shell 执行后端</td>
+<td>注册 <code>ctx.shell</code> 后端；本地后端经 <code>ctx.subprocess</code> spawn</td>
+</tr>
+<tr>
+<td>增加一个用户命令（不花模型轮次）</td>
+<td>在 <code>ctx.commands</code> 上注册</td>
+</tr>
+<tr>
+<td>限制或记录文件系统访问</td>
+<td>注册 <code>ctx.fs</code> 提供方，或监听 <code>fs/*</code> 事件</td>
+</tr>
+<tr>
+<td>拦截请求、工具或轮次</td>
+<td>用对应的 <code>agent/*</code> 或 <code>tools/*</code> 事件；<code>agent/turn-stopping</code> 可停轮</td>
+</tr>
+<tr>
+<td>给模型补充上下文</td>
+<td>调用 <code>agent.inject()</code>，它落到下一次获准的请求</td>
+</tr>
+<tr>
+<td>新增需要持久化的会话状态</td>
+<td>扩展 <code>SessionEventMap</code>，从日志渲染与回放</td>
+</tr>
+<tr>
+<td>把注册限定到单个 agent</td>
+<td>使用该 agent 的 <code>agent.ctx</code></td>
+</tr>
+</tbody></table></div>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span></div><div class="callout-body">
+<ul>
+<li>如果需求改变的是“谁来提供某种能力”，那么做 Provider，并把 Definition 与 Consumer 单独检查一遍。</li>
+<li>如果需求只是“在既有调用前后做点事”，那么挂事件，不要包一层 Consumer。</li>
+<li>如果需求会产生模型可见的新输入，那么必须先新增会话事件，否则“模型可见即已记录”会被破坏。</li>
+<li>如果需求只影响单个会话，那么用 agent preset 或 <code>agent.ctx</code>，不要改全局配置。</li>
+<li>如果需求需要改动 <code>agent-loop</code> 本身，那么先确认官方映射表里真的没有对应扩展点；改循环要同步更新 docs/architecture.zh.md。</li>
+</ul>
+</div></div>
+<p>还有一个反面清单。<strong>不要</strong>为了加一个审计字段去改 <code>agent-loop</code>；<strong>不要</strong>把一次性需求做成 seam（三个角色都要长期维护）；<strong>不要</strong>把策略内嵌进面向模型的工具里——文件系统的做法是范例：工具只调用 <code>ctx.fs</code> 并分发 <code>fs/*</code> 事件，策略插件裁决事件，移除策略插件不会破坏工具。</p>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title">插件化改变的是<strong>定制成本的结构</strong>，不是定制成本的总量。把定制放进插件与 patch 层，换来的是升级时只需对齐配置行、可随时禁用回滚、每个定制有独立的 owner 与生命周期；代价是要维护插件 API 的兼容性、要写“插件卸载后行为恢复”的测试、要治理私有插件仓库。给管理者的判断法是：<strong>定制会随业务变化而频繁变化的，做成插件；只是当前版本一次性补丁的，宁可不做</strong>——长期看，最贵的不是写插件，而是维护一堆没人敢删的 fork。</span></div><div class="callout-body">
+</div></div>
+<h2 id="动手写一个最小插件">动手写一个最小插件<a class="anchor" href="#动手写一个最小插件" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>把前面三件事合起来，就是一个最小可用插件：注册一个服务、监听一个会话事件、再用 effect 管一个定时器。下面的代码是<strong>示意</strong>——它是你放在 Profile 目录 <code>package.json</code> 依赖里的树外插件，不属于 DSH 仓库，但只用官方 API：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="你的插件：src/index.ts（示意，省略错误处理）">你的插件：src/index.ts（示意，省略错误处理）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">import</span> { <span class="hljs-title class_">Service</span>, <span class="hljs-keyword">type</span> <span class="hljs-title class_">Context</span> } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;@deepseek-ai/cordis&#x27;</span>
+
+<span class="hljs-keyword">declare</span> <span class="hljs-variable language_">module</span> <span class="hljs-string">&#x27;@deepseek-ai/cordis&#x27;</span> {
+  <span class="hljs-keyword">interface</span> <span class="hljs-title class_">Context</span> {
+    <span class="hljs-comment">/** 本插件贡献的服务；其他插件通过 ctx.auditBudget 消费。 */</span>
+    <span class="hljs-attr">auditBudget</span>: <span class="hljs-title class_">AuditBudgetService</span>
+  }
+}
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">class</span> <span class="hljs-title class_">AuditBudgetService</span> <span class="hljs-keyword">extends</span> <span class="hljs-title class_ inherited__">Service</span> {
+  <span class="hljs-keyword">private</span> spent = <span class="hljs-number">0</span>
+  <span class="hljs-title function_">constructor</span>(<span class="hljs-params"><span class="hljs-attr">ctx</span>: <span class="hljs-title class_">Context</span></span>) {
+    <span class="hljs-variable language_">super</span>(ctx, <span class="hljs-string">&#x27;auditBudget&#x27;</span>)   <span class="hljs-comment">// 占住 ctx.auditBudget；注册本身是 effect</span>
+  }
+  <span class="hljs-title function_">charge</span>(<span class="hljs-attr">usage</span>: { <span class="hljs-attr">inputTokens</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">outputTokens</span>: <span class="hljs-built_in">number</span> }): <span class="hljs-built_in">void</span> {
+    <span class="hljs-variable language_">this</span>.<span class="hljs-property">spent</span> += usage.<span class="hljs-property">inputTokens</span> + usage.<span class="hljs-property">outputTokens</span>
+  }
+  <span class="hljs-keyword">get</span> <span class="hljs-title function_">total</span>(): <span class="hljs-built_in">number</span> { <span class="hljs-keyword">return</span> <span class="hljs-variable language_">this</span>.<span class="hljs-property">spent</span> }
+}
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> name = <span class="hljs-string">&#x27;acme-budget&#x27;</span>
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> inject = [<span class="hljs-string">&#x27;sessions&#x27;</span>]   <span class="hljs-comment">// 等会话服务就绪后再 apply</span>
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">apply</span>(<span class="hljs-params"><span class="hljs-attr">ctx</span>: <span class="hljs-title class_">Context</span></span>): <span class="hljs-built_in">void</span> {
+  ctx.<span class="hljs-title function_">plugin</span>(<span class="hljs-title class_">AuditBudgetService</span>)     <span class="hljs-comment">// 类插件：卸载时服务随之移除</span>
+  ctx.<span class="hljs-title function_">on</span>(<span class="hljs-string">&#x27;session/event&#x27;</span>, <span class="hljs-function">(<span class="hljs-params">_session, event</span>) =&gt;</span> {
+    <span class="hljs-keyword">if</span> (event.<span class="hljs-property">type</span> !== <span class="hljs-string">&#x27;assistant/message&#x27;</span> || event.<span class="hljs-property">data</span>.<span class="hljs-property">usage</span> === <span class="hljs-literal">undefined</span>) <span class="hljs-keyword">return</span>
+    ctx.<span class="hljs-property">auditBudget</span>.<span class="hljs-title function_">charge</span>(event.<span class="hljs-property">data</span>.<span class="hljs-property">usage</span>)   <span class="hljs-comment">// 只读监听，不改事件</span>
+  })
+  ctx.<span class="hljs-title function_">effect</span>(<span class="hljs-function">() =&gt;</span> {                 <span class="hljs-comment">// 非 Cordis 管理的资源必须显式 effect</span>
+    <span class="hljs-keyword">const</span> timer = <span class="hljs-built_in">setInterval</span>(<span class="hljs-function">() =&gt;</span> <span class="hljs-variable language_">console</span>.<span class="hljs-title function_">log</span>(<span class="hljs-string">&#x27;budget&#x27;</span>, ctx.<span class="hljs-property">auditBudget</span>.<span class="hljs-property">total</span>), <span class="hljs-number">60_000</span>)
+    <span class="hljs-keyword">return</span> <span class="hljs-function">() =&gt;</span> <span class="hljs-built_in">clearInterval</span>(timer)   <span class="hljs-comment">// 卸载与热重载时撤销</span>
+  })
+}</code></pre></div>
+<p>逐行解读三个承诺在这里的落点：<code>super(ctx, &#39;auditBudget&#39;)</code> 让能力有了稳定键；<code>ctx.on(&#39;session/event&#39;, ...)</code> 让插件不必 import 循环或持久化实现，只消费持久事实；<code>ctx.effect(...)</code> 让定时器有了确定的拆除时机。如果这个插件被你的 patch 设成 <code>disabled: true</code>，或整个包被卸载，服务、监听器、定时器会一起消失，不会留下半个贡献。</p>
+<p>如果你要注册的是工具而不是服务，写法同构：<code>ctx.tools.register(defineTool({ ... }))</code> 返回的 disposer 会被注册表挂到调用插件上，卸载时自动撤销——官方教程对 harness 注册表的描述就是“注册表会把返回的 disposer 附着到调用插件上”。<a href="ch07-tools-pipeline.html" class="link-internal">第 7 章</a>会拆开工具流水线，这里只需记住：<strong>每个注册都有对应的 disposer，这是插件可组合的前提</strong>。</p>
+<h2 id="源码考古">源码考古<a class="anchor" href="#源码考古" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>文件</strong>：<code>packages/core/agent-loop/src/index.ts</code>（节选，289–337 行，略去部分构造与启动逻辑）。</p>
+<p>这段是“连循环都是插件”最直接的证据：<code>AgentLoop</code> 就是一个 <code>Service</code> 子类，用 <code>static inject</code> 声明它要的六项服务，用 <code>ctx.effect</code> 把自己注册成 <code>AgentFactory</code>。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/core/agent-loop/src/index.ts（节选）">packages/core/agent-loop/src/index.ts（节选）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">/** Concrete agent factory and driver service. */</span>
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">class</span> <span class="hljs-title class_">AgentLoop</span> <span class="hljs-keyword">extends</span> <span class="hljs-title class_ inherited__">Service</span> <span class="hljs-keyword">implements</span> <span class="hljs-title class_">AgentFactory</span> {
+  <span class="hljs-keyword">static</span> inject = [<span class="hljs-string">&#x27;agents&#x27;</span>, <span class="hljs-string">&#x27;sessions&#x27;</span>, <span class="hljs-string">&#x27;llm&#x27;</span>, <span class="hljs-string">&#x27;tools&#x27;</span>, <span class="hljs-string">&#x27;systemPrompt&#x27;</span>, <span class="hljs-string">&#x27;sessionProjections&#x27;</span>]
+
+  <span class="hljs-title function_">constructor</span>(<span class="hljs-params"><span class="hljs-attr">ctx</span>: <span class="hljs-title class_">Context</span>, <span class="hljs-attr">config</span>: <span class="hljs-title class_">Config</span></span>) {
+    <span class="hljs-variable language_">super</span>(ctx, <span class="hljs-string">&#x27;agentLoop&#x27;</span>)
+    <span class="hljs-variable language_">this</span>.<span class="hljs-property">config</span> = { <span class="hljs-comment">/* … 应用 launcher 身份并校验声明式 agent … */</span> }
+    <span class="hljs-variable language_">this</span>.<span class="hljs-property">ownership</span> = <span class="hljs-keyword">new</span> <span class="hljs-title class_">FactoryOwnership</span>(ctx.<span class="hljs-property">fiber</span>)
+    <span class="hljs-variable language_">this</span>.<span class="hljs-property">runtime</span> = { ctx }
+  }
+
+  <span class="hljs-keyword">protected</span> <span class="hljs-keyword">async</span> [<span class="hljs-title class_">Service</span>.<span class="hljs-property">init</span>](): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-built_in">void</span>&gt; {
+    <span class="hljs-keyword">const</span> ctx = <span class="hljs-variable language_">this</span>.<span class="hljs-property">runtime</span>.<span class="hljs-property">ctx</span>
+    ctx.<span class="hljs-title function_">effect</span>(<span class="hljs-function">() =&gt;</span> <span class="hljs-function">() =&gt;</span> <span class="hljs-variable language_">this</span>.<span class="hljs-property">ownership</span>.<span class="hljs-title function_">dispose</span>(), <span class="hljs-string">&#x27;agentLoop.transactions()&#x27;</span>)
+    <span class="hljs-variable language_">this</span>.<span class="hljs-property">modelProjectionHandle</span> = <span class="hljs-keyword">await</span> ctx.<span class="hljs-property">sessionProjections</span>.<span class="hljs-title function_">register</span>(modelSelectionProjectionDefinition)
+    <span class="hljs-variable language_">this</span>.<span class="hljs-property">inboxProjectionHandle</span> = <span class="hljs-keyword">await</span> ctx.<span class="hljs-property">sessionProjections</span>.<span class="hljs-title function_">register</span>(inboxProjectionDefinition)
+    ctx.<span class="hljs-title function_">effect</span>(<span class="hljs-function">() =&gt;</span> ctx.<span class="hljs-property">agents</span>.<span class="hljs-title function_">setFactory</span>(<span class="hljs-variable language_">this</span>), <span class="hljs-string">&#x27;agentLoop.setFactory()&#x27;</span>)
+    <span class="hljs-comment">// …</span>
+  }
+}</code></pre></div>
+<p>解读三点。第一，<code>extends Service</code> 加上 <code>super(ctx, &#39;agentLoop&#39;)</code>，意味着它在运行时只是 <code>ctx.agentLoop</code> 这个键的拥有者；消费方拿到的不是这个类，而是接口。第二，<code>static inject</code> 列出六个依赖，激活顺序由服务可用性决定，跟 YAML 行序无关。第三，最关键的是 <code>ctx.effect(() =&gt; ctx.agents.setFactory(this))</code>：循环不是自己“启动”的，而是把自己的工厂<strong>注册</strong>进 <code>ctx.agents</code> 的一个 effect 槽位；注册表换了、循环被卸载，这个槽位就空出来。这解释了为什么扩展插件“依赖 agent 而不依赖 agent-loop”：它们消费 <code>ctx.agents</code>，而 <code>ctx.agents</code> 属于 <code>core/agent</code> 包。</p>
+<p><strong>文件</strong>：<code>packages/core/tools/src/contracts.ts</code>（<code>ToolDefinition</code> 节选，略去内容投影、超时与 UI 展示字段）。再看一眼“面向模型的能力”长什么样。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/core/tools/src/contracts.ts（节选）">packages/core/tools/src/contracts.ts（节选）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">/** A registered tool: its schema plus the execution function. */</span>
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">ToolDefinition</span> <span class="hljs-keyword">extends</span> <span class="hljs-title class_">ToolSchema</span> {
+  <span class="hljs-comment">/** Mandatory canonical output declaration. */</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">output</span>: <span class="hljs-title class_">ToolOutputDefinition</span>
+  <span class="hljs-comment">/**
+   * Run one accepted call and return only its canonical lossless-JSON value.
+   * Async work must observe or forward exec.signal and settle only after its
+   * owned work reaches quiescence.
+   * <span class="hljs-doctag">@param</span> <span class="hljs-variable">args</span> - losslessly snapshotted, frozen model arguments.
+   * <span class="hljs-doctag">@param</span> <span class="hljs-variable">exec</span> - execution identity, cancellation signal, and context deferral.
+   * <span class="hljs-doctag">@returns</span> the canonical value declared by output.schema.
+   */</span>
+  <span class="hljs-title function_">execute</span>(<span class="hljs-attr">args</span>: <span class="hljs-built_in">unknown</span>, <span class="hljs-attr">exec</span>: <span class="hljs-title class_">ToolRunContext</span>): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-built_in">unknown</span>&gt;
+  <span class="hljs-comment">/** Optional: whether this call may join a parallel group. */</span>
+  isConcurrencySafe?(<span class="hljs-attr">args</span>: <span class="hljs-built_in">unknown</span>): <span class="hljs-built_in">boolean</span>
+}</code></pre></div>
+<p><code>ToolDefinition</code> 把“模型看见什么”（<code>ToolSchema</code>）、“执行什么”（<code>execute</code>）、“结果长什么样”（<code>output</code>）绑在一个类型里。注意 <code>execute</code> 的第二个参数叫 <code>exec</code>，它带着取消信号与执行身份——这是<a href="ch07-tools-pipeline.html" class="link-internal">第 7 章</a>工具流水线的入口，也是<a href="ch06-session-loop.html" class="link-internal">第 6 章</a>“取消如何传到工具”的源头。这里只需确认：<strong>工具也是一个注册项</strong>，<code>ctx.tools.register()</code> 返回的正是撤销它的 disposer（见 <code>packages/core/tools/src/index.ts</code> 的 <code>register</code> 方法，文档注释写明“returns the exact disposer that unregisters the tool”）。</p>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>DSH 没有需要打补丁的特权内核：模型适配器、工具注册表、会话日志、agent loop 都是插件，扩展方式是“在插件树里加或换一行”。</li>
+<li>Cordis 的三个承诺是：服务占稳定 <code>ctx</code> 键、类型化事件按五种模式分发、注册是可逆副作用。</li>
+<li>事件分发模式是公开契约：<code>emit</code> 只能观察，<code>waterfall</code> 必须 <code>next()</code> 委托，<code>serial</code> 按序裁决；写监听器前先确认模式。</li>
+<li>启动是四层叠加：组合包 patches → profile 的 <code>cordis.patch.yml</code> → home patch → <code>--patch</code> overlay；patch 按 id <strong>替换整段 config</strong>，不是深合并。</li>
+<li>六个核心包各自拥有一个 <code>ctx</code> 键；<code>core/scope</code> 是零依赖库；<code>agent-loop</code> 只是 <code>Agent</code> 接口的一个可替换实现。</li>
+<li>三种事件域按“重启后是否仍需存在”划分：会话事件进日志，agent 事件管实时控制，能力事件管 seam 策略。</li>
+<li>seam 必须三角色齐全（Definition / Provider / Consumer）；单一角色不是 seam。</li>
+<li>判断新行为归属时，先查官方映射表，再决定是 Provider、事件还是持久事件。</li>
+</ul>
+<p><strong>决策规则清单：</strong></p>
+<ul>
+<li>如果需求是替换某种能力的来源，那么做 Provider，并检查 Definition 与 Consumer 是否独立成立。</li>
+<li>如果需求只是“在既有调用前后做事”，那么挂事件，不要包 Consumer。</li>
+<li>如果需求产生模型可见的新输入，那么先扩展 <code>SessionEventMap</code>。</li>
+<li>如果需求只影响单个会话，那么用 agent preset 或 <code>agent.ctx</code>。</li>
+<li>如果需求必须改 <code>agent-loop</code> 本身，那么先证明映射表里没有扩展点，并同步更新架构文档。</li>
+</ul>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>★ 用“会话事件 / agent 事件 / 能力事件”三分类，判断下列需求各属于哪个域，并说明理由：① 给每条工具结果打一个审计编号；② 在 UI 上显示“模型正在思考”；③ 禁止写入 <code>.git/</code> 目录。</li>
+<li>★★ 一个同事说：“<code>dsh --dump-config</code> 打出来的条目这么多，改起来还不如直接改源码快。”请用 patch 层、升级成本、回滚能力三个维度反驳或部分同意他，并给出你会在什么情况下同意他。</li>
+<li>★★ 为什么“每个注册都有对应的 disposer”是插件热重载与回滚的前提？如果某个插件注册了工具却没有返回 disposer，会在什么场景下暴露问题？</li>
+<li>★★★（动手）基于本章的最小插件示例，在你的环境里写一个树外插件：监听 <code>session/event</code>，把每条 <code>assistant/message</code> 的 <code>usage.inputTokens</code> 累加，并通过 <code>agent/status</code> 在轮次结束时打印总数。要求：不修改 DSH 源码；用 Profile 的 patch 层启用；卸载插件后确认监听器与定时器都不再运行。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><code>docs/architecture.zh.md</code>：本章的事实底稿，尤其“核心包”“事件”“轮次流程”“新行为的归属位置”四节。</li>
+<li><code>docs/cordis-primer.zh.md</code>：服务、<code>inject</code>、五种分发模式与 waterfall 语义，读源码前先读它。</li>
+<li><code>docs/cordis-tutorial/03-services.zh.md</code>：用可运行的最小示例讲清“服务消失时依赖插件会怎样”。</li>
+<li><code>packages/bundle/base/cordis.patch.yml</code>：一份上百行的真实 patch 层，能直观看到“按 id 定位、整段替换”的写法。</li>
+<li><code>packages/core/agent-loop/README.zh.md</code>：<code>agent-loop</code> 如何把工厂注册进 <code>ctx.agents</code>，以及它的源码地图。</li>
+<li><code>docs/cookbook/extension-cookbook.zh.md</code>：把“想加一个能力”映射到具体扩展点的操作手册。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch04-harness-economics.html"><span class="pager-label">上一章</span><span class="pager-title">Harness 的经济学</span></a>
+<a class="pager-slot pager-next" href="ch06-session-loop.html"><span class="pager-label">下一章</span><span class="pager-title">会话与循环</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子一个真实的问题">引子：一个真实的问题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#没有内核的产品">没有内核的产品</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#cordis-的三件事">Cordis 的三件事</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#服务一个稳定的-ctx-键">服务：一个稳定的 ctx 键</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#事件类型化且分发模式是公开契约">事件：类型化，且分发模式是公开契约</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#effect注册即副作用卸载即撤销">effect：注册即副作用，卸载即撤销</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#启动四层-patch-叠出一棵插件树">启动：四层 patch 叠出一棵插件树</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#核心包与它们的-ctx-键">核心包与它们的 ctx 键</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#三种事件域事实控制与策略">三种事件域：事实、控制与策略</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#seam一个能力三种角色">seam：一个能力，三种角色</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#新行为挂在哪里">新行为挂在哪里</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#动手写一个最小插件">动手写一个最小插件</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#源码考古">源码考古</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+<script src="assets/js/mechanisms-a.js" defer></script><script src="assets/js/mechanisms-b.js" defer></script><script src="assets/js/mechanism-view.js" defer></script>
+</body>
+</html>

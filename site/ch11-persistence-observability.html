@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 11 章 持久化、恢复与可观测性 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 11 章 持久化、恢复与可观测性 凌晨两点半，编排服务被 OOM 杀掉。第二天上午，用户拿着昨天下午的一段对话来问：你昨天说好的报价呢？值班工程师打开应用日志，只有 request id 和状态码；打开数据库里的消息表，只有渲染后的 Markdown。没有人能回答三个最关键的问题：模型当时到底看到了什么、它做过什么、从哪一步开始不一样。本章回答这三个问题：一次 Agent 运行如何被持久化成可恢复、可回放、可检索的事实，以及出了事该去哪一层找证据。 本章学习目标 能解释“模型可见即已记录”这条约定如何把会话日志变成唯一真源，并判断一个新的输入是否必须新增会话事件。 能画出一个会话文件从 generation 选择、排他发布到崩溃修复的完整路径，并说明每一步的写所有权归谁。 能写一个脚本读取 JSONL 日志、校验 seq 连续、重放模型表面并给出崩溃闭合事件，并用它解释一次“模型看到的和 UI 显示的不一样”。 能区分投影（projection）、持久化投影缓存与会话检索三种读模型的职责与一致性保证，知道各自会旧到什么程度。 能判断一次线上事故该查事件日志、查投影还是查遥测，并说出每一种证据的盲区。 引子：一个真实的问题 一家做 SaaS 计费的公司把“账单答疑 Agent”接进了客服后台。上线第二周，一位客户投诉：“你们说这笔费用可以退，我点了确认，现在又说退不了。” 复盘从用户可见的对话开始：界面上一切正常，Agent 明确写了“已为您提交退款申请”。第一反应是查退款接口，接口日志显示根本没有收到请求。第二反应是查模型，换模型重跑同样的对话，结论一致。第三反应才对：把会话日志打印出来。 日志里有一个完整的 turn/start ，一个 assistant/message 携带三个 tool/call （查账单、算差额、提交退款），然后只有一个 tool/result">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+<link rel="stylesheet" href="assets/css/mechanism.css">
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第二篇　机制：解剖 DeepSeek Harness</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item is-current"><a href="ch11-persistence-observability.html" aria-current="page"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 11 章</span>
+<span class="doc-part">第二篇　机制：解剖 DeepSeek Harness</span>
+<span class="doc-reading">约 46 分钟 · 19,276 字</span></div>
+<div class="doc-body">
+<h1 id="第-11-章-持久化恢复与可观测性">第 11 章　持久化、恢复与可观测性<a class="anchor" href="#第-11-章-持久化恢复与可观测性" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>凌晨两点半，编排服务被 OOM 杀掉。第二天上午，用户拿着昨天下午的一段对话来问：你昨天说好的报价呢？值班工程师打开应用日志，只有 request id 和状态码；打开数据库里的消息表，只有渲染后的 Markdown。没有人能回答三个最关键的问题：模型当时到底看到了什么、它做过什么、从哪一步开始不一样。本章回答这三个问题：一次 Agent 运行如何被持久化成可恢复、可回放、可检索的事实，以及出了事该去哪一层找证据。</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能解释“模型可见即已记录”这条约定如何把会话日志变成唯一真源，并判断一个新的输入是否必须新增会话事件。</li>
+<li>能画出一个会话文件从 generation 选择、排他发布到崩溃修复的完整路径，并说明每一步的写所有权归谁。</li>
+<li>能写一个脚本读取 JSONL 日志、校验 seq 连续、重放模型表面并给出崩溃闭合事件，并用它解释一次“模型看到的和 UI 显示的不一样”。</li>
+<li>能区分投影（projection）、持久化投影缓存与会话检索三种读模型的职责与一致性保证，知道各自会旧到什么程度。</li>
+<li>能判断一次线上事故该查事件日志、查投影还是查遥测，并说出每一种证据的盲区。</li>
+</ul>
+<h2 id="引子一个真实的问题">引子：一个真实的问题<a class="anchor" href="#引子一个真实的问题" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>一家做 SaaS 计费的公司把“账单答疑 Agent”接进了客服后台。上线第二周，一位客户投诉：“你们说这笔费用可以退，我点了确认，现在又说退不了。”</p>
+<p>复盘从用户可见的对话开始：界面上一切正常，Agent 明确写了“已为您提交退款申请”。第一反应是查退款接口，接口日志显示根本没有收到请求。第二反应是查模型，换模型重跑同样的对话，结论一致。第三反应才对：把会话日志打印出来。</p>
+<p>日志里有一个完整的 <code>turn/start</code>，一个 <code>assistant/message</code> 携带三个 <code>tool/call</code>（查账单、算差额、提交退款），然后只有一个 <code>tool/result</code>——算差额的结果。进程在这之后崩了。重启后 <code>resume</code> 正常恢复了会话，并按规则补上了两条“工具没有结果”的错误结果；模型看到这两条错误，判断“提交失败”，于是重新提交了一次。问题在于第一次其实已经提交成功，只是结果没来得及落盘，而退款接口不是幂等的。</p>
+<p>同一份日志还暴露了第二个问题：UI 上显示六条消息，模型实际只看到两条。因为崩溃前刚触发过一次压缩，中间四条消息被 <code>replace</code> 操作移出了模型表面（surface），但它们仍然是日志里的事实，UI 的会话投影照旧渲染。</p>
+<p>两个症状、同一个根因：团队把“UI 显示的内容”当成了“模型看到的内容”，又把“进程内状态”当成了“已持久化的事实”。本章把这两件事拆开：日志是什么、写进去意味着什么、崩了怎么修、读出来要经过谁。</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">turn/start
+assistant/message        ← 3 个 tool/call（查账单 / 算差额 / 提交退款）
+tool/result              ← 只有「算差额」有结果；提交退款的结果没落盘
+✂ 进程崩溃
+turn/end { kind: &#x27;interrupted&#x27; }   ← resume 事后追加的合成闭合事件
+tool/result ×2 (isError)           ← TOOL_OUTCOME_UNKNOWN / TOOL_NOT_STARTED</code></pre></div>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title">上面的复盘是按 DSH 的真实机制构造的：<code>interruptedTurnClosers</code> 会为“已记录 <code>tool/call</code> 但没有结果”的调用补一条 <code>TOOL_OUTCOME_UNKNOWN</code>，并要求模型只重试只读或幂等工作（<code>packages/core/session/src/repair.ts</code>）。真实项目里最常见的版本不是“模型判断错了”，而是“非幂等工具 + 结果丢失”。把它放在开头，是因为它同时串起本章的四件事：日志、恢复、投影、排查。</span></div><div class="callout-body">
+</div></div>
+<h2 id="111-一个会话一个文件日志的物理形态">11.1 一个会话一个文件：日志的物理形态<a class="anchor" href="#111-一个会话一个文件日志的物理形态" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>先看最小的物理事实：一个会话在磁盘上就是一个目录，里面是该会话的<strong>不可变 generation 文件</strong>。目录名是被单射转义过的会话 id（防路径穿越、防撞名），父目录是规范化后的工作目录名，因此日志根目录是一棵可读的、按项目分组的树。</p>
+<p>文件名的规则是 generation 编码：最老的 v0 叫 <code>session.jsonl</code>，之后的版本叫 <code>session.v1.jsonl</code>、<code>session.v2.jsonl</code>……默认存储会在后面加 <code>.zstd</code>。仓库当前的写入器版本是 <code>SESSION_FORMAT_VERSION = 4</code>（<code>packages/core/session/src/types.ts:90</code>），也是最新已发布版本。文件名的版本号不是包版本——它只表示这批字节的解释规则。</p>
+<p>默认编码是“独立 Zstandard 帧的拼接”：第一个帧只装 header 行，之后每一个持久 append 批次装一个帧，帧带校验和。把 <code>compression</code> 配成 <code>&#39;none&#39;</code> 时，同样的逻辑行以换行分隔的 UTF-8 文本存储，外部工具可以直接按行读。一个根目录只属于一种编码：启动发现会拒绝另一种后缀的 generation。</p>
+<p>header 行与事件行是两类记录。header 行是<strong>日志之外的元数据</strong>：它含 <code>type</code>、<code>version</code>、<code>id</code>、<code>createdAt</code>、<code>isSeeded</code>、<code>delegationDepth</code> 这些必填字段，以及 <code>cwd</code>、<code>parentSession</code>、<code>origin</code>、<code>agentPreset</code> 等可选字段（<code>packages/session/session-persistence-jsonl/src/format.ts</code>）。它不进入 <code>SessionEventMap</code>，也永远不会被 <code>deriveMessages()</code> 看到。fork 继承前缀的精确长度更特殊：物理上它由最后一条 <code>session/end-seed</code> 事件标记，读取时以 <code>{ meta, inheritedEventCount }</code> 与 header 配对返回；它属于存储元数据而不是可回放事件。</p>
+<p>每一行事件则是一个信封，字段不多，但每个都有明确职责：<code>type</code> 是判别式，<code>seq</code> 是会话内单调序号，<code>time</code> 是 Unix 毫秒，<code>data</code> 是类型化载荷；<code>ignorable</code> 只允许出现在“丢掉也不影响重建”的记录上，<code>surfaceOp</code> 与 <code>sourceEventSeqs</code> 只出现在会产生模型消息的 surface 事件上（详见 <a href="ch06-session-loop.html" class="link-internal">第 6 章</a>）。</p>
+<p>这里有一条比字段更重要的纪律：<strong>已提交的事件永不重写</strong>。seq 从 0 开始连续，append 只能接在当前逻辑末尾；冻结的历史只读不改。这条纪律带来三个工程后果：重放是确定的（同一前缀得到同一份模型历史）；迁移只能“加代际”、不能“改原文件”（11.3 节展开）；“模型可见即已记录”成为可检查的约束。</p>
+<p>第三条常被误解为“多写点日志”。它的真正含义是<strong>新增模型可见输入必须新增会话事件</strong>，而不是只往数据库里插一条展示记录。插件想加一类上下文，就要声明一个新的事件类型并让它产生 surface 节点；想改一段已记录历史，只能追加一个 <code>replace</code> 语义的 surface 操作，不能回去改旧行。纯展示状态（如标题、列表排序提示）不必进日志，应注册成投影（11.5 节）。generation 文件与事件信封的关系见图 11-1。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 360" role="img" aria-label="会话目录中的多个 generation 文件，以及当前日志的帧结构与事件字段">
+      <defs>
+        <marker id="arr-11-1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g font-size="12" fill="var(--ink)">
+        <text x="24" y="24" fill="var(--muted)">一个会话一个目录，目录里是逐代际的不可变文件</text>
+        <rect x="24" y="34" width="316" height="30" rx="6" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="36" y="54">--&lt;normalized-cwd&gt;--/&lt;encoded-id&gt;/</text>
+
+        <rect x="40" y="78" width="284" height="28" rx="6" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="52" y="97">session.jsonl.zstd　（v0，已发布）</text>
+        <rect x="40" y="112" width="284" height="28" rx="6" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="52" y="131">session.v2.jsonl.zstd　（v2，已发布）</text>
+        <rect x="40" y="146" width="284" height="28" rx="6" fill="var(--paper-2)" stroke="var(--accent)"/>
+        <text x="52" y="165">session.v4.jsonl.zstd　（当前，被选中）</text>
+
+        <text x="24" y="206" fill="var(--muted)">当前文件 = 一串独立帧</text>
+        <rect x="24" y="216" width="316" height="30" rx="6" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="36" y="236">帧 0：只有 header 行</text>
+        <rect x="24" y="252" width="316" height="30" rx="6" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="36" y="272">帧 1：一批 append 的事件行</text>
+        <rect x="24" y="288" width="316" height="30" rx="6" fill="var(--paper-2)" stroke="var(--danger)" stroke-dasharray="4 4"/>
+        <text x="36" y="308" fill="var(--danger)">帧 2：撕裂的尾帧，只取完整记录</text>
+
+        <path d="M 340 160 L 396 160" stroke="var(--muted)" fill="none" marker-end="url(#arr-11-1)"/>
+
+        <rect x="404" y="34" width="332" height="96" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="418" y="56" fill="var(--muted)">一条事件行 = 一个信封</text>
+        <text x="418" y="78">type　判别式（如 tool/result）</text>
+        <text x="418" y="98">seq　会话内单调序号，从 0 连续</text>
+        <text x="418" y="118">time　Unix 毫秒；data　类型化载荷</text>
+
+        <rect x="404" y="146" width="332" height="70" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="418" y="168" fill="var(--muted)">条件字段只出现在特定事件上</text>
+        <text x="418" y="188">ignorable　读方不认得该 type 时可安全跳过</text>
+        <text x="418" y="206">surfaceOp / sourceEventSeqs　只有 surface 事件有</text>
+
+        <rect x="404" y="232" width="332" height="86" rx="8" fill="var(--paper-2)" stroke="var(--accent)"/>
+        <text x="418" y="254" fill="var(--muted)">读方规则</text>
+        <text x="418" y="274">必填事件不认识 → 拒绝重建，而不是跳过</text>
+        <text x="418" y="292">官方读取器只认当前格式；历史走相邻迁移</text>
+        <text x="418" y="310">已提交行永不重写，append 只接在末尾</text>
+      </g>
+    </svg>
+  </div>
+  <figcaption>图 11-1　一个会话是一组不可变 generation 文件；当前文件由 header 帧加一批批事件帧构成，事件信封里的“必填 vs ignorable”决定了读取器能不能安全跳过（来源：docs/subsystems/persistence.zh.md、packages/session/session-persistence-jsonl/README.zh.md）</figcaption>
+</figure>
+<p>结论：<strong>日志不是调试附件，而是这个系统的账本</strong>。凡是不能在“只读这份日志”的条件下重建的东西，都不该被当作事实。</p>
+<h2 id="112-append-是尽力而为flush-才是承诺">11.2 append 是尽力而为，flush 才是承诺<a class="anchor" href="#112-append-是尽力而为flush-才是承诺" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>理解了文件形态，第二个问题是：什么时候算“写进去了”。DSH 的答案比多数人预期的严格：append 解析成功不等于落盘，只有 flush 解析成功才承诺崩溃后还在。</p>
+<p>所有日志读写都经过 <code>SessionHandle</code>，而不是按 id 寻址的服务方法。它在运行时区分读与写：在 <code>read</code> 句柄上做修改抛 <code>SessionReadOnlyError</code>，同 id 的第二个写句柄被 <code>SessionAlreadyOwnedError</code> 拒绝。句柄是“单写者所有权”的唯一入口，崩溃修复与迁移发布都依赖它。</p>
+<p><code>append</code> 的语义值得逐字读一遍：解析时，这一批事件已被接受、已排序、对本后端实例之后的读可见；但后端可以把物理写推迟或合批，所以<strong>只有解析的 <code>flush</code> 才承诺该前缀在崩溃后仍存在</strong>。<code>flush</code> 是唯一的持久性屏障：解析后，所有已确认的 append 变为持久，会话对其他进程物化；一个空的、刚创建的会话也会在此时变成可列举。</p>
+<p><code>session/event</code> 是同步通知：后端按会话 id 把它路由进活跃写句柄的有界 write-behind 窗口，不阻塞生产方。第一个待处理事件开启固定批处理窗口，后续事件加入但不重置截止时间；窗口到期就启动一次持久 <code>append</code>，窗口期内新接纳的事件形成下一批。<code>session/flush</code> 取消等待并排空到停稳，所以循环把它当作领取下一个普通轮次前的检查点。</p>
+<p>失败路径也要讲清楚，否则“尽力而为”会变成“悄悄丢数据”：后台写入被拒绝时，对应事件按序保留、自动路径暂停并报告；下一次显式 flush 会重试，并向调用方响亮地失败。<code>session/disposed</code> 做同样的最终排空并关闭句柄——错误不会被吞掉，而是推迟到“必须做出承诺”的那一刻暴露。</p>
+<p>另一条可见性规则：<code>create</code> 完成后，会话在<strong>本进程内</strong>立刻可被 <code>stat</code>/<code>list</code>/<code>open</code> 观察到，但后端可以把物理物化推迟到第一次 <code>append</code> 或 <code>flush</code>；<strong>其他进程只能看到已物化的会话</strong>。因此，崩溃前从未物化的会话等于从未存在——不是数据丢失，而是语义上它就不该存在。</p>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">很多事故不是“日志写丢了”，而是“调用方把 append 当成了 flush”。判断只需一句：如果进程在下一毫秒被 SIGKILL，这条记录还在吗？答案依赖后端批处理窗口，它就不是持久事实。</span></div><div class="callout-body">
+</div></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>操作</th>
+<th>承诺什么</th>
+<th>不承诺什么</th>
+<th>谁依赖它</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>append(events)</code></td>
+<td>被接受、有序、对本实例后续读可见</td>
+<td>崩溃后仍在（后端可缓冲）</td>
+<td>实时事件流、UI 增量</td>
+</tr>
+<tr>
+<td><code>flush()</code></td>
+<td>已确认 append 持久，会话对其他进程物化</td>
+<td>之后的事件、其他句柄的缓冲</td>
+<td>轮次边界检查点、崩溃前哨</td>
+</tr>
+<tr>
+<td><code>close()</code></td>
+<td>排空已路由缓冲、释放写所有权</td>
+<td>未 append 的内容</td>
+<td>会话销毁、进程优雅退出</td>
+</tr>
+<tr>
+<td><code>stat()</code> / <code>list()</code></td>
+<td>header、格式状态、不透明 revision</td>
+<td>打开正文、触发迁移</td>
+<td>列表页、读模型缓存</td>
+</tr>
+</tbody></table></div>
+<p>结论：<strong>把“可见”“已接受”“已持久”当成三件不同的事</strong>，是这套持久化模型最省事故的一条心智模型。</p>
+<h2 id="113-generation历史不可变发布必须排他">11.3 generation：历史不可变，发布必须排他<a class="anchor" href="#113-generation历史不可变发布必须排他" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>格式会演进。DSH 选择的路不是“原地升级文件”，而是<strong>相邻代际迁移 + 排他发布新代际</strong>：旧文件保持逐字节不变，新格式写成同目录的新文件。这条规则由“已发布格式迁移”决策记录拥有，并由格式目录生成器检查迁移链是否逐级到达当前写入器版本。</p>
+<p>具体路径分两种打开方式，它们的行为差别很大：</p>
+<ul>
+<li><strong>只读 open</strong>（<code>open(id, &#39;read&#39;)</code>）：单遍解码历史代际、迁移、校验当前逻辑结果，然后<strong>在不发布后继的情况下</strong>返回读句柄。它不改变所选历史版本，源的路径、字节、inode 全部不变。</li>
+<li><strong>写 open</strong>（<code>open(id, &#39;write&#39;)</code>）：先取得单写者 claim 与文件 lease，复用或执行同一套 preparation，把当前代际编码成同目录临时文件，在 Worker Thread 中校验，<strong>复查源 revision</strong>，再以不覆盖方式排他发布，最后才返回可写句柄。</li>
+</ul>
+<p>“排他发布”是这一节的技术核心。发布不是 <code>rename</code> 覆盖，而是创建：POSIX 上用 <code>link()</code>，目标已存在则得到 <code>EEXIST</code>，发布方据此判定“已经有人抢先发布了当前代际”；Windows 上用无替换的 write-through rename。这样做的效果是，同 id 的并发迁移不可能把彼此的结果互相覆盖——最多一个成功，其余失败后针对新 revision 重跑。</p>
+<p><strong>文件</strong>：<code>packages/session/session-persistence-jsonl/src/generation.ts</code></p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/session/session-persistence-jsonl/src/generation.ts（节选）">packages/session/session-persistence-jsonl/src/generation.ts（节选）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">async</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">publishCurrentExclusive</span>(<span class="hljs-params">
+  <span class="hljs-attr">staged</span>: <span class="hljs-built_in">string</span>,
+  <span class="hljs-attr">currentPath</span>: <span class="hljs-built_in">string</span>,
+  <span class="hljs-attr">internals</span>: <span class="hljs-title class_">JsonlGenerationInternals</span>,
+</span>): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-built_in">boolean</span>&gt; {
+  <span class="hljs-keyword">if</span> (internals.<span class="hljs-property">platform</span> === <span class="hljs-string">&#x27;win32&#x27;</span>) {
+    <span class="hljs-keyword">try</span> {
+      <span class="hljs-keyword">await</span> internals.<span class="hljs-title function_">publishNewWin32</span>(staged, currentPath)
+      <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>
+    } <span class="hljs-keyword">catch</span> (error) {
+      <span class="hljs-keyword">if</span> (<span class="hljs-title function_">isEEXIST</span>(error)) <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>
+      <span class="hljs-keyword">throw</span> error
+    }
+  }
+  <span class="hljs-keyword">try</span> {
+    <span class="hljs-keyword">await</span> internals.<span class="hljs-property">fs</span>.<span class="hljs-title function_">link</span>(staged, currentPath)
+  } <span class="hljs-keyword">catch</span> (error) {
+    <span class="hljs-keyword">if</span> (<span class="hljs-title function_">isEEXIST</span>(error)) <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>
+    <span class="hljs-keyword">throw</span> error
+  }
+  <span class="hljs-keyword">await</span> <span class="hljs-title function_">syncDirectory</span>(<span class="hljs-title function_">dirname</span>(currentPath), internals)
+  <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>
+}</code></pre></div>
+<p>（为便于阅读，去掉了源码中三行 <code>/* v8 ignore ... */</code> 注释。）返回值是布尔而不是异常：<code>false</code> 表示“当前代际已被别人发布”，调用方带新 revision 重试 preparation，而不是把正常竞争当磁盘故障。<code>syncDirectory</code> 把“链接已存在”也变成持久事实，否则崩溃可能留下内容物在、名字不在的临时文件。</p>
+<p>选择规则同样重要：<code>open</code> 总是选择<strong>数值最高的规范 generation</strong>；当前格式走快速路径，历史格式走迁移路径。<code>stat</code>/<code>list</code> 只读并转换最高代际的 header，不读事件行、不启动迁移。如果存在一个比本构建更新、无法解读的 generation，即使还有较旧的可读代际，也会被拒绝——这是刻意的方向性策略：<strong>可以读旧，不许猜新</strong>。</p>
+<p>两种拒绝要分清，因为值班时的处置完全不同：</p>
+<ul>
+<li><code>SessionFormatUnsupportedError</code>：数据没坏，只是本构建读不懂。可以升级二进制，或换用能读它的构建。</li>
+<li><code>SessionPersistenceCorruptionError</code>：数据坏了。完整已提交帧里的校验和、解压或结构失败都属于这一类；不要用“删掉它重建”来掩盖。</li>
+</ul>
+<p>历史迁移本身也是流式的：解码走一个复用的 Zstandard decoder，已解析行流过有状态的格式 Stage，再以约 1 MiB 主线程分片写入当前记录，只保留最终当前事件、有界 decoder 状态与序号重映射表。这解释了一个运维现象：<strong>迁移期内存峰值不随会话大小线性增长</strong>。</p>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title">如果你们的 Agent 会话要保留一年以上，格式迁移就是必须预算的运维成本，而不是“以后再说”。它至少包含三件事：迁移工具与验证（谁证明迁移后的历史仍能正确重放）、双版本并存的磁盘占用（旧代际不删就是双份）、回滚预案。DSH 用“旧代际逐字节不变”当安全网，代价是存储只增不减；默认后端没有删除接口，保留期清理必须由外部运维负责。</span></div><div class="callout-body">
+</div></div>
+<p>结论：<strong>generation 把“格式演进”这件事从“改一行代码”变成了“发布一个新文件”</strong>。代价是磁盘，收益是任何一次升级都不需要赌上已有历史。</p>
+<h2 id="114-崩溃恢复把没关上的轮次关上">11.4 崩溃恢复：把没关上的轮次关上<a class="anchor" href="#114-崩溃恢复把没关上的轮次关上" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>现在进入本章最实用的一节。一次崩溃在日志里留下的典型痕迹是：一个 <code>turn/start</code> 开着，没有对应的 <code>turn/end</code>。在长周期任务里单轮可以非常庞大（很多步骤、大量工具输出），这些事件在崩溃前已经被持久追加，所以持久化层<strong>不做截断、不做修补</strong>，只返回物理上有效的连续日志；完整时序见图 11-2。</p>
+<p>能被丢掉的只有“撕裂物理尾部”——一次从未完成的 append 的残片。原始行编码下，不完整的最后一行直接丢弃；Zstandard 编码下，撕裂尾帧只贡献<strong>完整解码出的记录</strong>，写路径在句柄第一次新 append 之前截掉撕裂字节并把这些记录持久重写。主语是写路径：恢复发生在“下一次有人写”时，这样才不会改坏一个仍被其他进程持有的日志。</p>
+<p>修复的责任在<strong>读方</strong>，具体是 agent-loop 的 resume：它通过该会话的写句柄读出存储日志，计算 <code>interruptedTurnClosers</code>——缺失的工具错误结果、任何未闭合的 <code>step/end</code>，以及一条合成的 <code>turn/end { reason: { kind: &#39;interrupted&#39; } }</code>——然后把这些作为普通批次、通过同一个句柄追加，之后才发布 Session。<code>interrupted</code> 由崩溃恢复路径合成；另一处不由循环发出的是 <code>forked</code>，由 fork 种子构造合成（见 <code>session.zh.md</code> 的结束原因表，与<a href="ch06-session-loop.html" class="link-internal">第 6 章</a>一致）。</p>
+<p>工具结果的补法不是笼统的“失败”，而是分两种，这个区分直接影响模型下一步行为：</p>
+<ul>
+<li>有 <code>tool/call</code> 但没有 <code>tool/result</code> → <code>TOOL_OUTCOME_UNKNOWN</code>（<code>ToolOutcomeUnknownError</code>）：可能已经执行了。模型被要求只重试只读或幂等的工作，并验证可能的副作用或询问用户。</li>
+<li>连 <code>tool/call</code> 都没有，只有 assistant 消息里的 <code>tool-call</code> 块 → <code>TOOL_NOT_STARTED</code>（<code>ToolNotStartedError</code>）：确定没执行，可以安全重试。</li>
+</ul>
+<p><strong>先预测：</strong> 原会话发送课表通知时断电。只有模型的请求、有调用起点但缺少结果、外部已有同号回执，这三种情况要采取同一种重试策略吗？</p>
+<div id="mechanism-ch11" data-mechanism="ch11">教学推演（原会话崩溃，不是 fork）：无已记录的调用起点，标记 TOOL_NOT_STARTED，仍有需要时可重办。有起点却无结果，标记 TOOL_OUTCOME_UNKNOWN，先按业务编号对账；没有可靠回执就暂停，不盲目再发。若收件对象、版本和回执均匹配，登记外部结果，不重发。</div>
+<p><strong>文件</strong>：<code>packages/core/session/src/repair.ts</code></p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/core/session/src/repair.ts（节选）">packages/core/session/src/repair.ts（节选）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">const</span> text = <span class="hljs-variable constant_">CLOSER_TEXT</span>[<span class="hljs-variable language_">this</span>.<span class="hljs-property">cause</span>.<span class="hljs-property">kind</span>]
+<span class="hljs-comment">// Close calls before their step: providers reject dangling assistant calls,</span>
+<span class="hljs-comment">// and Map insertion order preserves their transcript order.</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> [callId, { turn, step, callSeq }] <span class="hljs-keyword">of</span> <span class="hljs-variable language_">this</span>.<span class="hljs-property">pendingCalls</span>) {
+  <span class="hljs-keyword">const</span> started = callSeq !== <span class="hljs-literal">undefined</span>
+  <span class="hljs-keyword">const</span> <span class="hljs-attr">message</span>: <span class="hljs-title class_">ToolResultMessage</span> = <span class="hljs-title function_">deepFreeze</span>({
+    <span class="hljs-attr">id</span>: brandString&lt;<span class="hljs-title class_">MessageId</span>&gt;(<span class="hljs-string">`<span class="hljs-subst">${<span class="hljs-variable language_">this</span>.cause.kind}</span>-tool-result-<span class="hljs-subst">${callId}</span>-<span class="hljs-subst">${seq}</span>`</span>),
+    <span class="hljs-attr">role</span>: <span class="hljs-string">&#x27;tool&#x27;</span>,
+    <span class="hljs-attr">toolCallId</span>: callId,
+    <span class="hljs-attr">isError</span>: <span class="hljs-literal">true</span>,
+    <span class="hljs-attr">source</span>: { <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;tool&#x27;</span>, callId },
+    <span class="hljs-attr">content</span>: [{ <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;text&#x27;</span>, <span class="hljs-attr">text</span>: started ? text.<span class="hljs-property">started</span> : text.<span class="hljs-property">notStarted</span> }],
+  })
+  results.<span class="hljs-title function_">push</span>({
+    <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;tool/result&#x27;</span>,
+    <span class="hljs-attr">seq</span>: <span class="hljs-title class_">SessionSeq</span>(seq++),
+    time,
+    <span class="hljs-attr">data</span>: {
+      turn, step, message,
+      <span class="hljs-attr">error</span>: started
+        ? { <span class="hljs-attr">name</span>: <span class="hljs-string">&#x27;ToolOutcomeUnknownError&#x27;</span>, <span class="hljs-attr">code</span>: <span class="hljs-variable constant_">TOOL_OUTCOME_UNKNOWN</span> }
+        : { <span class="hljs-attr">name</span>: <span class="hljs-string">&#x27;ToolNotStartedError&#x27;</span>, <span class="hljs-attr">code</span>: <span class="hljs-variable constant_">TOOL_NOT_STARTED</span> },
+    },
+    <span class="hljs-attr">surfaceOp</span>: <span class="hljs-string">&#x27;append&#x27;</span>,
+    ...started ? { <span class="hljs-attr">sourceEventSeqs</span>: [callSeq] } : {},
+  })
+}</code></pre></div>
+<p>这段代码值得注意三点。第一，闭合事件走<strong>普通 append 路径</strong>，有自己的 seq、复用最后一条事件的 time，在日志里与真实事件没有结构差别。第二，<code>started</code> 的判据是“有没有记录过 <code>tool/call</code>”，而不是“工具是不是可能成功”，错误码因此可审计。第三，<code>sourceEventSeqs</code> 只在有调用记录时带上，把“这条修复结果对应哪次调用”写成结构而非文本。</p>
+<p>修复必须发生在<strong>写所有权之下</strong>。活跃会话的写句柄由其生命周期所有者持有，所以并发 <code>open(id, &#39;write&#39;)</code> 会被 <code>SessionAlreadyOwnedError</code> 拒绝，而不是让修复与活跃轮次竞速。只读观察方（session-query）只会在内存里用同样的闭合事件配平冷日志，<strong>不回写任何内容</strong>——这是读模型与写路径的分界线。</p>
+<p>还有一个刻意的“不做”：崩溃修复只关轮次、步骤、工具这些核心边界，<strong>从不处理 <code>compaction/*</code> 括号</strong>。原因在 <code>session/end-seed</code> 的设计里：fork 继承的种子历史与实时日志字节层面完全相同，未配对的 <code>compaction/start</code> 既可能是“压缩中途崩溃”，也可能是“此刻正在压缩”。括号的语义归它自己的插件所有，核心不替别人做判断。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <ol class="timeline">
+      <li><span class="tl-time">T+0</span><div><strong>轮次进行中</strong><p>`turn/start`、`step/start`、`tool/call` 已按批 append；每批 append 完成前先 fsync。</p></div></li>
+      <li><span class="tl-time">T+1</span><div><strong>进程崩溃</strong><p>日志以打开的轮次结束；最后一批可能有撕裂尾部。</p></div></li>
+      <li><span class="tl-time">T+2</span><div><strong>重新打开</strong><p>`open(id, 'write')` 取得单写者 claim 与文件 lease；崩溃持有者的锁已随进程消亡。</p></div></li>
+      <li><span class="tl-time">T+3</span><div><strong>读存储日志</strong><p>只返回验证过的连续前缀；撕裂尾帧只取完整记录，截断发生在第一次新 append 之前。</p></div></li>
+      <li><span class="tl-time">T+4</span><div><strong>计算闭合事件</strong><p>`interruptedTurnClosers`：缺失的工具结果、未闭合的 `step/end`、合成的 `turn/end { kind: 'interrupted' }`。</p></div></li>
+      <li><span class="tl-time">T+5</span><div><strong>普通批次追加</strong><p>闭合事件与真实事件同结构、同 seq 规则；不是旁路写，也不是改旧行。</p></div></li>
+      <li><span class="tl-time">T+6</span><div><strong>发布 Session</strong><p>之后模型才看到这份历史；下一步请求带着“哪些调用结果未知”的事实。</p></div></li>
+    </ol>
+  </div>
+  <figcaption>图 11-2　崩溃恢复的时序：持久化不修补，写路径只截断撕裂尾，读方在写所有权下用普通 append 补上闭合事件（来源：docs/subsystems/persistence.zh.md、packages/core/session/src/repair.ts）</figcaption>
+</figure>
+<p>结论：<strong>恢复不是“修复文件”，而是“补一个合法的结尾”</strong>。所有恢复逻辑都走普通写入路径，因此它本身可被审计、可被回放、可被再次崩溃后重做。</p>
+<h2 id="115-投影-seam给每个派生读模型一个纯函数">11.5 投影 seam：给每个派生读模型一个纯函数<a class="anchor" href="#115-投影-seam给每个派生读模型一个纯函数" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>日志回答了“发生了什么”，但没人愿意每次渲染界面都重放几万条事件。于是有了投影（projection）：一个把事件流折叠成某个领域当前值的纯函数。DSH 把它做成了一条能力 seam（接缝）：Service Definition 与注册表是 <code>ctx.sessionProjections</code>，领域插件贡献纯单元，载体把成品值送到客户端。</p>
+<p>每个投影单元是一个 <code>ProjectionDefinition&lt;K, S&gt;</code>，字段不多但每个都有理由：</p>
+<ul>
+<li><code>key</code> 与 <code>stateSchema</code>：key 是 <code>SessionProjectionMap</code> 里的位置，schema 负责先校验持久化状态、再允许它给折叠做种子。</li>
+<li><code>init(header, inheritedEventCount)</code>：空日志的初始状态，同时拿到不可变的会话元数据与 fork 继承前缀长度。</li>
+<li><code>apply(state, event)</code>：<strong>纯同步</strong>的状态迁移。不感兴趣的事件必须返回<strong>同一个引用</strong>——<code>Object.is</code> 相等时下游零工作。</li>
+<li><code>wire</code>（可选）：<code>viewSchema</code> 校验输出、<code>view(state)</code> 把状态投影成完整客户端值、<code>summary</code> 决定它是否进入会话摘要。</li>
+<li><code>stateVersion</code>：持久化缓存失效版本。改状态字段或折叠语义时递增；只做“缺省即保持历史含义”的可选新增可以不升。</li>
+</ul>
+<p>为什么 <code>apply</code> 必须同步？因为载体要在<strong>同一个 tick</strong> 内切出一致性快照。异步单元会撕裂切面：一部分 key 反映到 seq 100，另一部分还停在 98，UI 拿到 <code>asOfSeq</code> 却对不上任何真实时刻。所以 <code>snapshot(session)</code> 同步返回全量值加共享水位线，每个值离开前都过一遍 <code>viewSchema</code>。</p>
+<p>注册表只订阅一次 <code>session/event</code>，把每个已提交事件折叠进每个已注册单元，并按会话、按单元维护水位线缓存。单元懒构建：单元注册晚于事件、或会话比注册表还老时，第一次访问会从 <code>init</code> 开始折叠内存日志。注册归调用方 fiber 所有，最后一个释放会把 key 移出实时驱动与快照，但检查点仍保留每个会话的最后状态，直到该 key 再次注册并重新折叠。</p>
+<p>变更流有两级：<code>onChanged</code> 逐单元通知（key + value + 该单元水位线 seq），<code>onEventChanged</code> 在一个事件驱动完所有单元后，把“改变了哪些客户端可见 key”聚合成一次调用。对象值想抑制“仅内部状态变化”的发布，就必须在 <code>view</code> 里复用引用。</p>
+<p>另有一条“摘要词汇”的纪律：会话列表行只带摘要投影，不带全量投影。<code>summaryKeys()</code> 从实时注册派生这个集合并在 key 表变化前返回同一实例；消费方把它传给带 key 读取面（<code>snapshot</code> 或 <code>viewCheckpoint</code>），因此没有第二套“摘要专用读取面”。</p>
+<p>持久化投影缓存（<code>ctx.sessionProjectionCache</code>）是这条 seam 的“零 I/O 档”：在会话创建、<code>turn/end</code>、会话销毁三个必答点写检查点，平时按计数/间隔节流写。列表页因此可以不读正文，只读 header 与经过身份校验的缓存行。它承认自己会旧（“stale but never wrong”），但保证不来自无关日志：匹配的是 lifecycle 身份（<code>formatVersion</code>、<code>createdAt</code>、<code>cwd</code>、<code>isSeeded</code>），不是继承 cut。</p>
+<p>冷读把“缓存 + 前向 tail replay”用到底：<code>restoreFloor(checkpoint)</code> 返回读取存储日志后缀的起点，故意选在<strong>最低可用水位线下面一位</strong>——tail 因此能证明日志延伸到哪里，从而检测出“日志比某行水位线更短”（崩溃修复截断），而不是把过期行当当前值。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 400" role="img" aria-label="事件提交后由投影注册表折叠进单元，经水位线缓存与 view 投影分别送达模型历史、Web UI 与会话检索">
+      <defs>
+        <marker id="arr-11-3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+        <marker id="arr-11-3b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--accent)"/>
+        </marker>
+      </defs>
+      <g font-size="12" fill="var(--ink)">
+        <rect x="16" y="150" width="132" height="56" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="82" y="174" text-anchor="middle">已提交事件</text>
+        <text x="82" y="192" text-anchor="middle" font-size="11" fill="var(--muted)">seq 连续 · 不可重写</text>
+
+        <rect x="200" y="150" width="146" height="56" rx="8" fill="var(--paper-2)" stroke="var(--accent)"/>
+        <text x="273" y="174" text-anchor="middle">投影注册表</text>
+        <text x="273" y="192" text-anchor="middle" font-size="11" fill="var(--muted)">一次 session/event 订阅</text>
+
+        <rect x="398" y="120" width="150" height="52" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="473" y="142" text-anchor="middle">单元 apply()</text>
+        <text x="473" y="160" text-anchor="middle" font-size="11" fill="var(--muted)">纯同步；同引用即零工作</text>
+
+        <rect x="398" y="196" width="150" height="52" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="473" y="218" text-anchor="middle">view + viewSchema</text>
+        <text x="473" y="236" text-anchor="middle" font-size="11" fill="var(--muted)">完整客户端值</text>
+
+        <rect x="600" y="40" width="144" height="52" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="672" y="62" text-anchor="middle">模型历史</text>
+        <text x="672" y="80" text-anchor="middle" font-size="11" fill="var(--muted)">deriveMessages()</text>
+
+        <rect x="600" y="126" width="144" height="52" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="672" y="148" text-anchor="middle">Web UI</text>
+        <text x="672" y="166" text-anchor="middle" font-size="11" fill="var(--muted)">snapshot + 变更流</text>
+
+        <rect x="600" y="212" width="144" height="52" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="672" y="234" text-anchor="middle">会话检索</text>
+        <text x="672" y="252" text-anchor="middle" font-size="11" fill="var(--muted)">语义文本 + surface 分类</text>
+
+        <rect x="200" y="292" width="346" height="72" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="216" y="314" fill="var(--muted)">另一条读路径：持久化投影缓存</text>
+        <text x="216" y="334">检查点（创建 / turn/end / 销毁）→ 列表行零 I/O</text>
+        <text x="216" y="352">冷读 = 缓存种子 + 前向 tail replay（restoreFloor 低一位锚）</text>
+
+        <path d="M 148 178 L 196 178" stroke="var(--muted)" fill="none" marker-end="url(#arr-11-3)"/>
+        <path d="M 346 178 L 394 146" stroke="var(--muted)" fill="none" marker-end="url(#arr-11-3)"/>
+        <path d="M 346 178 L 394 222" stroke="var(--muted)" fill="none" marker-end="url(#arr-11-3)"/>
+        <path d="M 473 172 L 473 192" stroke="var(--muted)" fill="none" marker-end="url(#arr-11-3)"/>
+        <path d="M 548 146 L 596 90" stroke="var(--muted)" fill="none" marker-end="url(#arr-11-3)"/>
+        <path d="M 548 222 L 596 168" stroke="var(--accent)" fill="none" marker-end="url(#arr-11-3b)"/>
+        <path d="M 548 240 C 580 250 590 238 596 238" stroke="var(--accent)" fill="none" marker-end="url(#arr-11-3b)"/>
+        <path d="M 273 206 L 273 288" stroke="var(--muted)" stroke-dasharray="4 4" fill="none" marker-end="url(#arr-11-3)"/>
+      </g>
+    </svg>
+  </div>
+  <figcaption>图 11-3　三个读模型共享一份日志但走不同路径：模型历史来自 surface 折叠，Web UI 来自投影快照与变更流，会话检索来自语义文本与 surface 分类；缓存只是加速，不是第二个真源（来源：docs/subsystems/session-projection.zh.md、session-query.zh.md）</figcaption>
+</figure>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title">回到引子里的第二个症状：UI 六条、模型两条。排障不要先怀疑投影，按四步走。（1）用 <code>stat(id).location.path</code> 找到原始日志，确认打开的是<strong>最高代际</strong>。（2）比对日志里 surface 事件条数与 UI 条数——UI 更多说明它渲染的是会话投影，而模型读的是 surface。（3）找出 <code>surfaceOp: { op: &#39;replace&#39;, startSeq, endSeq }</code> 记录：它们把区间内节点移出表面，这些节点在检索里是 <code>shadowed</code>，在 UI 上仍显示。（4）最后才对比 <code>deriveMessages()</code> 与请求头里的 envelope。前三步只读日志，能把“投影错了”“压缩吃了消息”“模型没看到”区分开。</span></div><div class="callout-body">
+</div></div>
+<p>事件到消费者的完整路径见图 11-3。结论：<strong>投影是“给每个读者一个纯函数”，而不是“再造一份数据”</strong>。判断一个派生状态该不该做成投影，只问：它能否由日志确定性算出，以及算错的代价能否被 <code>stateVersion</code> 隔离。</p>
+<h2 id="116-会话检索与读路径阶梯">11.6 会话检索与读路径阶梯<a class="anchor" href="#116-会话检索与读路径阶梯" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>日志多了以后，第三个需求是“找”。DSH 的会话检索（session-query）建立在“逻辑会话语料库”上：同一个 id 可能同时存在于内存（live）与持久化后端（persisted），检索会<strong>优先取 live 源</strong>，并分别公开两个来源的可用性，让“正在跑的会话”与“昨天归档的会话”在同一个接口下可比较。</p>
+<p>返回的逻辑记录 <code>SessionRecord</code> 只有四件事：克隆的 header、<code>live</code>、<code>persisted</code>、<code>formatStatus</code>。事件级 <code>SessionEventRecord</code> 也只有身份与分类：<code>sessionId</code>、<code>seq</code>、<code>type</code>、<code>time</code>、<code>surface</code>。<code>surface</code> 是这一层的核心概念：<code>current</code>（当前模型上下文）、<code>shadowed</code>（被替换掉的历史）、<code>log-only</code>（从不产生模型消息的结构事件）。分类用的是与模型历史推导<strong>同一套</strong> <code>foldSurface()</code>，而不是另写一份判断。</p>
+<p>过滤器的语义要记准：数组内各项按逻辑与组合，单个列表子句里的值按逻辑或组合，范围包含两端。事件的 <code>text</code> 子句对“提取出的语义文本”做正则扫描：字面量、Unicode 不区分大小写、允许灵活空白。纳入语义文本的是消息、工具调用与结果、待办事项、失败与状态详情；<strong>排除</strong>推理块、被阻止的提示词、结构事件与流分片——这条边界决定了“搜不到”是没发生还是没进索引。</p>
+<p>全文搜索有两个范围：<code>searchSessions()</code> 按最强匹配事件分组整个语料库，<code>searchEvents()</code> 搜索单个会话。请求把不透明游标与规范化查询、元数据过滤器、结果上限绑定。查询字符串按数据处理，<strong>绝不作为可执行的 FTS 语法</strong>——这是检索层最重要的安全边界，和 <a href="ch12-security-sandbox.html" class="link-internal">第 12 章</a> 直接相关。</p>
+<p>这几种读取方式排成阶梯，就是值班时很有用的表：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>阶梯</th>
+<th>入口</th>
+<th>读到什么</th>
+<th>会旧到什么程度</th>
+<th>什么时候用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>0 · 列表</td>
+<td><code>stat</code>/<code>list</code> + 投影缓存</td>
+<td>header + 摘要投影行</td>
+<td>上次持久检查点</td>
+<td>列表页、导航、导出清单</td>
+</tr>
+<tr>
+<td>1 · 热快照</td>
+<td><code>sessionProjections.snapshot</code></td>
+<td>全量客户端值 + <code>asOfSeq</code></td>
+<td>当前内存 cut（同步）</td>
+<td>打开的会话、@ 引用</td>
+</tr>
+<tr>
+<td>2 · 冷读</td>
+<td><code>checkpoint</code> + <code>restoreFloor</code> + <code>SessionHandle.read</code> 后缀</td>
+<td>缓存种子 + 前向重放后的全量值</td>
+<td>日志末尾（精确）</td>
+<td>会话没在跑、要精确值</td>
+</tr>
+<tr>
+<td>3 · 全文检索</td>
+<td><code>sessionQuery.search*</code></td>
+<td>匹配事件/会话 + 游标</td>
+<td>索引自身延迟</td>
+<td>“上周谁提过这个报错”</td>
+</tr>
+</tbody></table></div>
+<p>结论：<strong>先选阶梯，再问一致性</strong>。事故里最常见的误判是“拿 0 档的数据做 2 档的判断”——列表行永远是缓存的，它从设计上就不承诺精确。</p>
+<h2 id="117-遥测与-spill把证据送出进程把大对象移出上下文">11.7 遥测与 spill：把证据送出进程、把大对象移出上下文<a class="anchor" href="#117-遥测与-spill把证据送出进程把大对象移出上下文" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>会话日志是“本机事实”，排查跨机器问题还需要把证据送出去。DSH 的遥测有两条独立 OTel 通道，共享 <code>ctx.otel</code> 工厂，但<strong>挂载本身不分配 provider、不建队列、不连网</strong>：调用方显式提供 transport、resource 与 scope 选项，并负责关闭通道。两条通道是：</p>
+<ul>
+<li>普通事件通道（<code>createEventReporter</code>）：按计数批处理，给明确的业务事件用。</li>
+<li>Session 日志通道（<code>createSessionLogReporter</code>）：按字节上限，用来镜像会话日志。</li>
+</ul>
+<p>会话日志通道背后是 session-telemetry 的 <code>SessionTelemetryRecord</code>：一条记录要么是 ledger（对应一个会话事件），要么是 ops（少数没有日志归属的运行信号）。两个细节值得学：</p>
+<ol>
+<li><strong>身份属性刻意最小</strong>：ledger 记录只带 <code>session.id</code>、<code>session.format_version</code>、<code>event.type</code>、<code>event.seq</code>，可选 <code>session.cwd</code>/<code>session.parent_id</code>，seeded 会话再加 <code>session.seed_length</code>；能从 body 恢复的信息<strong>故意不重复</strong>。ops 记录则刻意<strong>不带</strong> <code>event.seq</code> 这类身份，避免被误当成可累加的条目。</li>
+<li><strong>投递是尽力而为</strong>：游标标记的是“已交接”而非“已送达”，记录可能丢失（崩溃、重载窗口）也可能重复（新对象回放、SDK 重试）。因此接收端对 ledger 记录按 <code>(session.id, session.format_version, event.seq)</code> 去重；ops 记录容忍重复而不去重——它们是告警信号，不是账本条目。</li>
+</ol>
+<p>脱敏是这条链上最容易“以为有、其实没有”的一环。<code>session-telemetry/record</code> 是一个 waterfall：seam 自身<strong>不带任何规则</strong>，未挂监听器时记录原样到达后端；监听器通过变换 <code>next()</code> 的返回值堆叠，不调用 <code>next()</code> 即替换其下全部逻辑。抛异常的监听器会让<strong>这一条</strong>记录 fail-closed 扣下，并由协调器隔离，不进入 agent 循环。脱敏只作用于导出副本，权威日志永不改写。</p>
+<p>授权也不是自动的：UI 反馈经既有 Remote API 到达 Session 反馈服务，记录反馈后 Session 适配器才获得规范日志前缀的捕获授权，脱敏后上报；后端有独立队列、逐请求调度与单请求 4,000,000 字节上限。产品埋点是另一件事：它只发明确选定的分析事件，不自动采集 Session 数据或标识，且只由桌面端采集。</p>
+<p>spill 则是“上下文侧”的持久化，解决的是另一个问题：工具输出太大，塞不进上下文窗口。<code>ctx.spillStore.saveText</code> 是唯一操作，输入 <code>{owner, source, suggestedName, content}</code>，返回 <code>{locator, bytes, retrievalHint}</code>。三个设计点：</p>
+<ul>
+<li><strong>locator 是不透明的模型面向句柄</strong>：本地后端渲染成路径，远程后端可渲染成 URI 或键；消费方只用 <code>retrievalHint</code> 渲染，不解析它。</li>
+<li><strong>存储是私有的</strong>：本地后端写入 <code>&lt;root&gt;/session-&lt;sha256(sessionId)&gt;/&lt;random&gt;-&lt;safeName&gt;</code>，根目录 0700，写入用 <code>open(path, &#39;wx&#39;, 0o600)</code> 排他创建，防止预埋的符号链接把写重定向。</li>
+<li><strong>策略是尽力而为的</strong>：spill-policy 把超过 <code>maxInlineTokens</code> 的图文结果换成保留首尾内容加 spill 地址；保存失败时保留原始内联结果，不把成功调用变成 <code>isError</code>。</li>
+</ul>
+<p>可观测性三支柱在 Agent 系统里的落点见图 11-4：日志是超集，轨迹是层级视图，指标是聚合。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="cards cards-3">
+      <div class="card">
+        <span class="card-kicker">日志</span>
+        <h4>事件即事实</h4>
+        <p>会话事件、审批审计对、遥测 ledger 都落在这一侧。可回放、可去重、可脱敏后导出。</p>
+        <span class="card-tag">turn/step/tool · approval/* · session-telemetry</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">指标</span>
+        <h4>从事件派生</h4>
+        <p>token 与 usage、工具往返、审批等待、压缩次数。DSH 把它们交给 `tools/execute` 包裹层或部署方从事件聚合。</p>
+        <span class="card-tag">usage · 延迟 · 成本</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">轨迹</span>
+        <h4>层级已在日志里</h4>
+        <p>轮次 → 步骤 → 工具调用的两级环抱结构天然是 span 树；`seq` 提供同一会话内的严格顺序。</p>
+        <span class="card-tag">轨迹（Trace）≈ 事件日志的层级视图</span>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 11-4　可观测性三支柱在 Agent 系统里的落点：日志是超集，轨迹是它的层级视图，指标是它的聚合；反过来从指标重建日志是不可能的（来源：docs/subsystems/otel.zh.md、session-telemetry.zh.md、tools.zh.md）</figcaption>
+</figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Agent 特有信号</th>
+<th>落在哪</th>
+<th>能回答的问题</th>
+<th>盲区</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>模型实际请求（envelope + 消息）</td>
+<td><code>request/header</code>、<code>system/message</code> 等 surface 事件</td>
+<td>模型这一步到底看到了什么</td>
+<td>看不到提供方内部采样</td>
+</tr>
+<tr>
+<td>工具往返</td>
+<td><code>tool/call</code> → <code>tool/result</code></td>
+<td>调了什么、参数、结果、耗时</td>
+<td>结果被 spill 后只剩引用</td>
+</tr>
+<tr>
+<td>审批等待</td>
+<td><code>approval/asked</code> → <code>approval/decided</code></td>
+<td>问了谁、等了多久、结论</td>
+<td>不含参数副本（按设计）</td>
+</tr>
+<tr>
+<td>上下文压力</td>
+<td><code>compaction/*</code>、token 记账</td>
+<td>为什么触发压缩、压掉了什么</td>
+<td>摘要质量无法从日志判定</td>
+</tr>
+<tr>
+<td>恢复与中断</td>
+<td><code>turn/end { interrupted }</code>、修复结果</td>
+<td>崩溃影响了哪些调用</td>
+<td>崩溃瞬间的内存态不可得</td>
+</tr>
+<tr>
+<td>导出侧信号</td>
+<td>telemetry ledger / ops</td>
+<td>跨机器告警、趋势</td>
+<td>尽力投递，可能丢或重</td>
+</tr>
+</tbody></table></div>
+<p>结论：<strong>先把日志做对，再谈指标与轨迹</strong>。事件日志是唯一能同时支撑回放、审计与重建的载体；从延迟曲线推不出模型当时看到了什么。</p>
+<div class="callout callout-lab"><div class="callout-head"><span class="callout-tag">动手实验</span><span class="callout-title">取一个 <code>compression: &#39;none&#39;</code> 的会话目录，运行 11.10 节的脚本：看它选中哪个 generation、丢掉多少撕裂尾字节，再把“闭合事件”与已有 <code>tool/result</code> 对照，确认没给已完成的调用重复补结果。你会第一次亲眼看到“日志里有一个打开的轮次”长什么样。</span></div><div class="callout-body">
+</div></div>
+<h2 id="118-slo采样与成本遥测">11.8 SLO、采样与成本遥测<a class="anchor" href="#118-slo采样与成本遥测" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>前几节把会话日志做成了“本机事实”，这一节处理它作为<strong>经营输入</strong>的一面：怎么从事件日志派生 SLI、怎么决定采哪些轨迹、怎么把成本归集到会话与租户。三件事共用同一条前提：指标必须由事件日志确定性算出，不要另建一套“业务库”再手工填报。本章讲数据怎么来，阈值怎么定与发布门禁怎么用见<a href="ch20-reliability-ops.html" class="link-internal">第 20 章</a>。</p>
+<h3 id="从事件日志派生-sli">从事件日志派生 SLI<a class="anchor" href="#从事件日志派生-sli" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>SLI 是“能算出来的比率”，SLO 是“给它设的阈值”。先分清两把尺子：下面这张表是**轮次级（turn）<strong>指标，衡量“这一轮有没有跑完、有没有被打断”；<a href="ch20-reliability-ops.html" class="link-internal">第 20 章表 20-1</a> 是</strong>任务级（task）**指标，用业务终态衡量“这个任务有没有办成”。一个任务可以包含多个轮次，轮次全部无中断也不等于任务成功，因此两套指标不能同名混用——全书的任务级口径以第 20 章为准，本章只列能从单会话事件日志直接算出的轮次指标。下表五类，每一类都对应日志里的一类事件：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>轮次级 SLI</th>
+<th>分子 / 分母</th>
+<th>事件来源</th>
+<th>常见坑</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>轮次完成率（turn success rate）</td>
+<td>无中断结束的轮次 / 全部轮次</td>
+<td><code>turn/start</code>、<code>turn/end</code></td>
+<td>把“接口 200”或“轮次没被打断”当成“任务办成”；任务级成功率见第 20 章表 20-1</td>
+</tr>
+<tr>
+<td>P95 轮次时长</td>
+<td>每个轮次结束时间减开始时间</td>
+<td>事件的 <code>time</code></td>
+<td>混入审批等待，掩盖模型与工具变慢</td>
+</tr>
+<tr>
+<td>接管轮次占比</td>
+<td>被审批或接管处理的轮次 / 全部轮次</td>
+<td><code>approval/asked</code> → <code>approval/decided</code></td>
+<td>接管率越低越好是错觉，该转人工却硬扛更贵；任务级接管率见第 20 章表 20-1</td>
+</tr>
+<tr>
+<td>成本偏差</td>
+<td>实际 token 成本 / 预算成本</td>
+<td>token 计量与 <code>assistant</code> 流 chunk 中的 <code>usage</code></td>
+<td>只算模型费，漏掉工具与基础设施</td>
+</tr>
+<tr>
+<td>压缩频率</td>
+<td><code>compaction/*</code> 事件数 / 会话步数</td>
+<td><code>compaction</code> 事件</td>
+<td>压缩频繁可能是前缀或工具膨胀，不是历史太长</td>
+</tr>
+</tbody></table></div>
+<p>表里有一个共同要求：SLI 的分子与分母必须来自<strong>同一份日志、同一个时间窗口</strong>。混用“日志里的轮次数”与“网关的请求数”做比率，数字好看但不可复现——这正是“从指标重建日志是不可能的”的另一面。</p>
+<h3 id="轨迹采样先保出错再保基线">轨迹采样：先保出错，再保基线<a class="anchor" href="#轨迹采样先保出错再保基线" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>一次 Agent 任务是一条很长的轨迹，全量采集既贵又慢，采样不可避免。三种策略的适用条件不同：</p>
+<ul>
+<li><strong>按会话头部采样</strong>：进入会话时按比例随机决定是否全程采集，实现最简单、成本可预测，但失败率低时几乎采不到失败。以每天 10 万次会话、5% 采样为例，只留 5,000 条，失败率 2% 时其中约 100 条失败，勉强够复盘。</li>
+<li><strong>按尾部采样</strong>：先缓冲一个会话的事件，结束时按“是否出错、是否超时、成本是否超阈值”决定留不留。它保证失败样本被保留，适合事故复盘；但缓冲区本身有成本，必须设上限，否则长会话会把内存吃光。</li>
+<li><strong>分层组合</strong>：失败与超时的会话 100% 保留，成功会话按 1%–5% 随机保留作对照。<strong>对照组不能省</strong>——只留失败样本，算出来的成功率恒为零，基线会系统性偏移。</li>
+</ul>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">采样最容易犯的错是“只采异常”。异常样本告诉你“坏的时候什么样”，却无法回答“正常率是多少、改动后有没有变差”。任何用于 SLO 的比率，分母必须来自未筛选的全量计数（事件日志或指标侧），采样只用于轨迹分析。</span></div><div class="callout-body">
+</div></div>
+<h3 id="成本归集按会话按租户按场景">成本归集：按会话、按租户、按场景<a class="anchor" href="#成本归集按会话按租户按场景" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>成本归集的最低要求是“每一分钱都能落到一个会话上”，再往上才是租户与场景：</p>
+<ul>
+<li><strong>按会话</strong>：把同一 <code>session.id</code> 的所有 token 计量与 <code>assistant</code> 流 chunk 中的 <code>usage</code> 求和。注意表层顺序才是权威，替换节点会带着新的高 seq 落在旧位置，按 seq 排序求和会算重或算漏。</li>
+<li><strong>按租户</strong>：会话头里写租户标识（或从接入层透传），归集时按租户聚合；跨租户共享的缓存、评测与基础设施成本单列为“平台成本”，不要按用量摊派——摊派会掩盖真实毛利。</li>
+<li><strong>按场景</strong>：在会话头写场景标签，归集后得到“每成功任务成本”。没有标签的会话单列“未归因”，并把它当治理指标：未归因占比超过一成，说明接入流程有漏洞。</li>
+</ul>
+<p>一条实践规则：<strong>成本看板先看“每成功任务成本”的分布，再看平均值</strong>。平均值会被少量超长会话拉高；P50 与 P95 分开看，才能区分“普遍变贵”与“少数会话失控”。把日志、派生与出口连起来，就是图 11-5 的遥测管线。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 340" role="img" aria-label="遥测管线：同一份会话事件日志分三路，分别派生 SLI、做轨迹采样、按会话租户场景归集成本，再输出到指标门禁、轨迹存储与成本看板">
+      <defs>
+        <marker id="arr-11-5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <rect x="24" y="60" width="160" height="220" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="104" y="86" font-size="12" fill="var(--ink)" text-anchor="middle">会话事件日志</text>
+      <text x="104" y="110" font-size="11" fill="var(--muted)" text-anchor="middle">turn/start · step/end</text>
+      <text x="104" y="130" font-size="11" fill="var(--muted)" text-anchor="middle">tool/call · tool/result</text>
+      <text x="104" y="150" font-size="11" fill="var(--muted)" text-anchor="middle">approval/asked · decided</text>
+      <text x="104" y="170" font-size="11" fill="var(--muted)" text-anchor="middle">usage · compaction/*</text>
+      <text x="104" y="200" font-size="11" fill="var(--muted)" text-anchor="middle">唯一真源</text>
+      <rect x="260" y="48" width="190" height="64" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="355" y="74" font-size="12" fill="var(--ink)" text-anchor="middle">SLI 计算器</text>
+      <text x="355" y="94" font-size="11" fill="var(--muted)" text-anchor="middle">分子分母同源，窗口一致</text>
+      <rect x="260" y="138" width="190" height="64" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="355" y="164" font-size="12" fill="var(--ink)" text-anchor="middle">轨迹采样器</text>
+      <text x="355" y="184" font-size="11" fill="var(--muted)" text-anchor="middle">失败全留 + 成功 1%–5% 对照</text>
+      <rect x="260" y="228" width="190" height="64" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="355" y="254" font-size="12" fill="var(--ink)" text-anchor="middle">成本归集器</text>
+      <text x="355" y="274" font-size="11" fill="var(--muted)" text-anchor="middle">会话 → 租户 → 场景</text>
+      <rect x="530" y="48" width="200" height="64" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="630" y="74" font-size="12" fill="var(--ink)" text-anchor="middle">指标后端 / SLO 门禁</text>
+      <text x="630" y="94" font-size="11" fill="var(--muted)" text-anchor="middle">P95 · 成功率 · 错误预算</text>
+      <rect x="530" y="138" width="200" height="64" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="630" y="164" font-size="12" fill="var(--ink)" text-anchor="middle">轨迹存储</text>
+      <text x="630" y="184" font-size="11" fill="var(--muted)" text-anchor="middle">按会话回放与复盘</text>
+      <rect x="530" y="228" width="200" height="64" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="630" y="254" font-size="12" fill="var(--ink)" text-anchor="middle">成本看板 / 账单</text>
+      <text x="630" y="274" font-size="11" fill="var(--muted)" text-anchor="middle">每成功任务成本</text>
+      <line x1="184" y1="80" x2="254" y2="80" stroke="var(--muted)" marker-end="url(#arr-11-5)"/>
+      <line x1="184" y1="170" x2="254" y2="170" stroke="var(--muted)" marker-end="url(#arr-11-5)"/>
+      <line x1="184" y1="260" x2="254" y2="260" stroke="var(--muted)" marker-end="url(#arr-11-5)"/>
+      <line x1="450" y1="80" x2="524" y2="80" stroke="var(--muted)" marker-end="url(#arr-11-5)"/>
+      <line x1="450" y1="170" x2="524" y2="170" stroke="var(--muted)" marker-end="url(#arr-11-5)"/>
+      <line x1="450" y1="260" x2="524" y2="260" stroke="var(--muted)" marker-end="url(#arr-11-5)"/>
+    </svg>
+  </div>
+  <figcaption>图 11-5　遥测管线：同一份会话事件日志分出三条支路，分别派生 SLI、采样轨迹与归集成本；失败会话全量保留、成功会话按比例抽样作对照，成本按会话 → 租户 → 场景逐级归集（来源：本章 11.7 节的遥测通道与本节派生规则整理）</figcaption>
+</figure>
+<p>小节结论：<strong>SLI、采样与成本归集是同一件事的三个输出</strong>：日志是原料，SLI 是控制信号，采样是留证据的策略，成本归集把技术账单翻译成业务账单。三者共用一份日志；任何一方另起炉灶，数字就会对不上。</p>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span><span class="callout-title">如果要做 SLO，那么先从事件日志算出五类 SLI 并固定分母口径，再谈阈值；如果轨迹全量采集太贵，那么失败与超时会话 100% 保留、成功会话随机留 1%–5% 作对照；如果成本要按租户收，那么先保证每个会话都有租户与场景标签，再把平台成本单列而不是摊派。</span></div><div class="callout-body">
+</div></div>
+<h2 id="119-三个会咬人的失败模式">11.9 三个会咬人的失败模式<a class="anchor" href="#119-三个会咬人的失败模式" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>失败模式一：同版本改语义。</strong> 版本号只在“现有判别式无法阻止不安全解释”时才升；不升版本而改某个 <code>data</code> 字段的含义，旧日志会被新代码按新语义解释，而且<strong>不报错</strong>。更隐蔽的是滥用 <code>ignorable</code>：把影响重建的记录标成可跳过，升级后的读方静默跳过，得到“少了一块但看起来正常”的历史。正确默认是必填：忘记标记只会过度拒绝。</p>
+<p><strong>失败模式二：投影不一致，且只在某个 tick 出现。</strong> 三类成因按频率排：异步工作进 <code>apply</code>（撕裂切面）、可变对象进状态（缓存 clone 后漂移）、改折叠语义却忘升 <code>stateVersion</code>（旧检查点当种子，重放与全量重放不一致）。第三类最难查，因为只在“有检查点”的机器上出现——<code>restoreFloor</code> 的低一位锚正是为这种截断准备的。</p>
+<p><strong>失败模式三：遥测把敏感信息原样带走。</strong> 根因不是某个 bug 而是默认值：脱敏 waterfall 出厂不带规则，没挂规则导出的就是完整载荷——用户消息、工具参数、文件内容。三个补法：（1）在 <code>session-telemetry/record</code> 上挂规则，并对“监听器抛异常即扣下单条”有预期；（2）区分 ledger 与 ops 的去重语义，别让重复 ops 把告警打成噪声；（3）导出前清洗环境变量——仓库防御性规则要求移除名称匹配 <code>*KEY*</code>、<code>*SECRET*</code>、<code>*TOKEN*</code>、<code>*PASSWORD*</code> 的项，防止凭证经命令输出、<code>env</code> 或 spill 文件泄漏。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>失败模式</th>
+<th>早期信号</th>
+<th>根因</th>
+<th>处置</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>同版本改语义</td>
+<td>旧会话重放结果与当初 UI 不一致</td>
+<td>判别式未变而含义变了</td>
+<td>升版本 + 相邻迁移，不改已发布代际</td>
+</tr>
+<tr>
+<td>投影不一致</td>
+<td>同一时刻不同 key 的 <code>asOfSeq</code> 对不上</td>
+<td>异步 apply / 可变状态 / 未升 <code>stateVersion</code></td>
+<td>单元保持同步纯函数；升版本；重建检查点</td>
+</tr>
+<tr>
+<td>遥测泄露</td>
+<td>导出侧出现原始消息或密钥</td>
+<td>未挂脱敏规则</td>
+<td>挂 waterfall 规则；失败即扣下；导出前清洗环境</td>
+</tr>
+<tr>
+<td>把 spill 当保证</td>
+<td>清理旧会话后引用失效</td>
+<td>保留期策略不在 seam 内</td>
+<td>把 locator 当引用而非备份，纳入保留期设计</td>
+</tr>
+</tbody></table></div>
+<h2 id="1110-动手读一份-jsonl重放出模型表面与恢复事件">11.10 动手：读一份 JSONL，重放出模型表面与恢复事件<a class="anchor" href="#1110-动手读一份-jsonl重放出模型表面与恢复事件" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>这一节给你一个能立刻跑的脚本，只做四件事：选 generation、丢撕裂尾、验 seq 连续、还原表面并算出崩溃闭合事件。与 <a href="ch06-session-loop.html" class="link-internal">第 6 章</a> 的“从事件重建 message 数组”不同，这里关注<strong>文件级真实性</strong>——打开的是不是正确代际、丢掉的字节属于谁、日志结尾是否合法。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="replay.mjs">replay.mjs</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-comment">// replay.mjs — 读一个未压缩的会话目录：选代际、验连续性、还原表面、算闭合事件</span>
+<span class="hljs-comment">// 只打印结果，不写日志：恢复属于 resume，不属于运维脚本</span>
+<span class="hljs-comment">// 运行：node replay.mjs &lt;session-dir&gt;</span>
+<span class="hljs-keyword">import</span> { readFileSync, readdirSync } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;node:fs&#x27;</span>
+<span class="hljs-keyword">import</span> { join } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;node:path&#x27;</span>
+
+<span class="hljs-keyword">const</span> dir = process.<span class="hljs-property">argv</span>[<span class="hljs-number">2</span>]
+<span class="hljs-keyword">if</span> (dir === <span class="hljs-literal">undefined</span>) <span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">Error</span>(<span class="hljs-string">&#x27;usage: node replay.mjs &lt;session-dir&gt;&#x27;</span>)
+
+<span class="hljs-comment">// 1) 选 generation：v0 无版本号，vN 取最大 N；默认存储是 zstd，本脚本只读未压缩日志</span>
+<span class="hljs-keyword">const</span> files = <span class="hljs-title function_">readdirSync</span>(dir).<span class="hljs-title function_">filter</span>(<span class="hljs-function">(<span class="hljs-params">f</span>) =&gt;</span> <span class="hljs-regexp">/^session(\.v\d+)?\.jsonl$/</span>.<span class="hljs-title function_">test</span>(f))
+<span class="hljs-keyword">const</span> <span class="hljs-title function_">versionOf</span> = (<span class="hljs-params">f</span>) =&gt; (f === <span class="hljs-string">&#x27;session.jsonl&#x27;</span> ? <span class="hljs-number">0</span> : <span class="hljs-title class_">Number</span>(f.<span class="hljs-title function_">match</span>(<span class="hljs-regexp">/\.v(\d+)\./</span>)[<span class="hljs-number">1</span>]))
+<span class="hljs-keyword">const</span> file = files.<span class="hljs-title function_">sort</span>(<span class="hljs-function">(<span class="hljs-params">a, b</span>) =&gt;</span> <span class="hljs-title function_">versionOf</span>(a) - <span class="hljs-title function_">versionOf</span>(b)).<span class="hljs-title function_">at</span>(-<span class="hljs-number">1</span>)
+<span class="hljs-keyword">if</span> (file === <span class="hljs-literal">undefined</span>) <span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">Error</span>(<span class="hljs-string">&#x27;该目录没有未压缩 generation；默认存储为 zstd&#x27;</span>)
+
+<span class="hljs-comment">// 2) 逐行解析：撕裂的物理尾部不属于日志，只允许丢最后一段</span>
+<span class="hljs-keyword">const</span> lines = <span class="hljs-title function_">readFileSync</span>(<span class="hljs-title function_">join</span>(dir, file), <span class="hljs-string">&#x27;utf8&#x27;</span>).<span class="hljs-title function_">split</span>(<span class="hljs-string">&#x27;\n&#x27;</span>).<span class="hljs-title function_">filter</span>(<span class="hljs-title class_">Boolean</span>)
+<span class="hljs-keyword">const</span> header = <span class="hljs-title class_">JSON</span>.<span class="hljs-title function_">parse</span>(lines[<span class="hljs-number">0</span>])
+<span class="hljs-keyword">const</span> events = []
+<span class="hljs-keyword">let</span> torn = <span class="hljs-number">0</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> line <span class="hljs-keyword">of</span> lines.<span class="hljs-title function_">slice</span>(<span class="hljs-number">1</span>)) {
+  <span class="hljs-keyword">try</span> { events.<span class="hljs-title function_">push</span>(<span class="hljs-title class_">JSON</span>.<span class="hljs-title function_">parse</span>(line)) } <span class="hljs-keyword">catch</span> { torn += <span class="hljs-number">1</span>; <span class="hljs-keyword">break</span> }
+}
+<span class="hljs-keyword">if</span> (header.<span class="hljs-property">version</span> !== <span class="hljs-number">4</span>) <span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">Error</span>(<span class="hljs-string">`本读取器只认当前格式 v4，读到 v<span class="hljs-subst">${header.version}</span>：需先迁移`</span>)
+
+<span class="hljs-comment">// 3) 连续性：seq 必须从 0 开始、严格 +1，中间断一条就拒绝重建</span>
+events.<span class="hljs-title function_">forEach</span>(<span class="hljs-function">(<span class="hljs-params">e, i</span>) =&gt;</span> {
+  <span class="hljs-keyword">if</span> (e.<span class="hljs-property">seq</span> !== i) <span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">Error</span>(<span class="hljs-string">`seq 断裂：第 <span class="hljs-subst">${i}</span> 条事件是 <span class="hljs-subst">${e.seq}</span>`</span>)
+})
+
+<span class="hljs-comment">// 4) 还原表面：append 追加到尾部；replace 把区间内的旧节点移出表面（变 shadowed）</span>
+<span class="hljs-keyword">const</span> surface = []
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> e <span class="hljs-keyword">of</span> events) {
+  <span class="hljs-keyword">if</span> (e.<span class="hljs-property">surfaceOp</span> === <span class="hljs-string">&#x27;append&#x27;</span>) surface.<span class="hljs-title function_">push</span>(e)
+  <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (e.<span class="hljs-property">surfaceOp</span>?.<span class="hljs-property">op</span> === <span class="hljs-string">&#x27;replace&#x27;</span>) {
+    <span class="hljs-keyword">const</span> { startSeq, endSeq } = e.<span class="hljs-property">surfaceOp</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">let</span> i = surface.<span class="hljs-property">length</span> - <span class="hljs-number">1</span>; i &gt;= <span class="hljs-number">0</span>; i -= <span class="hljs-number">1</span>) {
+      <span class="hljs-keyword">if</span> (surface[i].<span class="hljs-property">seq</span> &gt;= startSeq &amp;&amp; surface[i].<span class="hljs-property">seq</span> &lt;= endSeq) surface.<span class="hljs-title function_">splice</span>(i, <span class="hljs-number">1</span>)
+    }
+    surface.<span class="hljs-title function_">push</span>(e)
+  }
+}
+
+<span class="hljs-comment">// 5) 崩溃恢复：已记录 tool/call 但无结果 → OUTCOME_UNKNOWN；只有 tool-call 块 → NOT_STARTED</span>
+<span class="hljs-keyword">const</span> called = <span class="hljs-keyword">new</span> <span class="hljs-title class_">Set</span>(events.<span class="hljs-title function_">filter</span>(<span class="hljs-function">(<span class="hljs-params">e</span>) =&gt;</span> e.<span class="hljs-property">type</span> === <span class="hljs-string">&#x27;tool/call&#x27;</span>).<span class="hljs-title function_">map</span>(<span class="hljs-function">(<span class="hljs-params">e</span>) =&gt;</span> e.<span class="hljs-property">data</span>.<span class="hljs-property">callId</span>))
+<span class="hljs-keyword">const</span> answered = <span class="hljs-keyword">new</span> <span class="hljs-title class_">Set</span>(events.<span class="hljs-title function_">filter</span>(<span class="hljs-function">(<span class="hljs-params">e</span>) =&gt;</span> e.<span class="hljs-property">type</span> === <span class="hljs-string">&#x27;tool/result&#x27;</span>).<span class="hljs-title function_">map</span>(<span class="hljs-function">(<span class="hljs-params">e</span>) =&gt;</span> e.<span class="hljs-property">data</span>.<span class="hljs-property">message</span>.<span class="hljs-property">toolCallId</span>))
+<span class="hljs-keyword">const</span> closers = []
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> e <span class="hljs-keyword">of</span> events) {
+  <span class="hljs-keyword">if</span> (e.<span class="hljs-property">type</span> !== <span class="hljs-string">&#x27;assistant/message&#x27;</span>) <span class="hljs-keyword">continue</span>
+  <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> block <span class="hljs-keyword">of</span> e.<span class="hljs-property">data</span>.<span class="hljs-property">message</span>.<span class="hljs-property">content</span>) {
+    <span class="hljs-keyword">if</span> (block.<span class="hljs-property">type</span> !== <span class="hljs-string">&#x27;tool-call&#x27;</span> || answered.<span class="hljs-title function_">has</span>(block.<span class="hljs-property">id</span>)) <span class="hljs-keyword">continue</span>
+    closers.<span class="hljs-title function_">push</span>({ <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;tool/result&#x27;</span>, <span class="hljs-attr">callId</span>: block.<span class="hljs-property">id</span>, <span class="hljs-attr">code</span>: called.<span class="hljs-title function_">has</span>(block.<span class="hljs-property">id</span>) ? <span class="hljs-string">&#x27;TOOL_OUTCOME_UNKNOWN&#x27;</span> : <span class="hljs-string">&#x27;TOOL_NOT_STARTED&#x27;</span> })
+  }
+}
+<span class="hljs-keyword">const</span> lastBoundary = [...events].<span class="hljs-title function_">reverse</span>().<span class="hljs-title function_">find</span>(<span class="hljs-function">(<span class="hljs-params">e</span>) =&gt;</span> e.<span class="hljs-property">type</span> === <span class="hljs-string">&#x27;turn/start&#x27;</span> || e.<span class="hljs-property">type</span> === <span class="hljs-string">&#x27;turn/end&#x27;</span>)
+<span class="hljs-keyword">if</span> (lastBoundary?.<span class="hljs-property">type</span> === <span class="hljs-string">&#x27;turn/start&#x27;</span>) closers.<span class="hljs-title function_">push</span>({ <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;turn/end&#x27;</span>, <span class="hljs-attr">reason</span>: { <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;interrupted&#x27;</span> } })
+
+<span class="hljs-variable language_">console</span>.<span class="hljs-title function_">log</span>(<span class="hljs-title class_">JSON</span>.<span class="hljs-title function_">stringify</span>({ file, <span class="hljs-attr">version</span>: header.<span class="hljs-property">version</span>, <span class="hljs-attr">tornTailLines</span>: torn, <span class="hljs-attr">events</span>: events.<span class="hljs-property">length</span>, <span class="hljs-attr">surface</span>: surface.<span class="hljs-property">length</span>, closers }, <span class="hljs-literal">null</span>, <span class="hljs-number">2</span>))</code></pre></div>
+<p>脚本里三处判断值得注意。<strong>选代际</strong>：同时有 v0 与 v4 时选错文件不会报错，只会得到一份“少了很多事件”的历史；真实实现只认最高规范 generation，遇到未知的更高代际时方向性拒绝。<strong>撕裂尾</strong>：首次解析失败就 <code>break</code> 而不是 <code>continue</code>，因为读取器只返回验证过的连续前缀。<strong>闭合事件</strong>：<code>TOOL_OUTCOME_UNKNOWN</code> 与 <code>TOOL_NOT_STARTED</code> 的差别来自“日志里有没有 <code>tool/call</code>”这个可审计事实；脚本输出的 <code>closers</code> 就是 resume 追加的那组事件（真实实现是 <code>interruptedTurnClosers(events)</code>，还会补 <code>step/end</code> 并复用正确的 seq 与 time）。</p>
+<p>变成生产工具还需补 zstd 解码与 <code>replace</code> 的嵌套语义；建议依赖官方后端，<strong>不要在运维脚本里重写格式</strong>。</p>
+<h2 id="源码考古一个事件到底长什么样">源码考古：一个事件到底长什么样<a class="anchor" href="#源码考古一个事件到底长什么样" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>前面反复说“事件信封”，它值得逐字看一遍。位置在 <code>packages/core/session/src/types.ts</code>，是 <code>SessionEvent</code> 的判别式联合定义。</p>
+<p><strong>文件</strong>：<code>packages/core/session/src/types.ts</code></p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/core/session/src/types.ts">packages/core/session/src/types.ts</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">export</span> <span class="hljs-keyword">type</span> <span class="hljs-title class_">SessionEvent</span>&lt;T <span class="hljs-keyword">extends</span> <span class="hljs-title class_">SessionEventType</span> = <span class="hljs-title class_">SessionEventType</span>&gt; = {
+  [K <span class="hljs-keyword">in</span> <span class="hljs-title class_">SessionEventType</span>]: {
+    <span class="hljs-attr">type</span>: K
+    <span class="hljs-comment">/** Monotonic sequence number within the session. */</span>
+    <span class="hljs-attr">seq</span>: <span class="hljs-title class_">SessionSeq</span>
+    <span class="hljs-comment">/** Unix epoch milliseconds. */</span>
+    <span class="hljs-attr">time</span>: <span class="hljs-built_in">number</span>
+    <span class="hljs-attr">data</span>: <span class="hljs-title class_">SessionEventMap</span>[K]
+    <span class="hljs-comment">/**
+     * Marks an event a reader may safely skip when it does not recognize
+     * `type`. Absent means required: a reader meeting an unrecognized type
+     * without this marker MUST refuse to reconstruct the session instead of
+     * silently dropping the event, because an unrecognized required event may
+     * change how the rest of the log is interpreted.
+     */</span>
+    ignorable?: <span class="hljs-literal">true</span>
+  } &amp; (K <span class="hljs-keyword">extends</span> <span class="hljs-title class_">SurfaceEventType</span> ? <span class="hljs-title class_">SurfaceIntent</span>&lt;K&gt; : {
+    surfaceOp?: <span class="hljs-built_in">never</span>
+    sourceEventSeqs?: <span class="hljs-built_in">never</span>
+  })
+}[T]</code></pre></div>
+<p>三点解读。第一，它是对 <code>type</code> 的<strong>判别式联合</strong>，而不是独立的 <code>type</code>/<code>data</code> 联合——所以 <code>switch (event.type)</code> 能窄化 <code>event.data</code> 而不用类型断言。第二，<code>surfaceOp</code> 与 <code>sourceEventSeqs</code> 是<strong>条件字段</strong>：只有 <code>system/message</code>、<code>user/message</code>、<code>assistant/message</code>、<code>tool/result</code> 这几类 surface 事件能带，其他事件在类型层面就是 <code>never</code>。这把“结构事件不能伪装成会进模型历史的节点”变成了编译器强制的规则，而不是评审纪律。第三，<code>ignorable</code> 的注释把默认值讲得很清楚：<strong>缺省即必填</strong>，忘记标记只会过度拒绝，不会静默恢复一个被掏空的会话。</p>
+<p>配套的两个长度概念容易混：<code>seq</code> 是会话内事件序号，从 0 连续；<code>inheritedEventCount</code> 是 fork 继承前缀的精确长度，存在存储元数据里、不是可回放事件。前者决定顺序，后者决定“哪一段历史不是这个会话自己产生的”。</p>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>一个会话 = 一组不可变 generation 文件；当前代际由 header 帧加一批批事件帧组成，默认带校验和压缩，可配成纯文本。</li>
+<li>“模型可见即已记录”意味着新增模型可见输入必须新增会话事件；纯展示状态应注册为投影，而不是往日志里塞。</li>
+<li>append 只是“已接受”，flush 才是“崩溃后仍在”；create 后本进程可见，其他进程只看到已物化的会话。</li>
+<li>迁移只加代际、不改旧文件；写 open 才发布后继，发布用 <code>link()</code> 或等价的排他创建，<code>EEXIST</code> 表示有人抢先而不是磁盘坏了。</li>
+<li>崩溃恢复不修补文件，只在写所有权下用普通 append 补上 <code>interruptedTurnClosers</code>；<code>TOOL_NOT_STARTED</code> 与 <code>TOOL_OUTCOME_UNKNOWN</code> 是两种不同的确定性。</li>
+<li>投影是纯同步折叠 + 一致快照 + 两级变更流；<code>stateVersion</code> 是缓存失效的唯一开关，<code>restoreFloor</code> 的低一位锚用来识破被截短的日志。</li>
+<li>检索用与模型历史同一套 surface 折叠做分类；读路径分四档，先选档位再谈一致性。</li>
+<li>遥测两条 OTel 通道，脱敏 waterfall 出厂不带规则、异常即 fail-closed；spill 是把大输出移出上下文，不是备份。</li>
+<li>SLI、采样与成本归集共用同一份事件日志：SLI 是控制信号，采样留证据，成本归集把技术账单翻译成业务账单。</li>
+</ul>
+<p><strong>决策规则清单</strong></p>
+<ul>
+<li>如果要让新内容进入模型请求 → 新增会话事件并让它产生 surface 节点；只加展示字段则注册投影。</li>
+<li>如果一条记录必须扛住 SIGKILL → 在关键边界显式 <code>flush</code>，不要依赖 append 的批处理窗口。</li>
+<li>如果会话历史跨版本 → 只写新代际，禁止原地改旧文件；读方拒绝无法解读的更高代际。</li>
+<li>如果崩溃后要恢复 → 先取写所有权，再用 <code>interruptedTurnClosers</code> 补闭合；只读观察方只做内存配平。</li>
+<li>如果派生状态要进缓存 → 声明 <code>stateVersion</code>，改语义就升版本；<code>apply</code> 保持纯同步。</li>
+<li>如果要导出遥测 → 先挂脱敏规则再开通道；无规则等于原样导出。</li>
+<li>如果排查“模型看到的和 UI 不一样”→ 按日志 → surface 分类 → 投影 → 请求 header 的顺序查，不要先怀疑模型。</li>
+</ul>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>★ 一条 <code>tool/result</code> 已经在内存里被 append 接受，但进程在批处理窗口到期前被 SIGKILL。重启后日志里能看到它吗？请用“可见 / 已接受 / 已持久”三个词分别回答，并说明调用方应该改哪里才能让它在崩溃后仍在。</li>
+<li>★★ 某个插件想在每轮开始前给模型追加一段“当前项目约定”。按“模型可见即已记录”的约定，它应该新增会话事件还是注册投影？请给出判断依据，并说明如果只在 UI 上显示会给回放带来什么问题。</li>
+<li>★★★ 一个会话的 <code>restore</code> 拒绝了某个检查点行，报“日志比水位线短”。请列出三种可能导致日志变短的原因，并说明为什么 <code>restoreFloor</code> 选择“最低可用水位线下面一位”作为 tail 读取起点。</li>
+<li>★★（动手）把 11.10 节的脚本放在一个真实会话目录上运行，然后故意把某条 <code>tool/result</code> 删掉，观察闭合事件的变化。要求：脚本必须报告选中的 generation、跳过的撕裂尾行数、以及每种闭合事件的条数。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><code>research/dsh-repo/docs/subsystems/persistence.zh.md</code>：持久化 seam 的权威描述，<code>SessionHandle</code>、flush 检查点、崩溃恢复与格式拒绝都在这里，读完再看源码不会迷路。</li>
+<li><code>research/dsh-repo/docs/subsystems/session-projection.zh.md</code>：投影单元字段、一致快照、两级变更流与摘要词汇，是理解“派生读模型”的最好入口。</li>
+<li><code>research/dsh-repo/docs/subsystems/session-query.zh.md</code>：逻辑记录、surface 分类与全文检索的边界，适合做会话管理后台前阅读。</li>
+<li><code>research/dsh-repo/docs/subsystems/session-telemetry.zh.md</code> 与 <code>otel.zh.md</code>：两条 OTel 通道、ledger/ops 语义与脱敏 waterfall，导出前必读。</li>
+<li><code>research/dsh-repo/docs/subsystems/spill.zh.md</code>：大输出落盘与引用化，配合<a href="ch08-context-engineering.html" class="link-internal">第 8 章</a>的上下文预算一起看。</li>
+<li><code>research/dsh-repo/docs/session-format-status.zh.md</code>：格式版本、定稿记录与发布记录的单一真源，做迁移方案时的第一份材料。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch10-subagents.html"><span class="pager-label">上一章</span><span class="pager-title">子代理与多智能体</span></a>
+<a class="pager-slot pager-next" href="ch12-security-sandbox.html"><span class="pager-label">下一章</span><span class="pager-title">安全、权限与沙箱</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子一个真实的问题">引子：一个真实的问题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#111-一个会话一个文件日志的物理形态">11.1 一个会话一个文件：日志的物理形态</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#112-append-是尽力而为flush-才是承诺">11.2 append 是尽力而为，flush 才是承诺</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#113-generation历史不可变发布必须排他">11.3 generation：历史不可变，发布必须排他</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#114-崩溃恢复把没关上的轮次关上">11.4 崩溃恢复：把没关上的轮次关上</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#115-投影-seam给每个派生读模型一个纯函数">11.5 投影 seam：给每个派生读模型一个纯函数</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#116-会话检索与读路径阶梯">11.6 会话检索与读路径阶梯</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#117-遥测与-spill把证据送出进程把大对象移出上下文">11.7 遥测与 spill：把证据送出进程、把大对象移出上下文</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#118-slo采样与成本遥测">11.8 SLO、采样与成本遥测</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#从事件日志派生-sli">从事件日志派生 SLI</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#轨迹采样先保出错再保基线">轨迹采样：先保出错，再保基线</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#成本归集按会话按租户按场景">成本归集：按会话、按租户、按场景</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#119-三个会咬人的失败模式">11.9 三个会咬人的失败模式</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#1110-动手读一份-jsonl重放出模型表面与恢复事件">11.10 动手：读一份 JSONL，重放出模型表面与恢复事件</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#源码考古一个事件到底长什么样">源码考古：一个事件到底长什么样</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+<script src="assets/js/mechanisms-a.js" defer></script><script src="assets/js/mechanisms-b.js" defer></script><script src="assets/js/mechanism-view.js" defer></script>
+</body>
+</html>

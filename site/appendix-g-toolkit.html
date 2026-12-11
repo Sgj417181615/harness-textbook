@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>附录 G 企业落地工具包 · Agent Harness 原理与工程</title>
+<meta name="description" content="附录 G 企业落地工具包 附录体例 ：本附录不设学习目标、引子、本章小结与思考题；图、表以附录字母编号（如 图 A-1、表 E-1），不占用正文章号。 本附录配套 `toolkit/` 目录中的 7 份模板：成本与 ROI 模型、成熟度自评、供应商评分卡、威胁建模、RFP、事故 runbook、评估计划。它们不是“最佳实践清单”，而是把第 4、15、18、20、21、24 章的表格变成可以填、可以算、可以会签的文件。 工具包总览 文件 用途 主要对应章节 建议填写时机 toolkit/cost-roi-model.xlsx 成本结构与 ROI、敏感性、回收期 第 4、19 章 立项与预算评审前 toolkit/maturity-assessment.xlsx 五层 × L1–L4 自评、短板层、雷达图 第 15 章 年度规划 / 现状盘点 toolkit/threat-model.xlsx 资产、入口、STRIDE、防线、残余风险 第 12、21 章 每个新入口/新工具上线前 toolkit/eval-plan.docx 评估目标、数据集、指标、门禁、责任人 第 18 章 PoC 开始前 toolkit/vendor-scorecard.xlsx 七大类 32 项权重评分与 TCO 第 24 章 RFP 评审 / 选型 toolkit/rfp-template.docx 范围、要求、POC 验收、数据与退出条款 第 24 章 采购启动时 toolkit/incident-runbook.docx 分级、角色、止损、沟通、复盘 第 20 章 上线前演练 1 成熟度自评 找短板层 → 2 成本与 ROI 算回收期区间 → 3 威胁建模 定高风险 → 4 评估计划 定验收口径 → 5 RFP 与评分 选型决策 → 6 上线与演练 runbook 图 G-1 工具包的推荐填写顺序：">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">附录</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item is-current"><a href="appendix-g-toolkit.html" aria-current="page"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">附录</span>
+<span class="doc-part">附录</span>
+<span class="doc-reading">约 5 分钟 · 1,945 字</span></div>
+<div class="doc-body">
+<h1 id="附录-g-企业落地工具包">附录 G　企业落地工具包<a class="anchor" href="#附录-g-企业落地工具包" aria-label="本节锚点" title="锚点">#</a></h1>
+<blockquote>
+<p><strong>附录体例</strong>：本附录不设学习目标、引子、本章小结与思考题；图、表以附录字母编号（如 图 A-1、表 E-1），不占用正文章号。</p>
+</blockquote>
+<blockquote>
+<p>本附录配套 `toolkit/` 目录中的 7 份模板：成本与 ROI 模型、成熟度自评、供应商评分卡、威胁建模、RFP、事故 runbook、评估计划。它们不是“最佳实践清单”，而是把第 4、15、18、20、21、24 章的表格变成可以填、可以算、可以会签的文件。</p>
+</blockquote>
+<h2 id="工具包总览">工具包总览<a class="anchor" href="#工具包总览" aria-label="本节锚点" title="锚点">#</a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>文件</th>
+<th>用途</th>
+<th>主要对应章节</th>
+<th>建议填写时机</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><a href="toolkit/cost-roi-model.xlsx">toolkit/cost-roi-model.xlsx</a></td>
+<td>成本结构与 ROI、敏感性、回收期</td>
+<td>第 4、19 章</td>
+<td>立项与预算评审前</td>
+</tr>
+<tr>
+<td><a href="toolkit/maturity-assessment.xlsx">toolkit/maturity-assessment.xlsx</a></td>
+<td>五层 × L1–L4 自评、短板层、雷达图</td>
+<td>第 15 章</td>
+<td>年度规划 / 现状盘点</td>
+</tr>
+<tr>
+<td><a href="toolkit/threat-model.xlsx">toolkit/threat-model.xlsx</a></td>
+<td>资产、入口、STRIDE、防线、残余风险</td>
+<td>第 12、21 章</td>
+<td>每个新入口/新工具上线前</td>
+</tr>
+<tr>
+<td><a href="toolkit/eval-plan.docx">toolkit/eval-plan.docx</a></td>
+<td>评估目标、数据集、指标、门禁、责任人</td>
+<td>第 18 章</td>
+<td>PoC 开始前</td>
+</tr>
+<tr>
+<td><a href="toolkit/vendor-scorecard.xlsx">toolkit/vendor-scorecard.xlsx</a></td>
+<td>七大类 32 项权重评分与 TCO</td>
+<td>第 24 章</td>
+<td>RFP 评审 / 选型</td>
+</tr>
+<tr>
+<td><a href="toolkit/rfp-template.docx">toolkit/rfp-template.docx</a></td>
+<td>范围、要求、POC 验收、数据与退出条款</td>
+<td>第 24 章</td>
+<td>采购启动时</td>
+</tr>
+<tr>
+<td><a href="toolkit/incident-runbook.docx">toolkit/incident-runbook.docx</a></td>
+<td>分级、角色、止损、沟通、复盘</td>
+<td>第 20 章</td>
+<td>上线前演练</td>
+</tr>
+</tbody></table></div>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">1</span><strong>成熟度自评</strong><small>找短板层</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">2</span><strong>成本与 ROI</strong><small>算回收期区间</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">3</span><strong>威胁建模</strong><small>定高风险</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">4</span><strong>评估计划</strong><small>定验收口径</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">5</span><strong>RFP 与评分</strong><small>选型决策</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">6</span><strong>上线与演练</strong><small>runbook</small></div>
+    </div>
+  </div>
+  <figcaption>图 G-1　工具包的推荐填写顺序：先定短板与账，再定风险与验收，最后才进入采购与上线（来源：本书第 18/20/21/24 章）</figcaption>
+</figure>
+<h2 id="怎么用一条从自评到上线的路径">怎么用：一条从自评到上线的路径<a class="anchor" href="#怎么用一条从自评到上线的路径" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li><strong>先做成熟度自评，不要先做预算</strong>。成熟度表会告诉你缺的是数据层、知识层还是评测层；预算应该跟着短板走，而不是跟着厂商报价走。</li>
+<li><strong>用成本模型算“区间”，不要算“一个数”</strong>。黄色单元格是可改输入（自动化率、token 单价、人力成本），绿色是公式；先看保守/基准/乐观三档的回收期区间，再决定是否立项。</li>
+<li><strong>威胁建模要在第一次接工具之前做</strong>。每个新入口（文档、网页、MCP、插件、浏览器）都补一行；残余风险 = 可能性 × 影响，红区必须有缓解责任人和期限。</li>
+<li><strong>评估计划先于 PoC</strong>。没有验收口径的 PoC 最后一定会变成“演示很成功，上线说不清”。</li>
+<li><strong>RFP 与评分卡一起用</strong>：RFP 写要求，评分卡把要求变成权重；必过项得 1 分即否决，避免“总分很高但数据导不出来”。</li>
+<li><strong>runbook 在上线前演练一次</strong>。没演练过的 runbook 只是文档。</li>
+</ol>
+<h2 id="每个模板的判读要点">每个模板的判读要点<a class="anchor" href="#每个模板的判读要点" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>成本与 ROI 模型</strong>：看三个数——每成功任务成本、回收期、12 个月回收所需最低自动化率。如果回收期对“完成率”比对“单价”更敏感，说明该先做评估与工具，而不是先换便宜模型。</p>
+<p><strong>成熟度自评</strong>：五层分别打分，横切基础支撑单独一列；总分不重要，短板层才重要。连续两年填同一张表，才能看出是真的进步还是换了口径。</p>
+<p><strong>威胁建模</strong>：先列资产（PHI、VIN、总账、密钥），再列入口，最后才填 STRIDE；不要把“已有 WAF”当成 Agent 层的防线。</p>
+<p><strong>评估计划</strong>：至少写清“冻结测试集从哪来、谁标注、judge 与人工一致性怎么算、门禁阈值是多少”。四项缺一项，评估就会退化成感觉。</p>
+<p><strong>供应商评分卡</strong>：权重之和自动校验 100%；必过项（数据可导出、审计可追溯、退出可迁移）单独一票否决；TCO 至少按 3 年算，含运维人力。</p>
+<p><strong>RFP</strong>：把“POC 验收标准”写成可判定的条款（例如“在 200 条冻结集上成功率达到 X%，且安全用例零漏报”），而不是“效果良好”。</p>
+<p><strong>事故 runbook</strong>：分级定义要与业务影响挂钩；止损步骤必须能在 15 分钟内执行；沟通模板要包含“已影响范围、正在做什么、下次更新时间”。</p>
+<h2 id="示例数字怎么改成你的">示例数字怎么改成你的<a class="anchor" href="#示例数字怎么改成你的" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><strong>黄色</strong>：可改输入。<strong>绿色</strong>：公式，不要手填。<strong>红色</strong>：告警或阈值。</li>
+<li>所有 xlsx 首行都标注了“示例假设，非厂商报价”；替换成你的合同价、人力成本与自动化率后，图表会自动重算。</li>
+<li>docx 中【填写：…】是占位符；建议由业务、采购、法务、安全四方会签后使用。</li>
+<li>合规相关内容只做工程映射，不构成法律意见；截至 2026-11 的公开信息，需法务/安全复核。</li>
+</ul>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">工具包最大的误用，是把“填完表”当成“做完事”。模板只保证你不漏项，不保证判断正确：成熟度分数可以自欺，成本假设可以乐观，威胁建模可以漏掉最危险的入口。每份表都要有一个对结果负责的人。</span></div><div class="callout-body">
+</div></div>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><a href="ch04-harness-economics.html" class="link-internal">第 4 章</a>：成本模型与 ROI 的推导。</li>
+<li><a href="ch15-enterprise-five-layers.html" class="link-internal">第 15 章</a>：五层成熟度自评的框架来源。</li>
+<li><a href="ch18-evaluation-engineering.html" class="link-internal">第 18 章</a>：评估计划与门禁阈值。</li>
+<li><a href="ch20-reliability-ops.html" class="link-internal">第 20 章</a>：runbook 与事故分级。</li>
+<li><a href="ch21-security-compliance.html" class="link-internal">第 21 章</a>：威胁建模与合规映射。</li>
+<li><a href="ch24-scale-up.html" class="link-internal">第 24 章</a>：RFP、评分卡与阶段门。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="appendix-f-lab-manual.html"><span class="pager-label">上一章</span><span class="pager-title">附录 F　实验环境与评分手册</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#工具包总览">工具包总览</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#怎么用一条从自评到上线的路径">怎么用：一条从自评到上线的路径</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#每个模板的判读要点">每个模板的判读要点</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#示例数字怎么改成你的">示例数字怎么改成你的</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

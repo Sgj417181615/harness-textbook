@@ -1,0 +1,1066 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>附录 B DSH 源码地图 · Agent Harness 原理与工程</title>
+<meta name="description" content="附录 B DSH 源码地图 附录体例 ：本附录不设学习目标、引子、本章小结与思考题；图、表以附录字母编号（如 图 A-1、表 E-1），不占用正文章号。 第 5 章说“一切皆插件”，第 6 章开始逐层拆循环、工具与持久化。真正打开 research/dsh-repo/ 时，最先撞上的不是概念，而是体量：仓库里有近 400 个 package.json 、55 个包分组、6 个应用包，外加 docs/ 下几十篇中英双语文档。没有地图，读源码会退化成“随机抽样”。本附录就是那张地图：先用 61 行把每个分组的职责说清楚，再给三条按读者目标设计的阅读路线，最后给关键文件索引、本地运行步骤与五个读源码的方法。它不替你读代码，但能保证你每次打开文件都知道自己在哪一层。 怎么用这份地图 按“问题”选路线，不要按“目录顺序”读。 产品侧的问题走 B.2 路线一；想改机制走路线二；想加插件走路线三。三条路线有重叠，重叠处正是核心文件。 先看职责，再看包名。 一个包的名字往往只说明它属于哪一族，不说明它在 seam 里扮演哪个角色。B.1 的“职责”列回答“它能干什么”，B.3 的“一句话说明”回答“它具体怎么干”。 表里的路径都可直接打开。 本附录写到的每个具体文件路径都在本地 research/dsh-repo （master，2026-11 快照）中逐条核对过；带省略号或尖括号的写法只是目录示意，不是可打开的文件。若你的快照版本不同，以仓库为准。 出处 分组口径： packages/README.zh.md 的表格列出 55 个包分组；仓库根目录的 apps/ 另有 6 个应用包。两者相加为 61 行，正好对应任务书“61 个包分组”的口径。请注意“分组”不等于“包”： packages/ 下按 packages/*/*/package.json 数有 397 个 package.js">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">附录</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item is-current"><a href="appendix-b-source-map.html" aria-current="page"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">附录</span>
+<span class="doc-part">附录</span>
+<span class="doc-reading">约 36 分钟 · 15,308 字</span></div>
+<div class="doc-body">
+<h1 id="附录-b-dsh-源码地图">附录 B　DSH 源码地图<a class="anchor" href="#附录-b-dsh-源码地图" aria-label="本节锚点" title="锚点">#</a></h1>
+<blockquote>
+<p><strong>附录体例</strong>：本附录不设学习目标、引子、本章小结与思考题；图、表以附录字母编号（如 图 A-1、表 E-1），不占用正文章号。</p>
+</blockquote>
+<p>第 5 章说“一切皆插件”，第 6 章开始逐层拆循环、工具与持久化。真正打开 <code>research/dsh-repo/</code> 时，最先撞上的不是概念，而是体量：仓库里有近 400 个 <code>package.json</code>、55 个包分组、6 个应用包，外加 <code>docs/</code> 下几十篇中英双语文档。没有地图，读源码会退化成“随机抽样”。本附录就是那张地图：先用 61 行把每个分组的职责说清楚，再给三条按读者目标设计的阅读路线，最后给关键文件索引、本地运行步骤与五个读源码的方法。它不替你读代码，但能保证你每次打开文件都知道自己在哪一层。</p>
+<h2 id="怎么用这份地图">怎么用这份地图<a class="anchor" href="#怎么用这份地图" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><strong>按“问题”选路线，不要按“目录顺序”读。</strong> 产品侧的问题走 B.2 路线一；想改机制走路线二；想加插件走路线三。三条路线有重叠，重叠处正是核心文件。</li>
+<li><strong>先看职责，再看包名。</strong> 一个包的名字往往只说明它属于哪一族，不说明它在 seam 里扮演哪个角色。B.1 的“职责”列回答“它能干什么”，B.3 的“一句话说明”回答“它具体怎么干”。</li>
+<li><strong>表里的路径都可直接打开。</strong> 本附录写到的每个具体文件路径都在本地 <code>research/dsh-repo</code>（master，2026-11 快照）中逐条核对过；带省略号或尖括号的写法只是目录示意，不是可打开的文件。若你的快照版本不同，以仓库为准。</li>
+</ul>
+<div class="callout callout-source"><div class="callout-head"><span class="callout-tag">出处</span><span class="callout-title">分组口径：<code>packages/README.zh.md</code> 的表格列出 55 个包分组；仓库根目录的 <code>apps/</code> 另有 6 个应用包。两者相加为 61 行，正好对应任务书“61 个包分组”的口径。请注意“分组”不等于“包”：<code>packages/</code> 下按 <code>packages/*/*/package.json</code> 数有 397 个 <code>package.json</code>（若把 <code>tests/fixtures/</code> 与技能模板里的嵌套 package.json 也算上，则为 406 个），其中 <code>client/</code>（浏览器 UI）、<code>experimental/</code>（实验能力）与 <code>util/</code>（共享原语）三个分组就占了大半。读表时把它当作 61 个“能力家族”，而不是 61 个 npm 包。</span></div><div class="callout-body">
+</div></div>
+<h2 id="b1-包分组地图61-个分组各自负责什么">B.1 包分组地图：61 个分组各自负责什么<a class="anchor" href="#b1-包分组地图61-个分组各自负责什么" aria-label="本节锚点" title="锚点">#</a></h2>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer">
+        <span class="arch-label">产品与接入</span>
+        <div class="arch-items"><span>apps/cli</span><span>apps/web</span><span>host</span><span>client</span><span>api</span><span>typert</span><span>sdk</span><span>acp</span><span>boot</span><span>bundle</span></div>
+      </div>
+      <div class="arch-layer arch-hl">
+        <span class="arch-label">核心运行时</span>
+        <div class="arch-items"><span>core/agent-loop</span><span>core/session</span><span>core/tools</span><span>core/system-prompt</span><span>core/agent</span><span>core/scope</span><span>llm</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">上下文与知识</span>
+        <div class="arch-items"><span>context</span><span>compaction</span><span>skill</span><span>mcp</span><span>preset</span><span>session-query</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">执行与能力</span>
+        <div class="arch-items"><span>shell</span><span>fs</span><span>subprocess</span><span>terminal</span><span>ssh</span><span>sandbox</span><span>ptc-runtime</span><span>lsp</span><span>web</span><span>jobs</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">协作与策略</span>
+        <div class="arch-items"><span>subagent</span><span>team</span><span>goal</span><span>schedule</span><span>plan</span><span>todo</span><span>guard</span><span>interaction</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">数据与基础设施</span>
+        <div class="arch-items"><span>session</span><span>storage</span><span>workspace</span><span>attachment</span><span>spill</span><span>util</span><span>telemetry</span><span>test-support</span></div>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 B-1　61 个分组按能力归为六层（B.1 把相近的组合并为五组逐组展开，图中每层只列代表分组）：上层负责启动与呈现，中层负责循环与能力，下层负责数据与基础设施；高亮层是第 6–7 章的主战场（来源：<code>packages/README.zh.md</code> 与各组 README 归纳）</figcaption>
+</figure>
+<h3 id="b11-产品与接入14">B.1.1 产品与接入（14）<a class="anchor" href="#b11-产品与接入14" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>这一层回答“dsh 怎么被启动、怎么被人看到、怎么被外部程序调用”。它们大多不是核心机制，但决定了你能否把 DSH 当产品用。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>分组</th>
+<th>职责（一句话）</th>
+<th>代表包 / 入口</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>apps/cli</code></td>
+<td>唯一受支持的 Node 应用启动器：解析 profile 与 patch、管理插件、检查配置；SDK 与 ACP 都是 profile。</td>
+<td><code>apps/cli/src/args.ts</code>、<code>src/bin.ts</code></td>
+</tr>
+<tr>
+<td><code>apps/web</code></td>
+<td>Web 应用入口：用 Vite 构建浏览器外壳，由 <code>dsh web</code> 提供服务。</td>
+<td><code>apps/web/vite.config.ts</code></td>
+</tr>
+<tr>
+<td><code>apps/desktop</code></td>
+<td>Electron 桌面壳：在原生应用中运行捆绑的 dsh 运行时与外部插件。</td>
+<td><code>apps/desktop</code></td>
+</tr>
+<tr>
+<td><code>apps/desktop-host</code></td>
+<td>Desktop 私有的 Node-mode host 进程。</td>
+<td><code>apps/desktop-host</code></td>
+</tr>
+<tr>
+<td><code>apps/desktop-publisher</code></td>
+<td>Desktop 发布元数据、灰度放量与官网发布器。</td>
+<td><code>apps/desktop-publisher</code></td>
+</tr>
+<tr>
+<td><code>apps/plugin-market-generator</code></td>
+<td>从 npm 包与 Git 仓库列表生成插件市场索引的参考生成器。</td>
+<td><code>apps/plugin-market-generator</code></td>
+</tr>
+<tr>
+<td><code>host</code></td>
+<td>Web GUI 的 Host 侧：HTTP/SPA 服务、目录选择、open-in-app、插件清单与产品遥测。</td>
+<td><code>packages/host/webserver</code>、<code>frontend-static</code></td>
+</tr>
+<tr>
+<td><code>client</code></td>
+<td>Web GUI 的浏览器侧：shell、RPC、本地化、HMR 与 <code>ui-*</code> 功能插件。</td>
+<td><code>packages/client/web</code>、<code>connection</code>、<code>ui-renderer</code></td>
+</tr>
+<tr>
+<td><code>api</code></td>
+<td>Remote 层：类型化的 Client→Host 调用、结果流与转发事件。</td>
+<td><code>packages/api/gateway</code>、<code>remotes</code>、<code>session-controller</code></td>
+</tr>
+<tr>
+<td><code>typert</code></td>
+<td>构建时类型图生成、运行时注册表与共享 Remote 协议。</td>
+<td><code>packages/typert/generator</code>、<code>protocol</code>、<code>registry</code></td>
+</tr>
+<tr>
+<td><code>sdk</code></td>
+<td>进程外 SDK：按行分帧的 JSON-RPC 协议，加 TypeScript client/server。</td>
+<td><code>packages/sdk/protocol</code>、<code>client</code>、<code>server</code></td>
+</tr>
+<tr>
+<td><code>acp</code></td>
+<td>ACP 服务器：通过 stdio 向自动化客户端提供持久 agent。</td>
+<td><code>packages/acp/acp</code></td>
+</tr>
+<tr>
+<td><code>boot</code></td>
+<td>dsh app bin 的启动粘合：<code>.env</code>、profile 与 patch 层、命令行、HMR、插件管理。</td>
+<td><code>packages/boot/app-boot</code>、<code>cmdline</code></td>
+</tr>
+<tr>
+<td><code>bundle</code></td>
+<td>可安装的 <code>dsh --profile</code> 补丁层：base、web-app、headless、sdk-app、acp-app，外加独立的 sdk-minimal。</td>
+<td><code>packages/bundle/base/cordis.patch.yml</code></td>
+</tr>
+</tbody></table></div>
+<h3 id="b12-核心运行时与会话9">B.1.2 核心运行时与会话（9）<a class="anchor" href="#b12-核心运行时与会话9" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>这一层是“一个 agent 如何被创建、被驱动、被记录”。第 6–7 章的源码考古全部落在这里。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>分组</th>
+<th>职责（一句话）</th>
+<th>代表包 / 入口</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>core</code></td>
+<td>产品 API 主干：scope、会话日志、系统提示词、工具注册表与流水线、<code>Agent</code> 句柄与默认 <code>agent-loop</code>。</td>
+<td><code>packages/core/scope</code>、<code>session</code>、<code>system-prompt</code>、<code>tools</code>、<code>agent</code>、<code>agent-loop</code></td>
+</tr>
+<tr>
+<td><code>session</code></td>
+<td>持久会话数据平面：持久化 seam 与 JSONL 后端、检查点策略、投影、格式迁移、标题与会话遥测。</td>
+<td><code>packages/session/session-persistence</code>、<code>session-projection</code>、<code>session-format</code></td>
+</tr>
+<tr>
+<td><code>session-query</code></td>
+<td>会话检索：统一查询服务、SQLite FTS5 全文搜索与历史导出。</td>
+<td><code>packages/session-query/session-query</code>、<code>session-query-sqlite</code></td>
+</tr>
+<tr>
+<td><code>llm</code></td>
+<td>模型调用 seam：消息/内容块/流式分片词汇、DeepSeek 与 pi-ai 适配器、重试与 token meter。</td>
+<td><code>packages/llm/llm</code>、<code>llm-deepseek</code>、<code>token-meter</code></td>
+</tr>
+<tr>
+<td><code>compaction</code></td>
+<td>压缩能力：Service Definition、自动压缩、工具结果剪枝、图片转运与 <code>/compact</code>。</td>
+<td><code>packages/compaction/compaction</code>、<code>compaction-basic</code></td>
+</tr>
+<tr>
+<td><code>context</code></td>
+<td>不定义工具、只为每次请求添加模型可见上下文的插件：AGENTS.md、<code>@file</code>、会话引用、时间与 tmux。</td>
+<td><code>packages/context/agent-instructions</code>、<code>file-reference</code></td>
+</tr>
+<tr>
+<td><code>skill</code></td>
+<td>技能目录：提供方注册表、文件系统发现、Office 技能与面向模型的 <code>skill</code> 加载工具。</td>
+<td><code>packages/skill/skill</code>、<code>skill-filesystem</code>、<code>tool-skill</code></td>
+</tr>
+<tr>
+<td><code>mcp</code></td>
+<td>外部 Model Context Protocol 工具接入：client、manager、资源读取与账号。</td>
+<td><code>packages/mcp/mcp-client</code>、<code>mcp-manager</code></td>
+</tr>
+<tr>
+<td><code>preset</code></td>
+<td>通过普通 Cordis 声明定义 agent 能力，并管理会话选择与运行时代际。</td>
+<td><code>packages/preset/agent-preset</code></td>
+</tr>
+</tbody></table></div>
+<h3 id="b13-执行与能力18">B.1.3 执行与能力（18）<a class="anchor" href="#b13-执行与能力18" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>这一层是“模型提议之后，世界真正发生改变”的地方。第 7 章的工具流水线与第 12 章的安全边界都依赖这一层。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>分组</th>
+<th>职责（一句话）</th>
+<th>代表包 / 入口</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>shell</code></td>
+<td>Bash 与 PowerShell 执行器 seam：本地/沙箱执行器加面向模型的 <code>bash</code>/<code>pwsh</code> 工具。</td>
+<td><code>packages/shell/bash-local</code>、<code>bash-sandbox</code>、<code>tool-bash</code></td>
+</tr>
+<tr>
+<td><code>fs</code></td>
+<td>文件系统能力：<code>ctx.fs</code> seam、本地/沙箱后端、先读后编辑策略、读/写/搜索工具。</td>
+<td><code>packages/fs/fs</code>、<code>fs-local</code>、<code>tool-fs</code></td>
+</tr>
+<tr>
+<td><code>subprocess</code></td>
+<td>共享子进程服务与本地提供方：可执行文件查找、有界输出捕获与终端会话。</td>
+<td><code>packages/subprocess/subprocess</code></td>
+</tr>
+<tr>
+<td><code>terminal</code></td>
+<td>持久 PTY 会话服务，以及启动交互式 bash/pwsh 的 shell 后端。</td>
+<td><code>packages/terminal/terminal</code>、<code>terminal-bash</code></td>
+</tr>
+<tr>
+<td><code>ssh</code></td>
+<td>POSIX 远端连接：远端文件系统、托管子进程与文件效果沙箱提供方。</td>
+<td><code>packages/ssh/fs-ssh</code>、<code>subprocess-ssh</code>、<code>sandbox-ssh</code></td>
+</tr>
+<tr>
+<td><code>sandbox</code></td>
+<td>进程限制 seam：bwrap/Landlock/Seatbelt/Windows ACL 后端、共享策略解析与一次性升权。</td>
+<td><code>packages/sandbox/sandbox</code>、<code>sandbox-policy</code></td>
+</tr>
+<tr>
+<td><code>ptc-runtime</code></td>
+<td>PTC 执行能力族：定义运行时做什么，并提供沙箱化 Node 执行。</td>
+<td><code>packages/ptc-runtime/ptc-runtime</code>、<code>ptc-runtime-node</code></td>
+</tr>
+<tr>
+<td><code>lsp</code></td>
+<td>语言服务器代码导航：seam、通用 stdio 提供方与 <code>lsp</code> 工具。</td>
+<td><code>packages/lsp/lsp</code>、<code>lsp-stdio</code>、<code>tool-lsp</code></td>
+</tr>
+<tr>
+<td><code>web</code></td>
+<td>Web 搜索与抓取：seam、DeepSeek 与匿名 HTTP 提供方、<code>web_search</code>/<code>web_fetch</code> 工具。</td>
+<td><code>packages/web/web</code>、<code>tool-web</code></td>
+</tr>
+<tr>
+<td><code>computer-use</code></td>
+<td>按名称独占注册一个桌面操作提供方。</td>
+<td><code>packages/computer-use/computer-use</code></td>
+</tr>
+<tr>
+<td><code>browser-use</code></td>
+<td>按名称独占注册一个浏览器操作提供方。</td>
+<td><code>packages/browser-use/browser-use</code></td>
+</tr>
+<tr>
+<td><code>connector</code></td>
+<td>通过 Skill、MCP、Shell 与 subprocess 接入第三方服务的应用插件（飞书、钉钉、Linear 等）。</td>
+<td><code>packages/connector/feishu</code>、<code>linear</code></td>
+</tr>
+<tr>
+<td><code>document</code></td>
+<td>Host 侧 Office 渲染、转换与重算，以及模型可见的 office 工具。</td>
+<td><code>packages/document/office-kit</code>、<code>tool-office</code></td>
+</tr>
+<tr>
+<td><code>workflow</code></td>
+<td>由模型编写的编排脚本，可扇出 subagent 并返回最终值。</td>
+<td><code>packages/workflow/workflow</code>、<code>tool-workflow</code></td>
+</tr>
+<tr>
+<td><code>jobs</code></td>
+<td>通用后台任务运行时与面向模型的作业控制工具。</td>
+<td><code>packages/jobs/jobs</code>、<code>tool-jobs</code></td>
+</tr>
+<tr>
+<td><code>deliverables</code></td>
+<td>轮次交付物：<code>present</code> 工具与工作区改动记录。</td>
+<td><code>packages/deliverables/tool-present</code>、<code>workspace-changes</code></td>
+</tr>
+<tr>
+<td><code>attachment</code></td>
+<td>持久图片附件的标识、校验与本地内容寻址存储。</td>
+<td><code>packages/attachment/attachment</code>、<code>attachment-local</code></td>
+</tr>
+<tr>
+<td><code>spill</code></td>
+<td>大文本溢出存储、本地后端与工具结果 spill 策略。</td>
+<td><code>packages/spill/spill</code>、<code>spill-policy</code></td>
+</tr>
+</tbody></table></div>
+<h3 id="b14-协作策略与人机10">B.1.4 协作、策略与人机（10）<a class="anchor" href="#b14-协作策略与人机10" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>这一层回答“多个 agent 怎么协作、人的决定怎么进入循环、坏行为怎么被拦住”。第 9–12 章的主战场。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>分组</th>
+<th>职责（一句话）</th>
+<th>代表包 / 入口</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>subagent</code></td>
+<td>委派 seam：提供方注册表、进程内/fork/ACP/Codex/Claude Code 后端与委派工具。</td>
+<td><code>packages/subagent/subagent</code>、<code>tool-subagent</code></td>
+</tr>
+<tr>
+<td><code>team</code></td>
+<td>子代理树的共享任务板与 Team 模式工具。</td>
+<td><code>packages/team/agent-team</code>、<code>tool-agent-team</code></td>
+</tr>
+<tr>
+<td><code>goal</code></td>
+<td>每会话一个持久目标：创建/暂停/恢复/完成、模型工具、<code>/goal</code> 与续行驱动。</td>
+<td><code>packages/goal/goal</code>、<code>tool-goal</code></td>
+</tr>
+<tr>
+<td><code>schedule</code></td>
+<td>Host 拥有的定时任务：持久化、调度、投递目标与模型工具。</td>
+<td><code>packages/schedule/schedule</code>、<code>tool-schedule</code></td>
+</tr>
+<tr>
+<td><code>plan</code></td>
+<td>计划模式：<code>/plan</code> 进入与离开，<code>exit_plan_mode</code> 把完成方案交人评审。</td>
+<td><code>packages/plan/plan-mode</code></td>
+</tr>
+<tr>
+<td><code>todo</code></td>
+<td>会话级 <code>todo_write</code> 工具：整表替换的任务列表。</td>
+<td><code>packages/todo/tool-todo</code></td>
+</tr>
+<tr>
+<td><code>guard</code></td>
+<td>循环卫生守卫：重复工具调用提醒与工具调用超时策略。</td>
+<td><code>packages/guard/repeat-tool-reminder</code>、<code>timeout-policy</code></td>
+</tr>
+<tr>
+<td><code>extensions</code></td>
+<td>运行时 API 检查、供程序与浏览器消费者使用的进程内 runner，以及历史 Cordis 卡片（模型侧不再有 define 类工具，装插件走 <code>plugin_manager</code>）。</td>
+<td><code>packages/extensions/tool-cordis</code>、<code>cordis-host-runner</code></td>
+</tr>
+<tr>
+<td><code>interaction</code></td>
+<td>人机协作面：斜杠命令、一次性审批、权限预设、用户提问与操作卡片。</td>
+<td><code>packages/interaction/user-approval</code>、<code>permission-presets</code></td>
+</tr>
+<tr>
+<td><code>experimental</code></td>
+<td>可公开安装的预稳定原型：有实验策略，但不提供产品支持承诺。</td>
+<td><code>packages/experimental/tool-session-query</code></td>
+</tr>
+</tbody></table></div>
+<h3 id="b15-数据身份与基础设施10">B.1.5 数据、身份与基础设施（10）<a class="anchor" href="#b15-数据身份与基础设施10" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>这一层不产生模型可见内容，却决定系统能不能恢复、能不能审计、能不能被组织信任。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>分组</th>
+<th>职责（一句话）</th>
+<th>代表包 / 入口</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>storage</code></td>
+<td>非会话数据持久化：后端选择、JSON/SQLite 实现与经过 schema 校验的领域记录。</td>
+<td><code>packages/storage/storage</code>、<code>storage-domain</code></td>
+</tr>
+<tr>
+<td><code>workspace</code></td>
+<td>持久 Workspace 实体：命名且有序的项目，按目录归组会话。</td>
+<td><code>packages/workspace/workspace</code></td>
+</tr>
+<tr>
+<td><code>credentials</code></td>
+<td>凭据引用 seam：环境与文件提供方、需要向人询问的授权流程。</td>
+<td><code>packages/credentials/credentials</code>、<code>credentials-local</code></td>
+</tr>
+<tr>
+<td><code>account</code></td>
+<td>DeepSeek 账号登录与仅限 Host 的请求鉴权。</td>
+<td><code>packages/account/deepseek-account</code>、<code>deepseek-auth</code></td>
+</tr>
+<tr>
+<td><code>identity</code></td>
+<td>每个 harness home 一个匿名关联 id，供遥测、反馈与 DeepSeek 请求共享。</td>
+<td><code>packages/identity/anonymous-user-id</code></td>
+</tr>
+<tr>
+<td><code>telemetry</code></td>
+<td>业务方共享的 OTel 上报通道：普通事件通道与有字节上限的 Session 日志通道。</td>
+<td><code>packages/telemetry/otel</code></td>
+</tr>
+<tr>
+<td><code>feedback</code></td>
+<td>会话级评价与逐消息评分的采集；反馈永不到达模型。</td>
+<td><code>packages/feedback/command-feedback</code>、<code>message-feedback</code></td>
+</tr>
+<tr>
+<td><code>settings</code></td>
+<td>由各插件 Config schema 派生的即时配置表单。</td>
+<td><code>packages/settings/settings</code></td>
+</tr>
+<tr>
+<td><code>util</code></td>
+<td>共享低层原语：原子写、品牌化 id、无损 JSON 值、home 路径、ripgrep、超时与官方包列表。</td>
+<td><code>packages/util/atomic-write</code>、<code>official-bundles</code></td>
+</tr>
+<tr>
+<td><code>test-support</code></td>
+<td>无密钥测试基础设施：回放 LLM、可控故障服务器与 Loader 冒烟测试。</td>
+<td><code>packages/test-support/llm-replay</code>、<code>loader-smoke</code></td>
+</tr>
+</tbody></table></div>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title">为什么技术管理者也该看这张表？因为它把“可替换性”变成了可见的采购问题：<code>core/agent-loop</code> 可替换、<code>llm</code> 是可替换的模型接入 seam、<code>sandbox</code> 与 <code>interaction</code> 是可替换的安全策略 seam。与供应商谈判时，先问“这部分属于哪个分组、替换需要动几层”，比问“支持多少工具”更能判断锁定风险。</span></div><div class="callout-body">
+</div></div>
+<h2 id="b2-三条推荐阅读路线">B.2 三条推荐阅读路线<a class="anchor" href="#b2-三条推荐阅读路线" aria-label="本节锚点" title="锚点">#</a></h2>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="cards cards-3">
+      <div class="card">
+        <span class="card-kicker">路线一</span>
+        <h4>产品理解</h4>
+        <p>适合产品经理、技术管理者与选型评估者。以文档为主，目标是说清“一次请求发生了什么、哪些能力可替换”。</p>
+        <span class="card-tag">8–10 个文件 · 约 4 小时</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">路线二</span>
+        <h4>机制研究</h4>
+        <p>适合要改循环、工具或持久化的工程师。以源码为主，目标是能画出事件流并定位到具体文件。</p>
+        <span class="card-tag">10 个文件 · 约 1–2 天</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">路线三</span>
+        <h4>插件开发</h4>
+        <p>适合要加工具、命令或 UI 的扩展开发者。以 Cordis 教程与 cookbook 为主，目标是跑通一个树外插件。</p>
+        <span class="card-tag">9 个文件 · 约 1 天</span>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 B-2　三条路线共用同一批核心文件，但入口不同：产品理解从文档进，机制研究从 agent-loop 与 session 进，插件开发从 Cordis 教程与 patch 层进（来源：本书阅读实践整理）</figcaption>
+</figure>
+<h3 id="路线一产品理解810-个文件约-4-小时">路线一：产品理解（8–10 个文件，约 4 小时）<a class="anchor" href="#路线一产品理解810-个文件约-4-小时" aria-label="本节锚点" title="锚点">#</a></h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>顺序</th>
+<th>文件</th>
+<th>一句话理由</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td><code>research/dsh-repo/README.zh.md</code></td>
+<td>先知道它是什么、怎么启动、当前处于开发者预览的哪个阶段。</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>research/dsh-repo/docs/architecture.zh.md</code></td>
+<td>官方架构地图：插件树、轮次流、seam 与新行为归属，一篇顶十篇。</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>research/dsh-repo/docs/agent-lifecycle.zh.md</code></td>
+<td>把“一次请求”拆成 turn/step 时序，是理解所有机制的前提。</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>research/dsh-repo/docs/subsystems/session.zh.md</code></td>
+<td>会话日志、投影与模型历史的关系，回答“为什么能恢复”。</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>research/dsh-repo/docs/subsystems/tools.zh.md</code></td>
+<td>工具契约与执行流水线，回答“模型说查一下之后发生了什么”。</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>research/dsh-repo/docs/subsystems/system-prompt.zh.md</code></td>
+<td>系统提示词如何被多段贡献装配，回答“模型看到了什么”。</td>
+</tr>
+<tr>
+<td>7</td>
+<td><code>research/dsh-repo/docs/subsystems/compaction.zh.md</code></td>
+<td>上下文满了怎么办，是长会话产品的必读页。</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>research/dsh-repo/docs/subsystems/subagent.zh.md</code></td>
+<td>委派与子代理树，回答“多智能体到底怎么协作”。</td>
+</tr>
+<tr>
+<td>9</td>
+<td><code>research/dsh-repo/apps/cli/README.zh.md</code></td>
+<td>profile、启动模式与插件管理，把前面的机制落回“怎么用”。</td>
+</tr>
+<tr>
+<td>10</td>
+<td><code>packages/bundle/base/cordis.patch.yml</code></td>
+<td>默认可运行组合到底装了哪些插件，一眼看清产品的最小配置。</td>
+</tr>
+</tbody></table></div>
+<h3 id="路线二机制研究10-个文件约-12-天">路线二：机制研究（10 个文件，约 1–2 天）<a class="anchor" href="#路线二机制研究10-个文件约-12-天" aria-label="本节锚点" title="锚点">#</a></h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>顺序</th>
+<th>文件</th>
+<th>一句话理由</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td><code>research/dsh-repo/docs/agent-lifecycle.zh.md</code></td>
+<td>先拿到时序图，再读代码；否则会在 <code>agent-loop</code> 里迷路。</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>packages/core/agent-loop/src/index.ts</code></td>
+<td>默认驱动器的入口：创建 agent、发布注册表、拥有有序拆卸。</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>packages/core/agent-loop/src/assistant-stream.ts</code></td>
+<td>流式响应如何落到持久 settlement，是“实时 vs 回放”的分界。</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>packages/core/session/src/index.ts</code></td>
+<td>事件溯源会话服务：仅追加日志、内存存储与派生消息历史。</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>packages/core/session/src/types.ts</code></td>
+<td><code>SessionEventMap</code> 与事件词汇，新增模型可见输入的起点。</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>packages/core/tools/src/pipeline.ts</code></td>
+<td>工具调用的策略、取消与结果结算，十二站流水线在这里汇合。</td>
+</tr>
+<tr>
+<td>7</td>
+<td><code>packages/core/tools/src/executor.ts</code></td>
+<td>执行器如何调度批次、并发与超时，配合第 7 章读最有效。</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>packages/core/system-prompt/src/index.ts</code></td>
+<td>有序段、动态上下文、工具 schema 与变量的注册表。</td>
+</tr>
+<tr>
+<td>9</td>
+<td><code>packages/llm/llm/src/assembler.ts</code></td>
+<td>内容块与流式分片如何被组装成一次模型调用。</td>
+</tr>
+<tr>
+<td>10</td>
+<td><code>packages/session/session-persistence/src/index.ts</code></td>
+<td>持久化 Service Definition：append、flush、generation 的承诺边界。</td>
+</tr>
+</tbody></table></div>
+<h3 id="路线三插件开发9-个文件约-1-天">路线三：插件开发（9 个文件，约 1 天）<a class="anchor" href="#路线三插件开发9-个文件约-1-天" aria-label="本节锚点" title="锚点">#</a></h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>顺序</th>
+<th>文件</th>
+<th>一句话理由</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td><code>research/dsh-repo/docs/cordis-primer.zh.md</code></td>
+<td>Cordis 的三件事：服务、类型化事件、可逆副作用，先建立心智模型。</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>research/dsh-repo/docs/cordis-tutorial/01-first-plugin.zh.md</code></td>
+<td>最小插件从零到跑通，先照抄再改。</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>research/dsh-repo/docs/cordis-tutorial/02-lifecycle-and-effects.zh.md</code></td>
+<td>生命周期与 effect：为什么每个注册都要有 disposer。</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>research/dsh-repo/docs/cordis-tutorial/04-events.zh.md</code></td>
+<td>事件模式（emit/waterfall/serial）的实际写法。</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>research/dsh-repo/docs/cookbook/adding-a-package.zh.md</code></td>
+<td>加一个包要改哪些 manifest、README 与测试，避免漏项。</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>research/dsh-repo/docs/cookbook/adding-a-tool.zh.md</code></td>
+<td>加一个工具的最小路径：schema、执行、展示三读者。</td>
+</tr>
+<tr>
+<td>7</td>
+<td><code>packages/core/tools/src/contracts.ts</code></td>
+<td><code>ToolDefinition</code>、<code>ToolGuard</code> 等真实类型，写插件时的权威契约。</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>packages/bundle/base/cordis.patch.yml</code></td>
+<td>你的插件最终要挂进哪一层 patch，示例都在这里。</td>
+</tr>
+<tr>
+<td>9</td>
+<td><code>research/dsh-repo/docs/subsystems/extensions.zh.md</code></td>
+<td>程序侧动态 runner 的 Host/Client 激活与生命周期（<code>ctx.dynamicCordisRunner</code> / <code>ctx.cordisInspect</code>），以及模型侧装插件改走 <code>plugin_manager</code> 的现状；做“运行时可装”时必读。</td>
+</tr>
+</tbody></table></div>
+<h2 id="b3-关键文件索引">B.3 关键文件索引<a class="anchor" href="#b3-关键文件索引" aria-label="本节锚点" title="锚点">#</a></h2>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">1</span><strong>启动与组合</strong><small>boot/app-boot · bundle/base</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">2</span><strong>会话与日志</strong><small>core/session</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">3</span><strong>装配提示词</strong><small>core/system-prompt</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">4</span><strong>调用模型</strong><small>llm · assembler</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">5</span><strong>驱动循环</strong><small>core/agent-loop</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">6</span><strong>执行工具</strong><small>core/tools · pipeline</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">7</span><strong>持久化与投影</strong><small>session-persistence · projection</small></div>
+    </div>
+  </div>
+  <figcaption>图 B-3　一次模型请求穿过的七个关键文件：前四步决定“模型看见什么”，后三步决定“动作怎么落地、结果怎么留证”（来源：docs/agent-lifecycle.zh.md 与 B.3 索引整理）</figcaption>
+</figure>
+<p>同一主题下的文件按“先入口、后细节”排列。每条只给一句话，目的是让你在 grep 结果里认出“这就是我要找的那个文件”。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>主题</th>
+<th>文件</th>
+<th>一句话说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>agent-loop</td>
+<td><code>packages/core/agent-loop/src/index.ts</code></td>
+<td>默认 <code>AgentLoop</code>：创建作用域 agent、发布注册表并管理有序拆卸。</td>
+</tr>
+<tr>
+<td>agent-loop</td>
+<td><code>packages/core/agent-loop/src/assistant-stream.ts</code></td>
+<td>把流式分片结算成可持久化的 assistant 消息与尝试记录。</td>
+</tr>
+<tr>
+<td>agent-loop</td>
+<td><code>packages/core/agent-loop/src/runtime-context.ts</code></td>
+<td>运行时上下文的收集与快照，决定模型这次看到哪些环境事实。</td>
+</tr>
+<tr>
+<td>agent-loop</td>
+<td><code>packages/core/agent-loop/src/inbox.ts</code></td>
+<td>会话收件箱：输入如何排队、拼接与在 turn 边界领取。</td>
+</tr>
+<tr>
+<td>session</td>
+<td><code>packages/core/session/src/index.ts</code></td>
+<td>事件溯源会话服务：append-only 日志与派生 LLM 消息历史。</td>
+</tr>
+<tr>
+<td>session</td>
+<td><code>packages/core/session/src/types.ts</code></td>
+<td><code>SessionEventMap</code>、surface 意图与事件信封类型。</td>
+</tr>
+<tr>
+<td>session</td>
+<td><code>packages/core/session/src/surface.ts</code></td>
+<td>surface 节点与替换语义：压缩与投影都依赖它。</td>
+</tr>
+<tr>
+<td>projection</td>
+<td><code>packages/session/session-projection/src/index.ts</code></td>
+<td>投影 seam 的 service 与注册表，<code>ProjectionDefinition</code> 契约（<code>src/index.ts:83</code>）、纯函数单元、水位线与变更馈送。</td>
+</tr>
+<tr>
+<td>projection</td>
+<td><code>packages/session/session-projection/src/types.ts</code></td>
+<td>纯类型出口：<code>SessionProjectionMap</code>、<code>SessionProjectionSummaryExcluded</code> 等投影映射类型。</td>
+</tr>
+<tr>
+<td>tools</td>
+<td><code>packages/core/tools/src/contracts.ts</code></td>
+<td><code>ToolDefinition</code>、<code>ToolGuard</code>、执行结果等真实类型。</td>
+</tr>
+<tr>
+<td>tools</td>
+<td><code>packages/core/tools/src/pipeline.ts</code></td>
+<td>策略、取消与结果结算的主流水线。</td>
+</tr>
+<tr>
+<td>tools</td>
+<td><code>packages/core/tools/src/executor.ts</code></td>
+<td>批次调度、并发上限、屏障与按模型顺序提交。</td>
+</tr>
+<tr>
+<td>tools</td>
+<td><code>packages/core/tools/src/batch.ts</code></td>
+<td>原始批次模型与滚动池的纯逻辑。</td>
+</tr>
+<tr>
+<td>system-prompt</td>
+<td><code>packages/core/system-prompt/src/index.ts</code></td>
+<td>有序段、动态上下文、工具 schema 与变量的注册表。</td>
+</tr>
+<tr>
+<td>system-prompt</td>
+<td><code>packages/core/system-prompt/src/projection.ts</code></td>
+<td>段准入投影，决定哪些段在本次请求中被渲染。</td>
+</tr>
+<tr>
+<td>llm</td>
+<td><code>packages/llm/llm/src/index.ts</code></td>
+<td>模型调用 seam：适配器注册表与可 waterfall 拦截的流式 API。</td>
+</tr>
+<tr>
+<td>llm</td>
+<td><code>packages/llm/llm/src/assembler.ts</code></td>
+<td>内容块与流式分片组装，是适配器与循环之间的转换层。</td>
+</tr>
+<tr>
+<td>persistence</td>
+<td><code>packages/session/session-persistence/src/index.ts</code></td>
+<td>持久化 Service Definition：append/flush/generation 的承诺。</td>
+</tr>
+<tr>
+<td>persistence</td>
+<td><code>packages/session/session-persistence/src/storage-contract.ts</code></td>
+<td>后端必须满足的存储契约与排他发布语义。</td>
+</tr>
+<tr>
+<td>persistence</td>
+<td><code>packages/session/session-persistence-jsonl/src/index.ts</code></td>
+<td>随产品交付的 JSONL 后端：不可变 generation 文件与后继发布。</td>
+</tr>
+<tr>
+<td>sandbox</td>
+<td><code>packages/sandbox/sandbox/src/index.ts</code></td>
+<td>进程限制 seam：模式、强制执行与逐调用策略。</td>
+</tr>
+<tr>
+<td>sandbox</td>
+<td><code>packages/sandbox/sandbox/src/escalation.ts</code></td>
+<td>一次性升权：拒绝标记、可升权目标与审批入口。</td>
+</tr>
+<tr>
+<td>sandbox</td>
+<td><code>packages/sandbox/sandbox-policy/src/index.ts</code></td>
+<td>部署默认值与逐会话模式覆盖的共享策略解析。</td>
+</tr>
+<tr>
+<td>guard</td>
+<td><code>packages/guard/repeat-tool-reminder/src/index.ts</code></td>
+<td>重复工具调用提醒：只增强 post-execute 决策，不否决调用。</td>
+</tr>
+<tr>
+<td>guard</td>
+<td><code>packages/guard/timeout-policy/src/index.ts</code></td>
+<td>为声明了限时的工具调用设置超时，把挂起变成清晰错误。</td>
+</tr>
+<tr>
+<td>extensions</td>
+<td><code>packages/extensions/tool-cordis/src/index.ts</code></td>
+<td>只读运行时 API 发现工具 <code>cordis_inspect</code>。</td>
+</tr>
+<tr>
+<td>extensions</td>
+<td><code>packages/extensions/cordis-host-runner/src/index.ts</code></td>
+<td>Host 半：注册表与沙箱化 host 生命周期。</td>
+</tr>
+<tr>
+<td>extensions</td>
+<td><code>packages/extensions/cordis-client-runner/src/index.ts</code></td>
+<td>浏览器半：把插件源码求值为运行中的插件。</td>
+</tr>
+<tr>
+<td>context</td>
+<td><code>packages/context/agent-instructions/src/index.ts</code></td>
+<td>AGENTS.md 等指令文件的加载、刷新与上下文注入。</td>
+</tr>
+<tr>
+<td>context</td>
+<td><code>packages/context/time-context/src/index.ts</code></td>
+<td>每步的当前时间、时区与经过时长注入。</td>
+</tr>
+<tr>
+<td>subagent</td>
+<td><code>packages/subagent/subagent/src/index.ts</code></td>
+<td>委派 Service Definition：具名提供方注册表与异步启动 API。</td>
+</tr>
+<tr>
+<td>subagent</td>
+<td><code>packages/subagent/subagent/src/manager.ts</code></td>
+<td>activate 管理器：执行、结果投递与资源释放的单一所有者。</td>
+</tr>
+<tr>
+<td>subagent</td>
+<td><code>packages/subagent/subagent/src/names.ts</code></td>
+<td>名称解析：根为 lead、后代为斜杠路径，名称不授予权限。</td>
+</tr>
+<tr>
+<td>subagent</td>
+<td><code>packages/subagent/subagent/src/activation.ts</code></td>
+<td>activation 记录：子代理树成员关系与深度、容量约束。</td>
+</tr>
+<tr>
+<td>team</td>
+<td><code>packages/team/agent-team/src/index.ts</code></td>
+<td>共享任务板服务：根会话拥有、Team 模式开启时提供。</td>
+</tr>
+<tr>
+<td>team</td>
+<td><code>packages/team/agent-team/src/task-board.ts</code></td>
+<td>任务板的 CAS 更新、owner 权限与 revision 比较。</td>
+</tr>
+<tr>
+<td>team</td>
+<td><code>packages/team/agent-team/src/task-graph.ts</code></td>
+<td>任务 DAG：<code>blockedBy</code> 无环校验与就绪判定。</td>
+</tr>
+<tr>
+<td>compaction</td>
+<td><code>packages/compaction/compaction/src/index.ts</code></td>
+<td>压缩 Service Definition：provider 决定何时压缩、替换哪段历史。</td>
+</tr>
+<tr>
+<td>compaction</td>
+<td><code>packages/compaction/compaction-basic/src/index.ts</code></td>
+<td>随产品交付的自动压缩实现：压力检测到摘要替换。</td>
+</tr>
+<tr>
+<td>skill</td>
+<td><code>packages/skill/skill/src/index.ts</code></td>
+<td>技能目录合并与按名解析的注册表。</td>
+</tr>
+<tr>
+<td>mcp</td>
+<td><code>packages/mcp/mcp-client/src/index.ts</code></td>
+<td>连接一台 MCP 服务器并暴露其工具、指令与资源操作。</td>
+</tr>
+</tbody></table></div>
+<h2 id="b4-把-dsh-在本地跑起来">B.4 把 DSH 在本地跑起来<a class="anchor" href="#b4-把-dsh-在本地跑起来" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>最短路径是直接 <code>npx</code>，不需要克隆仓库；要读源码、改代码，则从源码构建。两种方式都来自官方 README。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="从源码运行 DeepSeek Harness（来源：research/dsh-repo/README.zh.md）">从源码运行 DeepSeek Harness（来源：research/dsh-repo/README.zh.md）</span><span class="code-lang">bash</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-bash">git <span class="hljs-built_in">clone</span> https://github.com/deepseek-ai/deepseek-harness.git
+<span class="hljs-built_in">cd</span> deepseek-harness
+pnpm install
+pnpm run build
+pnpm dsh web</code></pre></div>
+<ul>
+<li><strong>环境要求</strong>：Node.js <code>^24.22.3 || &gt;=26.13.1</code>（来源：仓库 <code>AGENTS.md</code> 的 Commands 节），以及 pnpm；<code>pnpm install</code> 会按 lockfile 安装工作区依赖。</li>
+<li><strong>构建与启动的关系</strong>：<code>pnpm run build</code> 准备仓库产物（<code>build:artifacts</code> 与 <code>build:check</code>）；<code>pnpm dsh web</code> 直接使用已构建产物，<strong>不会重新构建</strong>。改了 TypeScript 源码要先重新 build。</li>
+<li><strong>默认地址</strong>：Web UI 默认在 <code>http://127.0.0.1:3080</code> 启动，本机启动时还会打开默认浏览器；加 <code>--no-open</code> 只跑服务器。通过 SSH 启动时只打印宿主机 URL。</li>
+<li><strong>不克隆也能试</strong>：<code>npx @deepseek-ai/dsh web</code> 会安装并启动同一个 Web UI。</li>
+<li><strong>开发模式</strong>：<code>pnpm run dev:web</code> 会先构建、再启动，并在源码修改时重建 client bundle；只读源码时用不到它。</li>
+</ul>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">DSH 处于开发者预览阶段，官方明确说明未来会出现破坏兼容性的变更（来源：<code>README.zh.md</code>）。读源码时以本地快照的 commit 为准，不要把某一版的内部类型当作长期 API；写插件时优先依赖 Service Definition，而不是具体 Provider 的内部实现。运行前请阅读仓库根目录的 <code>SAFETY.zh.md</code>。</span></div><div class="callout-body">
+</div></div>
+<h2 id="b5-读源码的-5-个方法">B.5 读源码的 5 个方法<a class="anchor" href="#b5-读源码的-5-个方法" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li><strong>沿文档链往下读，不要从 <code>src</code> 随机打开文件。</strong> 路径是 <code>docs/architecture.zh.md</code> → <code>docs/subsystems/session.zh.md</code>（以会话为例）→ <code>packages/core/session/README.zh.md</code> → <code>packages/core/session/src/index.ts</code>。每一步都只回答上一层留下的问题，读起来最省力。</li>
+<li><strong>追一条事件，而不是追一个类。</strong> 选一个事件名（如 <code>tool/call</code> 或 <code>turn/start</code>），先在 <code>docs/event-producer-consumer.zh.md</code> 与 <code>docs/agent-lifecycle.zh.md</code> 找生产方与消费方，再 grep 源码。事件的边界比类的边界稳定得多。</li>
+<li><strong>先看模块图与依赖方向。</strong> <code>docs/module-graph.zh.md</code> 是工具生成的依赖图；记住一条规则：扩展插件依赖 Service Definition，绝不依赖具体 Provider。看到 <code>core/agent-loop</code> 被大量 <code>import</code> 时，先确认它是不是被当成了“内核”。</li>
+<li><strong>从测试反推行为契约。</strong> <code>packages/*/*/tests/</code> 下的 spec 是行为的可执行说明；想知道某个边界条件怎么处理，先搜索测试里的用例名，通常比读实现快。仓库还提供 <code>snapshots/</code> 下的真实会话日志，可直接拿来重放。</li>
+<li><strong>用 seam 三角色拆能力。</strong> 遇到一个能力，先问三个问题：Service Definition 在哪个包、Provider 有哪些、Consumer 是谁。三个都找到，才算读懂；只找到接口或只找到实现，都说明还差一层。用 <code>dsh --dump-config</code> 观察运行时插件树，可以验证你的判断。</li>
+</ol>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span><span class="callout-title">如果你只想判断“这个能力能不能换”，那么读 Service Definition 与 Provider 列表即可，不必读实现。</span></div><div class="callout-body"><p>如果你要改行为，那么先确认它属于“新 Provider”“新事件监听”还是“必须改 agent-loop”，再决定动不动核心。
+如果你要排查线上问题，那么按“日志 → surface 分类 → 投影 → 请求 header”的顺序读，不要从模型猜起。</p>
+</div></div>
+<h2 id="b6-小结与延伸阅读">B.6 小结与延伸阅读<a class="anchor" href="#b6-小结与延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>61 行分组表解决“东西在哪”，三条路线解决“先读什么”，关键文件索引解决“具体看哪个文件”，跑起来解决“怎么验证”。四件事合起来，才算有一张能用的源码地图。</li>
+<li>读 DSH 源码最容易犯的错，是把 <code>core/agent-loop</code> 当成不可替换的内核。它只是 <code>Agent</code> 接口的一个默认实现；真正的稳定面是 Service Definition 与事件。</li>
+<li>建议的节奏：第一遍只读文档与 <code>README</code>，画出请求链路；第二遍只追一条事件；第三遍再挑一个 seam 读三角色。三遍之后再改代码。</li>
+</ul>
+<p>延伸阅读：</p>
+<ul>
+<li><a href="ch05-dsh-overview.html" class="link-internal">第 5 章</a>：插件树、Cordis 与三种事件域，先建立全局心智模型。</li>
+<li><a href="ch06-session-loop.html" class="link-internal">第 6 章</a>：Turn/Step 状态机与事件日志，本附录路线二的文字版。</li>
+<li><a href="ch07-tools-pipeline.html" class="link-internal">第 7 章</a>：工具流水线十二站，对应 B.3 中 <code>tools</code> 主题。</li>
+<li><a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>：持久化、投影与遥测，对应 B.3 中 <code>persistence</code>/<code>projection</code> 主题。</li>
+<li><a href="ch13-extensions.html" class="link-internal">第 13 章</a>：插件、Skills 与 MCP 的扩展开发路径，本附录路线三的延伸。</li>
+<li><code>research/dsh-repo/docs/module-graph.zh.md</code>：依赖图生成结果，验证“谁依赖谁”的第一手材料。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="appendix-a-glossary.html"><span class="pager-label">上一章</span><span class="pager-title">附录 A　术语表</span></a>
+<a class="pager-slot pager-next" href="appendix-c1-article-figures.html"><span class="pager-label">下一章</span><span class="pager-title">附录 C1　资料 1 图表精读</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#怎么用这份地图">怎么用这份地图</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#b1-包分组地图61-个分组各自负责什么">B.1 包分组地图：61 个分组各自负责什么</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#b11-产品与接入14">B.1.1 产品与接入（14）</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#b12-核心运行时与会话9">B.1.2 核心运行时与会话（9）</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#b13-执行与能力18">B.1.3 执行与能力（18）</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#b14-协作策略与人机10">B.1.4 协作、策略与人机（10）</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#b15-数据身份与基础设施10">B.1.5 数据、身份与基础设施（10）</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#b2-三条推荐阅读路线">B.2 三条推荐阅读路线</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#路线一产品理解810-个文件约-4-小时">路线一：产品理解（8–10 个文件，约 4 小时）</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#路线二机制研究10-个文件约-12-天">路线二：机制研究（10 个文件，约 1–2 天）</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#路线三插件开发9-个文件约-1-天">路线三：插件开发（9 个文件，约 1 天）</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#b3-关键文件索引">B.3 关键文件索引</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#b4-把-dsh-在本地跑起来">B.4 把 DSH 在本地跑起来</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#b5-读源码的-5-个方法">B.5 读源码的 5 个方法</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#b6-小结与延伸阅读">B.6 小结与延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

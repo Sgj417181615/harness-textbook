@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>附录 E 企业公开案例库 · Agent Harness 原理与工程</title>
+<meta name="description" content="附录 E 企业公开案例库 附录体例 ：本附录不设学习目标、引子、本章小结与思考题；图、表以附录字母编号（如 图 A-1、表 E-1），不占用正文章号。 “我们的 Agent 把客服成本降了 60%”——这类话 2026 年每天都有人讲。本附录从六份行业研究笔记的 50 多张卡片里筛出 26 张，每张带口径、时间与证据级别，并保留失败案例。它给的不是最佳实践，而是一把尺子：能不能被引用、被对标、被抄。 如何读案例：先看证据，再看数字 厂商自述被当成第三方证据。 厂商自述回答的是“我们希望你怎么看”，不是“在你这儿会发生什么”：同一客服平台的平均解决率，厂商写 76%，自家案例多落 42–50%（ 审计 ，2026）。 样本偏差。 能公开的案例本身就是幸存者：平台厂商的评奖页是精选客户（ Salesforce ，2026），医疗案例多为单系统自报。读到“某客户提升 X%”，先问这个客户怎么被选出来。 口径不一致。 同是“省时间”，可能是每 8 小时门诊、每次就诊或每份病历；“解决率”的分母是全部会话还是可自动化会话，能差 20 个百分点。Siemens 的工程师人数，两份笔记分别记 12,000+ 与 120,000，差一个数量级。 不可直接对标。 Amazon 的“4,500 开发者年”只对 Amazon 的代码库规模成立；医疗单中心研究不能当产品效果；金融的“经济价值”是内部归因。对标只对机制，不对数字。 时效性。 2023–2024 的数字多已被产品迭代覆盖：Devin 的 13.86% 是 2024-03 口径，Klarna 的“700 坐席当量”已被 2026 年的回撤改写。引用必须带日期。 表 E-1 证据分级与使用方式 级别 定义 典型来源 怎么用 A 官方通报或同行评议：原文可定位、方法可查 同行评议论文、监管原文、年报 区分 A·独立与 A·官方 B 可信媒体">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">附录</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item is-current"><a href="appendix-e-case-library.html" aria-current="page"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">附录</span>
+<span class="doc-part">附录</span>
+<span class="doc-reading">约 26 分钟 · 11,102 字</span></div>
+<div class="doc-body">
+<h1 id="附录-e-企业公开案例库">附录 E　企业公开案例库<a class="anchor" href="#附录-e-企业公开案例库" aria-label="本节锚点" title="锚点">#</a></h1>
+<blockquote>
+<p><strong>附录体例</strong>：本附录不设学习目标、引子、本章小结与思考题；图、表以附录字母编号（如 图 A-1、表 E-1），不占用正文章号。</p>
+</blockquote>
+<p>“我们的 Agent 把客服成本降了 60%”——这类话 2026 年每天都有人讲。本附录从六份行业研究笔记的 50 多张卡片里筛出 26 张，每张带口径、时间与证据级别，并保留失败案例。它给的不是最佳实践，而是一把尺子：能不能被引用、被对标、被抄。</p>
+<h2 id="如何读案例先看证据再看数字">如何读案例：先看证据，再看数字<a class="anchor" href="#如何读案例先看证据再看数字" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>厂商自述被当成第三方证据。</strong> 厂商自述回答的是“我们希望你怎么看”，不是“在你这儿会发生什么”：同一客服平台的平均解决率，厂商写 76%，自家案例多落 42–50%（<a href="https://www.dragapp.com/blog/ai-support-agent-resolution-rates/" target="_blank" rel="noopener noreferrer">审计</a>，2026）。</p>
+<p><strong>样本偏差。</strong> 能公开的案例本身就是幸存者：平台厂商的评奖页是精选客户（<a href="https://www.salesforce.com/services/customer-success-awards/" target="_blank" rel="noopener noreferrer">Salesforce</a>，2026），医疗案例多为单系统自报。读到“某客户提升 X%”，先问这个客户怎么被选出来。</p>
+<p><strong>口径不一致。</strong> 同是“省时间”，可能是每 8 小时门诊、每次就诊或每份病历；“解决率”的分母是全部会话还是可自动化会话，能差 20 个百分点。Siemens 的工程师人数，两份笔记分别记 12,000+ 与 120,000，差一个数量级。</p>
+<p><strong>不可直接对标。</strong> Amazon 的“4,500 开发者年”只对 Amazon 的代码库规模成立；医疗单中心研究不能当产品效果；金融的“经济价值”是内部归因。对标只对机制，不对数字。</p>
+<p><strong>时效性。</strong> 2023–2024 的数字多已被产品迭代覆盖：Devin 的 13.86% 是 2024-03 口径，Klarna 的“700 坐席当量”已被 2026 年的回撤改写。引用必须带日期。</p>
+<p><strong>表 E-1　证据分级与使用方式</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>级别</th>
+<th>定义</th>
+<th>典型来源</th>
+<th>怎么用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>A</td>
+<td>官方通报或同行评议：原文可定位、方法可查</td>
+<td>同行评议论文、监管原文、年报</td>
+<td>区分 A·独立与 A·官方</td>
+</tr>
+<tr>
+<td>B</td>
+<td>可信媒体（署名 + 编辑流程）或客户联合发布</td>
+<td>调查报道、联合新闻稿、伙伴案例</td>
+<td>可作线索，数字回查原页</td>
+</tr>
+<tr>
+<td>C</td>
+<td>厂商单方博客、案例页、发布会，以及二手转述</td>
+<td>公司博客、评奖页、转述报道</td>
+<td>只当“厂商主张”</td>
+</tr>
+</tbody></table></div>
+<p>注意 A 不等于独立：财报电话会的数字是公司自己的估算，只是它要为这句话负责。行业分布也不均：医疗与汽车 12 张卡中只有 1 张 A 级，金融的 A 级来自强制披露，研发的来自学术试验。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="table-wrap"><table class="matrix">
+      <thead>
+        <tr><th>行业</th><th>对话 / 交互</th><th>工作流内嵌</th><th>端到端任务</th><th>代码 / 变更</th><th>检索 / 知识</th><th>小计</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>医疗</td><td>医1、医2、医6</td><td>医3、医5</td><td>医4</td><td>—</td><td>—</td><td>6</td></tr>
+        <tr><td>汽车</td><td>车1、车2、车3、车5</td><td>车4</td><td>车6</td><td>—</td><td>—</td><td>6</td></tr>
+        <tr><td>金融</td><td>金1、金3、金5</td><td>—</td><td>金4</td><td>—</td><td>金2</td><td>5</td></tr>
+        <tr><td>制造</td><td>—</td><td>造1</td><td>造3</td><td>—</td><td>造2</td><td>3</td></tr>
+        <tr><td>客服</td><td>—</td><td>服3</td><td>服1、服2</td><td>—</td><td>—</td><td>3</td></tr>
+        <tr><td>研发</td><td>—</td><td>研1</td><td>研2</td><td>研3</td><td>—</td><td>3</td></tr>
+        <tr><td>合计</td><td>10</td><td>6</td><td>7</td><td>1</td><td>2</td><td>26</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+  <figcaption>图 E-1　26 个案例的行业 × 场景分布：对话与端到端任务占三分之二，代码只在研发（来源：本附录整理）</figcaption>
+</figure>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="kpis">
+      <div class="kpi"><b>26</b><span>案例卡 · 6 个行业</span></div>
+      <div class="kpi"><b>4</b><span>A 级 · 官方通报或同行评议</span></div>
+      <div class="kpi"><b>10</b><span>B 级 · 可信媒体或客户联合发布</span></div>
+      <div class="kpi"><b>12</b><span>C 级 · 厂商单方或二手转述</span></div>
+    </div>
+  </div>
+  <figcaption>图 E-2　证据分级与数量分布（按每卡最高级别计）：B 与 C 级合计 22 张，占 84.6%；B 级也包含媒体报道，因此不能把这 22 张都计为厂商自述——本库只是“选型参考”（来源：本附录统计）</figcaption>
+</figure>
+<div class="callout callout-source"><div class="callout-head"><span class="callout-tag">出处</span><span class="callout-title">全篇外链均于 2026-11-25（Asia/Shanghai）访问。厂商口径写作“厂商称/厂商自述”；标「需人工复核」的条目汇总在 E.9；法规只做工程映射，不构成法律意见。</span></div><div class="callout-body">
+</div></div>
+<h2 id="e1-医疗6-例">E.1 医疗（6 例）<a class="anchor" href="#e1-医疗6-例" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>医疗是“证据最弱、后果最重”的一组：6 张卡中 5 张是 C 级。环境记录是唯一有随机试验支撑的场景——NEJM AI 2025-11-26 的务实随机试验（66 名从业者、71,487 份病历）显示写病历时间 −0.36 小时/天、耗竭 −0.44 分，“成就感提升”不成立（<a href="https://pubmed.ncbi.nlm.nih.gov/41625485/" target="_blank" rel="noopener noreferrer">PubMed</a>）。</p>
+<p><strong>医1｜Abridge × Geisinger｜环境记录</strong></p>
+<ul>
+<li><strong>公司</strong>：Abridge（美国）；客户 Geisinger。</li>
+<li><strong>场景</strong>：门诊与专科环境记录，草稿→签署。</li>
+<li><strong>Harness 形态</strong>：语音对话 + EHR 工作流 + 人审。</li>
+<li><strong>公开指标</strong>：10 个月覆盖 1,000+ 医生；采用率 +187%（2025-04～11）；每 8 小时门诊减约 45 分钟；倦怠 −50%（客户访谈，2026-05-26）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://www.abridge.com/blog/geisinger-ambient-ai-adoption" target="_blank" rel="noopener noreferrer">Abridge</a>｜2026-05-26｜C。</li>
+<li><strong>可借鉴点</strong>：医生主导推广；允许选择性使用。</li>
+<li><strong>局限</strong>：单系统自报无对照；分钟数不分专科。</li>
+</ul>
+<p><strong>医2｜Microsoft / Nuance DAX Copilot｜环境记录</strong></p>
+<ul>
+<li><strong>公司</strong>：Microsoft（Nuance DAX Copilot）。</li>
+<li><strong>场景</strong>：门诊环境记录与 EHR 草稿。</li>
+<li><strong>Harness 形态</strong>：语音对话 + EHR 集成 + 人审。</li>
+<li><strong>公开指标</strong>：400+ 家机构；Northwestern 每月多看 11.3 名患者、文书 −24%；装机 600,000+ 名医生（厂商博客，2024-09-26）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://blogs.microsoft.com/blog/2024/09/26/a-year-of-dax-copilot-healthcare-innovation-that-refocuses-on-the-clinician-patient-connection/" target="_blank" rel="noopener noreferrer">Microsoft</a>｜2024-09-26｜C。</li>
+<li><strong>可借鉴点</strong>：装机与活跃分开报；用运营指标替代分钟数。</li>
+<li><strong>局限</strong>：无对照；11.3 名受排班影响。</li>
+</ul>
+<p><strong>医3｜Epic × Microsoft｜收件箱草稿</strong></p>
+<ul>
+<li><strong>公司</strong>：Epic Systems 与 Microsoft。</li>
+<li><strong>场景</strong>：EHR 内嵌生成式 AI，门户消息草稿。</li>
+<li><strong>Harness 形态</strong>：对话 + EHR 原生入口 + 人审。</li>
+<li><strong>公开指标</strong>：官方稿无量化；同类研究（Stanford，162 人，<a href="https://pubmed.ncbi.nlm.nih.gov/38506805/" target="_blank" rel="noopener noreferrer">JAMA</a>，2024-03-04）：20% 回复用 AI 草稿，时间无变化，负荷 −13.87、倦怠 1.95→1.62。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://news.microsoft.com/source/2023/04/17/microsoft-and-epic-expand-strategic-collaboration-with-integration-of-azure-openai-service/" target="_blank" rel="noopener noreferrer">新闻稿</a>｜2023-04-17｜B；效果 A·独立。</li>
+<li><strong>可借鉴点</strong>：放进“每天必开的收件箱”；采用率高不等于省时间。</li>
+<li><strong>局限</strong>：单中心单组，不能当产品效果。</li>
+</ul>
+<p><strong>医4｜CodaMetrix｜自主编码</strong></p>
+<ul>
+<li><strong>公司</strong>：CodaMetrix（美国）。</li>
+<li><strong>场景</strong>：多专科自主编码，编码员复核后理赔。</li>
+<li><strong>Harness 形态</strong>：编码流水线 + 规则/模型 + 人审 + 依据追溯。</li>
+<li><strong>公开指标</strong>：编码成本 −60%、拒付 −70%、回款快 5 周；4,000 万美元 B 轮（<a href="https://www.codametrix.com/resources/codametrix-announces-40m-series-b-financing" target="_blank" rel="noopener noreferrer">新闻稿</a>，2024-03-12）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://www.codametrix.com/resources/codametrix-announces-40m-series-b-financing" target="_blank" rel="noopener noreferrer">CodaMetrix 新闻稿</a>｜2024-03-12｜C。</li>
+<li><strong>可借鉴点</strong>：有标准答案、有复核岗、可追溯；输出须追到病历原文。</li>
+<li><strong>局限</strong>：厂商汇总，无样本与基线。</li>
+</ul>
+<p><strong>医5｜Anterior｜事前授权</strong></p>
+<ul>
+<li><strong>公司</strong>：Anterior（美国，支付方）。</li>
+<li><strong>场景</strong>：事前授权：文档解析 + 政策匹配 + 证据追溯。</li>
+<li><strong>Harness 形态</strong>：工作流 + 解析 + 政策推理 + 人审。</li>
+<li><strong>公开指标</strong>：客户称生产力 3 倍、满意度 92%、准确率 97%；入站支持 X12、HL7 v2、C-CDA（<a href="https://www.anterior.com/" target="_blank" rel="noopener noreferrer">官网</a>，未标日期，需人工复核）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://www.anterior.com/" target="_blank" rel="noopener noreferrer">Anterior 官网</a>｜未标日期｜C。</li>
+<li><strong>可借鉴点</strong>：输出“结论 + 政策条款 + 病历页”，供逐条复核。</li>
+<li><strong>局限</strong>：无口径定义与第三方验证。</li>
+</ul>
+<p><strong>医6｜讯飞医疗“智医助理”｜基层 CDSS</strong></p>
+<ul>
+<li><strong>公司</strong>：讯飞医疗（中国）。</li>
+<li><strong>场景</strong>：基层问诊、辅助诊断与用药审核。</li>
+<li><strong>Harness 形态</strong>：对话 + 临床决策支持 + 知识库 + 医生确认。</li>
+<li><strong>公开指标</strong>：31 省市、697 区县、7 万+ 机构、23 万+ 医生；累计 10 亿+ 次建议；称首个通过执业医师资格考试的 AI（<a href="https://www.xunfeihealthcare.com/news/181/1095.html" target="_blank" rel="noopener noreferrer">官网</a>，2026-02-27）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://www.xunfeihealthcare.com/news/181/1095.html" target="_blank" rel="noopener noreferrer">讯飞医疗</a>｜2026-02-27｜C。</li>
+<li><strong>可借鉴点</strong>：基层缺人，AI 当副手；用可复核考试证明能力。</li>
+<li><strong>局限</strong>：调用量非效果；无诊断符合率。</li>
+</ul>
+<p><strong>这一组最值得抄的两个做法</strong>：① 把“证据链”做成一等公民，结论能点回病历页或政策条款（医4、医5）；② 用可复核的外部基准证明能力（医6）。</p>
+<p><strong>这一组最该避免的一个坑</strong>：把厂商自报的省时或准确率写进验收标准；医疗最缺的是对照组。</p>
+<h2 id="e2-汽车6-例">E.2 汽车（6 例）<a class="anchor" href="#e2-汽车6-例" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>汽车先分三条线：车机助手、研发制造售后、自动驾驶，约束不同。车机侧已进入多模型编排——BMW 的下一代 Alexa 定制助手背后是 70+ 个模型（<a href="https://www.autos.amazon/amazons-next-generation-alexa-custom-assistant-will-power-bmws-in-car-voice-assistant" target="_blank" rel="noopener noreferrer">Amazon</a>，2025-12-17）；自动驾驶的边界在型式批准（<a href="https://wayve.ai/press/wayve-stellantis-nvidia-collaborate-on-deployment-across-france/" target="_blank" rel="noopener noreferrer">Wayve</a>，2026-10-23），R155/R156 把模型更新当软件更新管。</p>
+<p><strong>车1｜Mercedes-Benz｜MBUX 接 ChatGPT</strong></p>
+<ul>
+<li><strong>公司</strong>：Mercedes-Benz（德国）。</li>
+<li><strong>场景</strong>：美国“Hey Mercedes”接入 ChatGPT。</li>
+<li><strong>Harness 形态</strong>：车机语音 + Azure OpenAI + OTA。</li>
+<li><strong>公开指标</strong>：覆盖美国 90 万+ 辆 MBUX 车辆；2023-06-16 起 OTA，opt-in 而非默认（官方稿）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://media.mercedes-benz.be/fr/mercedes-benz-hisse-la-commande-vocale-embarquee-a-un-niveau-inedit-avec-chatgpt/" target="_blank" rel="noopener noreferrer">Mercedes-Benz</a>｜2023-06-16｜C。</li>
+<li><strong>可借鉴点</strong>：增强既有助手而非重做交互；OTA + opt-in 控风险。</li>
+<li><strong>局限</strong>：无使用率与安全指标；90 万是车辆数。</li>
+</ul>
+<p><strong>车2｜Volkswagen｜车机语音后端</strong></p>
+<ul>
+<li><strong>公司</strong>：Volkswagen（德国）。</li>
+<li><strong>场景</strong>：IDA 助手接 ChatGPT 作知识问答，车控仍在车端。</li>
+<li><strong>Harness 形态</strong>：车机对话 + 语音中间层 + 云端模型。</li>
+<li><strong>公开指标</strong>：称首个把 ChatGPT 作标配、2024 年第二季度起首批市场量产的大众化品牌；覆盖 ID. 系列与新 Tiguan/Passat/Golf（官方稿，2024-01-08）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://www.volkswagen-newsroom.com/de/pressemitteilungen/weltpremiere-auf-der-ces-volkswagen-integriert-chatgpt-in-aktuelle-modelle-18048" target="_blank" rel="noopener noreferrer">VW</a>｜2024-01-08｜C。</li>
+<li><strong>可借鉴点</strong>：会聊天与能控车分层，生成式模型不碰执行器。</li>
+<li><strong>局限</strong>：无使用率与离线降级；“第一个量产”是限定语。</li>
+</ul>
+<p><strong>车3｜GM × Google｜Gemini 进车机</strong></p>
+<ul>
+<li><strong>公司</strong>：General Motors 与 Google。</li>
+<li><strong>场景</strong>：Google built-in 车型部署 Gemini。</li>
+<li><strong>Harness 形态</strong>：车机对话 + 车端平台 + 云侧模型，共用中央计算与 OTA。</li>
+<li><strong>公开指标</strong>：欧洲部分国家推送 LYRIQ、OPTIQ、VISTIQ、Corvette，支持 16 种语言（<a href="https://news.chevroleteurope.com/fr/chevrolet/newsroom.detail.html/Pages/news/eur/fr/chevrolet/2026/06-29-gm-integre-google-gemini-a-cadillac-et-corvette.html" target="_blank" rel="noopener noreferrer">GM 欧洲</a>，2026-06-29）；2028 年 eyes-off、10 倍 OTA 容量、最高 35 倍 AI 性能（<a href="https://pressroom.cadillac.com.mx/gmbx/mx/es/pressroom/home/news.detail.html/Pages/news/mx/es/2025/oct/2025-10-24-GM-Forward.html" target="_blank" rel="noopener noreferrer">GM Forward</a>，2025-10-24）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://news.chevroleteurope.com/fr/chevrolet/newsroom.detail.html/Pages/news/eur/fr/chevrolet/2026/06-29-gm-integre-google-gemini-a-cadillac-et-corvette.html" target="_blank" rel="noopener noreferrer">GM 欧洲</a> / <a href="https://pressroom.cadillac.com.mx/gmbx/mx/es/pressroom/home/news.detail.html/Pages/news/mx/es/2025/oct/2025-10-24-GM-Forward.html" target="_blank" rel="noopener noreferrer">GM Forward</a>｜2026-06-29 / 2025-10-24｜C。</li>
+<li><strong>可借鉴点</strong>：车机与自动驾驶共用“中央计算 + OTA”，把 Harness 当平台。</li>
+<li><strong>局限</strong>：无采用率与留存；“35 倍”是算力口径。</li>
+</ul>
+<p><strong>车4｜Toyota｜Arene 与物理 AI</strong></p>
+<ul>
+<li><strong>公司</strong>：Toyota（日本）。</li>
+<li><strong>场景</strong>：L2++ 辅助驾驶、Arene 平台、工厂物理 AI。</li>
+<li><strong>Harness 形态</strong>：车端软件平台 + 制造机器人 + 数据闭环。</li>
+<li><strong>公开指标</strong>：2028 年部分车型引入 L2++；2030 年 Arene 扩到约 50 款车型、1,000 万辆；全球约 18,000 名 Takumi；2028 年起每年约 1 万亿日元更新产线（官方稿，2026-11-11）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://pressroom.toyota.com/toyota-powers-whats-next-in-mobility-and-manufacturing/" target="_blank" rel="noopener noreferrer">Toyota</a>｜2026-11-11｜C。</li>
+<li><strong>可借鉴点</strong>：软件平台与制造 AI 双线并进，Harness 也装在产线上。</li>
+<li><strong>局限</strong>：路线图非上线产品。</li>
+</ul>
+<p><strong>车5｜myKaarma × Ford/Lincoln 经销商｜售后预约</strong></p>
+<ul>
+<li><strong>公司</strong>：myKaarma（美国）；客户 Ford/Lincoln 经销商。</li>
+<li><strong>场景</strong>：售后电话接听、7×24 预约与排班。</li>
+<li><strong>Harness 形态</strong>：语音对话 + DMS/排班工作流 + 人审升级。</li>
+<li><strong>公开指标</strong>：每月 +20% 到店预约；每月省 25 小时+；电话时间 −50%；平均预约不到 1 分 30 秒（厂商页转述，2026-10-12）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://mykaarma.com/news/ford-and-lincoln-dealers-get-new-ai-tool-to-manage-customer-interactions/" target="_blank" rel="noopener noreferrer">myKaarma</a>｜2026-10-12｜C（二手转述）。</li>
+<li><strong>可借鉴点</strong>：电话 + 排班 + 工单规则密集，适合对话 Agent + 工具调用。</li>
+<li><strong>局限</strong>：无样本与统计；未覆盖保修理赔。</li>
+</ul>
+<p><strong>车6｜Ford｜质量返工（反例）</strong></p>
+<ul>
+<li><strong>公司</strong>：Ford（美国）。</li>
+<li><strong>场景</strong>：质量检测与流程自动化引入 AI，未达质量要求。</li>
+<li><strong>Harness 形态</strong>：质检自动化，把判断权交给系统。</li>
+<li><strong>公开指标</strong>：返聘 350 名资深工程师；运营负责人承认 AI 与自动化未满足质量要求（<a href="https://vtv.vn/ford-tuyen-lai-350-ky-su-ky-cuu-sau-han-che-cua-ai-100260629153259051.htm" target="_blank" rel="noopener noreferrer">VTV 转述</a>，2026-06-29；<a href="https://www.bloomberg.com/news/articles/2026-06-25/ford-has-been-rehiring-quality-inspectors-after-ai-fell-short" target="_blank" rel="noopener noreferrer">Bloomberg</a> 原文付费墙，需人工复核）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://vtv.vn/ford-tuyen-lai-350-ky-su-ky-cuu-sau-han-che-cua-ai-100260629153259051.htm" target="_blank" rel="noopener noreferrer">VTV</a>｜2026-06-29｜B；<a href="https://www.bloomberg.com/news/articles/2026-06-25/ford-has-been-rehiring-quality-inspectors-after-ai-fell-short" target="_blank" rel="noopener noreferrer">Bloomberg</a>｜2026-06-25｜C。</li>
+<li><strong>可借鉴点</strong>：高风险环节 AI 只做初审、人做终审；失败成本是返工加招人。</li>
+<li><strong>局限</strong>：系统与产线范围未公开；350 名为转述。</li>
+</ul>
+<p><strong>这一组最值得抄的两个做法</strong>：① 分层——车控与问答分链路，生成式模型不碰执行器（车2）；② 把模型与提示词当软件管：OTA、opt-in、区域路由、回滚（车1、车3）。</p>
+<p><strong>这一组最该避免的一个坑</strong>：在质量或安全环节省掉人审。Ford 用 350 名返聘工程师付账（车6）；正确形态是 AI 初审 + 人终审 + 可回滚。</p>
+<h2 id="e3-金融5-例">E.3 金融（5 例）<a class="anchor" href="#e3-金融5-例" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>金融的公开数字几乎全是“获权、使用率、累计交互”，很少有效果指标。需要非 Agent 基线校准：Bank of America 的 Erica 是规则与意图识别系统，截至 2024-04 累计交互超 20 亿次、覆盖 4,200 万客户（<a href="https://www.retailbankerinternational.com/newsletters/bank-of-america-virtual-assistant-erica-passes-2-billion-interactions/" target="_blank" rel="noopener noreferrer">Retail Banker International</a>，2024-04-10）；加 Agent 后多做了什么，要拿同一条基线比。</p>
+<p><strong>金1｜JPMorgan Chase｜LLM Suite</strong></p>
+<ul>
+<li><strong>公司</strong>：JPMorgan Chase（美国）。</li>
+<li><strong>场景</strong>：投行、资管与风控员工的总结、起草与检索。</li>
+<li><strong>Harness 形态</strong>：单租户私有化多模型门户，员工不持 API Key。</li>
+<li><strong>公开指标</strong>：2024-07 约 6 万员工获权；约 8 个月后约 20 万注册，约占 30 万+ 员工三分之二，未强制使用（<a href="https://www.cio.com/article/4208197/what-jpmorgan-does-differently-in-ai-and-how-any-company-can-apply-these-strategies.html" target="_blank" rel="noopener noreferrer">CIO.com</a>、<a href="https://www.nasdaq.com/articles/jpmorgan-chase-nyse-jpm-brings-ai-assistance" target="_blank" rel="noopener noreferrer">Nasdaq</a>，页面未标日期，需人工复核）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://www.cio.com/article/4208197/what-jpmorgan-does-differently-in-ai-and-how-any-company-can-apply-these-strategies.html" target="_blank" rel="noopener noreferrer">CIO.com</a> / <a href="https://www.nasdaq.com/articles/jpmorgan-chase-nyse-jpm-brings-ai-assistance" target="_blank" rel="noopener noreferrer">Nasdaq</a>｜未标日期｜B。</li>
+<li><strong>可借鉴点</strong>：先分发再场景；平台层接管模型与数据边界。</li>
+<li><strong>局限</strong>：获权不等于月活；无质量指标。</li>
+</ul>
+<p><strong>金2｜Morgan Stanley｜顾问助手</strong></p>
+<ul>
+<li><strong>公司</strong>：Morgan Stanley（美国）。</li>
+<li><strong>场景</strong>：约 1.6 万顾问团队的问答助手，接入约 10 万份研报。</li>
+<li><strong>Harness 形态</strong>：单租户助手 + 检索增强 + 内部文档库，嵌入顾问工作流。</li>
+<li><strong>公开指标</strong>：98%+ 顾问团队活跃；评估前置、以评测决定放开范围（<a href="https://openai.com/index/morgan-stanley/" target="_blank" rel="noopener noreferrer">联合案例页</a>，2025）；首周覆盖约 10 万份研报（<a href="https://fortune.com/2023/09/20/morgan-stanley-ai-assistant-answer-investing-personal-finance-queries/" target="_blank" rel="noopener noreferrer">Fortune</a>，2023-09-20）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://openai.com/index/morgan-stanley/" target="_blank" rel="noopener noreferrer">OpenAI 案例页</a> / <a href="https://fortune.com/2023/09/20/morgan-stanley-ai-assistant-answer-investing-personal-finance-queries/" target="_blank" rel="noopener noreferrer">Fortune</a>｜2025 / 2023-09-20｜B。</li>
+<li><strong>可借鉴点</strong>：评估前置 + 灰度；分母写清（98% 是团队不是人数）。</li>
+<li><strong>局限</strong>：无准确率、节省时长与错误率。</li>
+</ul>
+<p><strong>金3｜BNY｜Eliza 与员工自建</strong></p>
+<ul>
+<li><strong>公司</strong>：BNY（美国）。</li>
+<li><strong>场景</strong>：员工日常助手，并允许低代码自建 Agent。</li>
+<li><strong>Harness 形态</strong>：企业 AI 平台：模型、数据连接、构建器与治理。</li>
+<li><strong>公开指标</strong>：2024 财年采用率 36%，2025 年上半年 96%；约 15% 员工能自建 Agent（<a href="https://www.pymnts.com/news/artificial-intelligence/2025/bny-says-96percent-employees-use-in-house-ai-platform/" target="_blank" rel="noopener noreferrer">PYMNTS</a>，2025-07）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：PYMNTS / <a href="https://www.bny.com/corporate/global/en/insights/unlocking-the-ai-growth-multiplier" target="_blank" rel="noopener noreferrer">BNY</a>｜2025-07 / 未标日期｜B。</li>
+<li><strong>可借鉴点</strong>：爬坡曲线比单点有信息量；自建须带配额、审批与审计。</li>
+<li><strong>局限</strong>：采用率定义未公开；无业务效果指标。</li>
+</ul>
+<p><strong>金4｜DBS｜经济价值 KPI</strong></p>
+<ul>
+<li><strong>公司</strong>：DBS Bank（新加坡）。</li>
+<li><strong>场景</strong>：全行 300+ 个 AI/自动化用例。</li>
+<li><strong>Harness 形态</strong>：银行级 AI 平台 + 各业务线用例，统一度量与治理。</li>
+<li><strong>公开指标</strong>：2024 年经济价值 S$7.5 亿，2025 年 S$10 亿（同比约增三分之一）；2024 年落地 370+ 用例（<a href="https://www.businesstimes.com.sg/companies-markets/dbs-unlocks-s1-billion-ai-value-2025" target="_blank" rel="noopener noreferrer">年报口径与报道</a>，2026 年初）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：Business Times / <a href="https://www.dbs.com/about-us/who-we-are/awards-accolades/a-world-first/banker-global-bank-of-the-year-2025" target="_blank" rel="noopener noreferrer">DBS 获奖页</a>｜2026 年初｜B / A·官方。</li>
+<li><strong>可借鉴点</strong>：经济价值做顶层 KPI 并写进年报；底层要有可复算归因。</li>
+<li><strong>局限</strong>：内部估算，口径不公开、不可跨机构比较。</li>
+</ul>
+<p><strong>金5｜Commonwealth Bank｜分流与裁员反转（反例）</strong></p>
+<ul>
+<li><strong>公司</strong>：Commonwealth Bank of Australia。</li>
+<li><strong>场景</strong>：客服机器人分流来电，原计划裁减 45 个岗位。</li>
+<li><strong>Harness 形态</strong>：客服机器人 + 人工坐席，分流而非端到端。</li>
+<li><strong>公开指标</strong>：2025-08 撤回裁减 45 个客服岗位的决定；称每周分流约 2,000 通电话，但通话量未按预期下降（<a href="https://www.bloomberg.com/news/articles/2025-08-21/commonwealth-bank-reverses-job-cuts-decision-over-ai-chatbots" target="_blank" rel="noopener noreferrer">Bloomberg</a>，2025-08-21；“2,000 通”为二手，需人工复核）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：Bloomberg / <a href="https://www.twilio.com/en-us/blog/insights/AI-Powered-Agents-for-Contact-Centers-Australia" target="_blank" rel="noopener noreferrer">Twilio</a>｜2025-08-21｜B。</li>
+<li><strong>可借鉴点</strong>：分流率与减员之间隔着解决率、复访率与再培训。</li>
+<li><strong>局限</strong>：单一事件，无真实解决率。</li>
+</ul>
+<p><strong>这一组最值得抄的两个做法</strong>：① 评估前置 + 灰度放开，并把采纳率的分母写清（金2）；② 平台先行、分发优先，模型接入与数据边界收在平台层（金1、金3）。</p>
+<p><strong>这一组最该避免的一个坑</strong>：用获权、注册或累计交互证明价值，或按分流率直接换算减员（金1、金5）。</p>
+<h2 id="e4-制造3-例">E.4 制造（3 例）<a class="anchor" href="#e4-制造3-例" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>制造最大的陷阱是“AI”这个词：这里大量是 ML 与闭环优化，不是 LLM Agent。造3 专门作对照——OT 的自动执行早已存在，但被功能安全与责任归属约束。生成式助手的正确位置是“建议”：Honeywell 让它与 DCS 控制回路隔离（<a href="https://www.honeywell.com/us/en/news/press-releases/2025/02/honeywell-unveils-innovative-ai-assistant" target="_blank" rel="noopener noreferrer">官方稿</a>，2025-02-11）。</p>
+<p><strong>造1｜Siemens Industrial Copilot｜工程 IDE 助手</strong></p>
+<ul>
+<li><strong>公司</strong>：Siemens 与 Microsoft；客户 thyssenkrupp、Schaeffler。</li>
+<li><strong>场景</strong>：TIA Portal 内生成 PLC 代码、HMI 组态与排障。</li>
+<li><strong>Harness 形态</strong>：云端助手嵌入工业 IDE，另有近线部署路线。</li>
+<li><strong>公开指标</strong>：100+ 欧美客户；12,000+ 工程师可用（另一笔记记 120,000 可触达，冲突，需人工复核）；30 秒创建面板；“只需 20% 适配”（<a href="https://press.siemens.com/global/en/pressrelease/siemens-and-microsoft-scale-industrial-ai" target="_blank" rel="noopener noreferrer">联合稿</a>，2024-10-24）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：Siemens / <a href="https://news.microsoft.com/source/2024/10/24/siemens-and-microsoft-scale-industrial-ai/" target="_blank" rel="noopener noreferrer">Microsoft</a> / <a href="https://www.thyssenkrupp.com.cn/en/news/press-release/thyssenkrupp-automation-engineering-to-roll-out-copilot-globally-in-2025" target="_blank" rel="noopener noreferrer">thyssenkrupp</a>｜2024-10-24｜B / C。</li>
+<li><strong>可借鉴点</strong>：嵌进 IDE 优于新建窗口；护城河是领域数据与工程约束。</li>
+<li><strong>局限</strong>：无时长、缺陷率与成本；“20% 适配”无基线。</li>
+</ul>
+<p><strong>造2｜Bosch｜Shopfloor Agent</strong></p>
+<ul>
+<li><strong>公司</strong>：Bosch（德国）。</li>
+<li><strong>场景</strong>：产线故障诊断，平板指导操作员排查。</li>
+<li><strong>Harness 形态</strong>：现场 Agent：平板 + 工厂知识库 + 设备数据。</li>
+<li><strong>公开指标</strong>：Bamberg 工厂先用、2025 年底对外销售；德文页“每年约 85 万欧元”单位不明（不采用）；SICK 试点称“最高十倍”（转述，需人工复核）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://www.bosch.com/stories/agentic-ai-manufacturing-production/" target="_blank" rel="noopener noreferrer">Bosch</a> / <a href="https://www.bosch.com/de/stories/agentische-ki-produktion-fertigung/" target="_blank" rel="noopener noreferrer">德文版</a>｜2026 年发布｜C。</li>
+<li><strong>可借鉴点</strong>：入口是平板 + 现场，要适配手套、噪声与弱网。</li>
+<li><strong>局限</strong>：节省口径不明；客户规模未公开。</li>
+</ul>
+<p><strong>造3｜GE Vernova｜燃烧闭环优化（非 LLM 对照）</strong></p>
+<ul>
+<li><strong>公司</strong>：GE Vernova（美国）。</li>
+<li><strong>场景</strong>：锅炉与燃气轮机燃烧优化，闭环调参降 NOx。</li>
+<li><strong>Harness 形态</strong>：闭环优化控制器，不是 LLM Agent。</li>
+<li><strong>公开指标</strong>：客户案例 NOx 改善 10–17%、热耗约 −0.5%（<a href="https://www.gevernova.com/content/dam/gepower-steam/global/en_US/documents/future-of-energy-digital-for-coal-fired-plants-white-paper.pdf" target="_blank" rel="noopener noreferrer">GE 白皮书</a>，2016 年前后）；<a href="https://www.gevernova.com/software/blog/ai-helps-power-energy-organizations" target="_blank" rel="noopener noreferrer">官方博客</a>（2025）未给新数字。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://www.gevernova.com/content/dam/gepower-steam/global/en_US/documents/future-of-energy-digital-for-coal-fired-plants-white-paper.pdf" target="_blank" rel="noopener noreferrer">GE 白皮书</a> / <a href="https://www.gevernova.com/software/blog/ai-helps-power-energy-organizations" target="_blank" rel="noopener noreferrer">博客</a>｜未标日期｜C。</li>
+<li><strong>可借鉴点</strong>：闭环有硬约束与人工兜底，LLM 进 OT 必须复制。</li>
+<li><strong>局限</strong>：多年前资料；与生成式 Agent 不是同一类系统。</li>
+</ul>
+<p><strong>这一组最值得抄的两个做法</strong>：① 嵌进工程师已在用的工具，输出可审阅、可回滚（造1）；② 明确“建议”与“执行”的边界，OT 写权限配双人复核（造3、Honeywell 式隔离）。</p>
+<p><strong>这一组最该避免的一个坑</strong>：把 ML、闭环优化与 LLM Agent 混为一谈；GE 的 NOx 数据不能证明生成式 Agent 的效果。</p>
+<h2 id="e5-客服3-例">E.5 客服（3 例）<a class="anchor" href="#e5-客服3-例" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>客服是“数字最多、定义最乱”的一组。“解决率”没有统一定义：分母是全部会话还是可自动化会话，转人工后解决算不算 AI 解决，能否把“假定解决”计入——这些选择能把同一系统从 76% 打到 42%（<a href="https://www.dragapp.com/blog/ai-support-agent-resolution-rates/" target="_blank" rel="noopener noreferrer">审计</a>，2026）。</p>
+<p><strong>服1｜Klarna｜客服 Agent 与回撤（反例）</strong></p>
+<ul>
+<li><strong>公司</strong>：Klarna（瑞典）。</li>
+<li><strong>场景</strong>：App 内客服，处理退款、物流与支付。</li>
+<li><strong>Harness 形态</strong>：客服 Agent：知识库 + 订单/支付写操作 + 人工升级。</li>
+<li><strong>公开指标</strong>：首月 230 万次会话、占客服量三分之二、700 坐席当量；满意度持平；重复咨询 −25%（<a href="https://www.klarna.com/international/press/klarna-ai-assistant-handles-two-thirds-of-customer-service-chats-in-its-first-month/" target="_blank" rel="noopener noreferrer">厂商稿</a>，2024-02-27）；2026 年承认自动化过度并重引人工，AI 当量约 850、时长 11→2 分钟（<a href="https://www.forbes.com/sites/bernardmarr/2026/07/16/how-klarnas-ai-agent-strategy-backfired-but-became-a-useful-lesson/" target="_blank" rel="noopener noreferrer">Forbes</a>，2026-07-16）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://www.klarna.com/international/press/klarna-ai-assistant-handles-two-thirds-of-customer-service-chats-in-its-first-month/" target="_blank" rel="noopener noreferrer">Klarna</a> / <a href="https://www.forbes.com/sites/bernardmarr/2026/07/16/how-klarnas-ai-agent-strategy-backfired-but-became-a-useful-lesson/" target="_blank" rel="noopener noreferrer">Forbes</a>｜2024-02-27 / 2026-07-16｜C / B。</li>
+<li><strong>可借鉴点</strong>：冲高→回撤→重建分工的完整弧线；长尾更难。</li>
+<li><strong>局限</strong>：首月含大量简单咨询；满意度无测量方法。</li>
+</ul>
+<p><strong>服2｜Intercom（Fin）｜解决率口径</strong></p>
+<ul>
+<li><strong>公司</strong>：Intercom（美国）。</li>
+<li><strong>场景</strong>：客服 SaaS 内嵌 Agent，按“解决一次”计费。</li>
+<li><strong>Harness 形态</strong>：知识库 + 工具调用 + 升级策略 + 解决率仪表盘。</li>
+<li><strong>公开指标</strong>：平均解决率 76%、接入 99% 会话、端到端至多 65%；客户 Lightspeed 45–65%；第三方审计称其自家案例多落 42–50%（<a href="https://fin.ai/drlp/ai-customer-service" target="_blank" rel="noopener noreferrer">产品页</a>、<a href="https://fin.ai/customers/lightspeed" target="_blank" rel="noopener noreferrer">案例页</a>未标日期，需人工复核；<a href="https://www.dragapp.com/blog/ai-support-agent-resolution-rates/" target="_blank" rel="noopener noreferrer">审计</a>，2026）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://fin.ai/drlp/ai-customer-service" target="_blank" rel="noopener noreferrer">Fin</a> / <a href="https://www.dragapp.com/blog/ai-support-agent-resolution-rates/" target="_blank" rel="noopener noreferrer">Drag 审计</a>｜2026｜C / B。</li>
+<li><strong>可借鉴点</strong>：跨客户均值不可直接用；合同写死判定与抽检。</li>
+<li><strong>局限</strong>：审计方是竞品；分母未公开。</li>
+</ul>
+<p><strong>服3｜ServiceNow（Now Assist）｜内部服务台</strong></p>
+<ul>
+<li><strong>公司</strong>：ServiceNow 及其客户。</li>
+<li><strong>场景</strong>：服务台工单摘要、方案建议与派单辅助。</li>
+<li><strong>Harness 形态</strong>：SaaS 内嵌 Copilot，写操作需人工确认。</li>
+<li><strong>公开指标</strong>：Bell Canada 每单省 5–10 分钟、90% 坐席正面；某保险客户生产力 +22%、AI 额度消耗持平（<a href="https://ateko.com/en/case-studies/bell-canada-now-assist-for-csm/" target="_blank" rel="noopener noreferrer">伙伴案例</a>、<a href="https://redresscompliance.com/case-study-servicenow-now-assist-rollout-insurance" target="_blank" rel="noopener noreferrer">咨询案例</a>，2025）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://ateko.com/en/case-studies/bell-canada-now-assist-for-csm/" target="_blank" rel="noopener noreferrer">Bell Canada 案例</a> / <a href="https://redresscompliance.com/case-study-servicenow-now-assist-rollout-insurance" target="_blank" rel="noopener noreferrer">保险案例</a>｜2025｜B。</li>
+<li><strong>可借鉴点</strong>：服务台 ROI 最易算清（每单分钟 × 单量）。</li>
+<li><strong>局限</strong>：选择性披露；分钟为坐席自报；“+22%”无基线。</li>
+</ul>
+<p><strong>这一组最值得抄的两个做法</strong>：① 指标先写死定义、分母与抽检（服2；<a href="https://www.zendesk.de/blog/zip1-blending-ai-and-human-expertise-zendesks-approach-to-cx/" target="_blank" rel="noopener noreferrer">Zendesk</a> 把“成功升级”计入分子的思路）；② 内部服务台作起步场景，ROI 可算（服3）。</p>
+<p><strong>这一组最该避免的一个坑</strong>：把自动化率当唯一目标并据此减员（服1、金5）。</p>
+<h2 id="e6-研发3-例">E.6 研发（3 例）<a class="anchor" href="#e6-研发3-例" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>研发是“厂商自述比例最高”的行业，也是唯一有工作场所随机试验的行业。Google 内部 75% 的新代码由 AI 生成、全部经工程师评审（<a href="https://tech.yahoo.com/ai/gemini/articles/google-says-75-companys-code-131748592.html" target="_blank" rel="noopener noreferrer">报道</a>，2026-04-23）——这是组织形态，不是生产力；DORA 2025 也发现 90% 从业者在用 AI，但个人生产力感知与组织交付不同步（<a href="https://cloud.google.com/blog/products/ai-machine-learning/announcing-the-2025-dora-report" target="_blank" rel="noopener noreferrer">报告</a>）。</p>
+<p><strong>研1｜GitHub Copilot｜补全到 Agent</strong></p>
+<ul>
+<li><strong>公司</strong>：GitHub / Microsoft（美国）。</li>
+<li><strong>场景</strong>：IDE 内补全、Chat 与 Agent 模式。</li>
+<li><strong>Harness 形态</strong>：IDE 插件 + 云端模型；企业版有引用过滤与审计。</li>
+<li><strong>公开指标</strong>：累计用户超 2,000 万（<a href="https://techcrunch.com/2025/07/30/github-copilot-crosses-20-million-all-time-users/" target="_blank" rel="noopener noreferrer">TechCrunch</a>，2025-07-30）；“快 55%”来自 2023 年实验室试验；2025 年 <a href="https://ieeexplore.ieee.org/document/11121735" target="_blank" rel="noopener noreferrer">IEEE 工作场所试验</a>指出难外推；质量研究未独立复现（<a href="https://github.blog/news-insights/research/does-github-copilot-improve-code-quality-heres-what-the-data-says/" target="_blank" rel="noopener noreferrer">厂商博客</a>）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://ieeexplore.ieee.org/document/11121735" target="_blank" rel="noopener noreferrer">IEEE 试验</a> / <a href="https://github.blog/news-insights/research/does-github-copilot-improve-code-quality-heres-what-the-data-says/" target="_blank" rel="noopener noreferrer">GitHub 博客</a>｜2025｜B / A·独立 / C。</li>
+<li><strong>可借鉴点</strong>：用户规模不等于生产力；55% 只作上限参考。</li>
+<li><strong>局限</strong>：累计口径含免费试用；任务与真实代码库差异大。</li>
+</ul>
+<p><strong>研2｜Cognition Devin｜自主编码（反例）</strong></p>
+<ul>
+<li><strong>公司</strong>：Cognition（美国）。</li>
+<li><strong>场景</strong>：端到端完成软件任务并交付 PR。</li>
+<li><strong>Harness 形态</strong>：云端沙箱 Agent，委派式异步执行。</li>
+<li><strong>公开指标</strong>：发布时 SWE-bench 完整正确解决 13.86%（GPT-4 为 1.74%，<a href="https://old.cognition.ai/blog/introducing-devin" target="_blank" rel="noopener noreferrer">厂商自述</a>，2024-03-12）；第三方按 20 个真实任务测试仅 3 个成功（约 15%），演示任务经过挑选（<a href="https://www.tweaktown.com/news/102761/worlds-first-ai-software-engineer-fails-85-of-its-assigned-tasks/index.html" target="_blank" rel="noopener noreferrer">TweakTown</a>，2025-01）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：<a href="https://old.cognition.ai/blog/introducing-devin" target="_blank" rel="noopener noreferrer">Cognition</a> / <a href="https://www.tweaktown.com/news/102761/worlds-first-ai-software-engineer-fails-85-of-its-assigned-tasks/index.html" target="_blank" rel="noopener noreferrer">TweakTown</a>｜2024-03-12 / 2025-01｜C / B。</li>
+<li><strong>可借鉴点</strong>：基准不是企业指标；沙箱 + PR + CI 门禁是标准工作流。</li>
+<li><strong>局限</strong>：13.86% 随模型迭代；20 个任务样本小。</li>
+</ul>
+<p><strong>研3｜Amazon Q Developer｜代码转换 ROI</strong></p>
+<ul>
+<li><strong>公司</strong>：Amazon（美国）。</li>
+<li><strong>场景</strong>：内部 Java 版本升级（8/11→17）与编码辅助。</li>
+<li><strong>Harness 形态</strong>：IDE/CI 内 Agent + 代码转换流水线。</li>
+<li><strong>公开指标</strong>：省 4,500+ 开发者年、年化收益 2.6 亿美元；单个 Java 升级从约 50 天到数小时；覆盖 1,000+ 开发者（<a href="https://aws.amazon.com/blogs/devops/amazon-q-developer-just-reached-a-260-million-dollar-milestone/" target="_blank" rel="noopener noreferrer">财报电话会</a>，2024-08）。</li>
+<li><strong>来源 / 发布日期 / 级别</strong>：AWS / <a href="https://www.cnbctv18.com/technology/amazon-ceo-andy-jassy-says-gen-ai-saved-260-million-and-4500-developer-years-19465522.htm" target="_blank" rel="noopener noreferrer">CNBC-TV18</a>｜2024-08｜A·官方 / B。</li>
+<li><strong>可借鉴点</strong>：最容易算 ROI 的是大规模、重复、可验证的改造。</li>
+<li><strong>局限</strong>：内部估算方法未公开；省的是成本不是现金。</li>
+</ul>
+<p><strong>这一组最值得抄的两个做法</strong>：① 沙箱 + diff/PR 交付 + CI 门禁，永不直推主干（研1、研2）；② 用可自动判定的任务算 ROI，验收写在测试里（研3）。</p>
+<p><strong>这一组最该避免的一个坑</strong>：把基准分数或采用率当企业生产力。Devin 的 13.86% 与独立实测约 15%（研2）、Copilot 的 55%（实验室条件，研1）都不构成你公司的预期收益。</p>
+<h2 id="e7-三个反例失败是怎么发生的">E.7 三个反例：失败是怎么发生的<a class="anchor" href="#e7-三个反例失败是怎么发生的" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>三个反例（车6、服1、研2）加一个组织反例（金5），表面成绩都很好；把“成绩→结果→根因→规则”排进一张表，规律就出来了。</p>
+<p><strong>表 E-2　反例复盘</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>案例</th>
+<th>表面成绩</th>
+<th>实际发生了什么</th>
+<th>根因</th>
+<th>可迁移的规则</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Klarna（服1）</td>
+<td>首月 230 万会话、占三分之二客服量</td>
+<td>2026 年承认自动化过度、重引人工</td>
+<td>推到边界后剩高情绪长尾</td>
+<td>目标是“单位成本下的满意度”</td>
+</tr>
+<tr>
+<td>Ford（车6）</td>
+<td>AI 做质量检测与流程自动化</td>
+<td>返聘 350 名资深工程师</td>
+<td>高风险环节省掉人审</td>
+<td>AI 初审、人终审、可回滚</td>
+</tr>
+<tr>
+<td>Devin（研2）</td>
+<td>SWE-bench 13.86%、演示视频</td>
+<td>第三方 20 个任务仅 3 个成功</td>
+<td>基准≠企业任务</td>
+<td>用自有 20–50 条任务建基线</td>
+</tr>
+<tr>
+<td>CBA（金5）</td>
+<td>每周分流约 2,000 通</td>
+<td>撤回裁减 45 个岗位</td>
+<td>分流率被当成减员依据</td>
+<td>先约定人力影响评估</td>
+</tr>
+</tbody></table></div>
+<p>共同点：问题不在“模型不行”，而在 Harness 缺了人审、评估或边界；公开数字都藏起了分母；失败的代价是返工加信任流失，高于省下的人力。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">反例的共同结构是“把一次演示的成功，当成一类任务的通用能力”：Klarna 的分母是首月简单咨询，Ford 的分母是“能检出的缺陷”，Devin 的分母是公开基准。立项前先写清分母。</span></div><div class="callout-body">
+</div></div>
+<h2 id="e8-跨案例的五个规律">E.8 跨案例的五个规律<a class="anchor" href="#e8-跨案例的五个规律" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li><strong>场景决定证据质量。</strong> 后台结构化流程最容易被量化；前台高情绪场景（客服）最难。</li>
+<li><strong>形态收敛为五种。</strong> 对话、工作流内嵌、端到端任务、代码变更、检索。差异在“谁编排、数据在哪、谁有权写”。</li>
+<li><strong>人审是成本项。</strong> 医疗证据显示时间不一定省，工作从“产出”转向“监督”。</li>
+<li><strong>证据级别与行业强相关。</strong> 医疗与汽车几乎全是 B/C 级，金融有 A·官方，研发有 A·独立。</li>
+<li><strong>写权限是分水岭。</strong> 只读建议可以快；一旦能退款、改参数、下装、派单，就必须有审批分级与回滚。</li>
+</ol>
+<h2 id="e9-小结把案例用在正确的位置">E.9 小结：把案例用在正确的位置<a class="anchor" href="#e9-小结把案例用在正确的位置" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>这份库最易被误用之处，是把它当成“同行都在用”的证明。稳妥用法是三步：用图 E-1 找同形案例，用表 E-1 判断证据级别，最后只抄“机制”不抄“数字”。做采购或立项时把这三步写进评审：同形说明可行性，级别说明可信度，自有基线说明适配度。</p>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span></div><div class="callout-body">
+<ul>
+<li>如果案例是 C 级且数字是“效率提升 X%”，那么只写进“行业参考”，不写进立项 ROI。</li>
+<li>如果供应商按“解决/结果”计费，那么合同里必须写死判定规则、分母、抽检比例与争议仲裁。</li>
+<li>如果场景涉及写操作（退款、调参、下装、派单），那么先有审批分级与回滚，再谈自动化率。</li>
+<li>如果案例发布超过 12 个月，那么引用时同时标注日期，并回查产品是否已改版。</li>
+</ul>
+</div></div>
+<p><strong>需人工复核的主要有五处</strong>：Ford 的 350 名返聘（Bloomberg 原文付费墙）、Siemens 的工程师人数（两份笔记记 12,000+ 与 120,000）、Bosch 的 85 万欧元（德文页单位不明）、CBA 的“每周 2,000 通”（二手分析）、金1 与医5 的页面发布日期（未标注）。</p>
+<h2 id="e10-延伸阅读">E.10 延伸阅读<a class="anchor" href="#e10-延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><a href="ch23-industry-patterns.html" class="link-internal">第 23 章</a>：把案例压成六个行业的参考架构与三个坑，可直接对照本附录。</li>
+<li><a href="ch18-evaluation-engineering.html" class="link-internal">第 18 章</a>：口径、分母与证据级别，那里有完整的指标字典与评估集方法。</li>
+<li><a href="ch21-security-compliance.html" class="link-internal">第 21 章</a>：写权限、审批分级与红线，是反例里的共同根因。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="appendix-d-labs.html"><span class="pager-label">上一章</span><span class="pager-title">附录 D　实验手册与练习答案</span></a>
+<a class="pager-slot pager-next" href="appendix-f-lab-manual.html"><span class="pager-label">下一章</span><span class="pager-title">附录 F　实验环境与评分手册</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#如何读案例先看证据再看数字">如何读案例：先看证据，再看数字</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#e1-医疗6-例">E.1 医疗（6 例）</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#e2-汽车6-例">E.2 汽车（6 例）</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#e3-金融5-例">E.3 金融（5 例）</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#e4-制造3-例">E.4 制造（3 例）</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#e5-客服3-例">E.5 客服（3 例）</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#e6-研发3-例">E.6 研发（3 例）</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#e7-三个反例失败是怎么发生的">E.7 三个反例：失败是怎么发生的</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#e8-跨案例的五个规律">E.8 跨案例的五个规律</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#e9-小结把案例用在正确的位置">E.9 小结：把案例用在正确的位置</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#e10-延伸阅读">E.10 延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

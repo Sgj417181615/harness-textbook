@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>附录 C1 资料 1 图表精读 · Agent Harness 原理与工程</title>
+<meta name="description" content="附录 C1 资料 1 图表精读 附录体例 ：本附录不设学习目标、引子、本章小结与思考题；图、表以附录字母编号（如 图 A-1、表 E-1），不占用正文章号。 本附录解剖《Harness 架构图解》（公众号“与数据同行”，2026-10-28）的正文与 35 个图片文件。正文回答“讲了什么”，本附录回答“它是怎么把复杂系统画清楚的，本书能拿走什么”。建议先读 第 1 章 建立概念，再读本附录；需要忠实提炼资料 3 的，转 附录 C3 。 C1.1 资料 1 是什么：一张海报撑起的文章 资料 1 的本地文本副本约 0.9 万字符（汉字 6,493 个；2.4 万字是原网页含图注的口径，本地副本无法复核），配图由一张《企业 Harness 架构总图 v1.1》派生：总图（fig02）→ 两张竖版简图（fig03 全景、fig04 案例）→ 21 张能力卡（fig05–fig25）→ 8 张决策图（fig26 业界对照、fig27–fig30 四阶段、fig31–fig33 买还是建）。另有 fig34（26px 分隔线）与 fig35/36（二维码）不属于内容图。图片文件共 35 个，fig12 与 fig11 字节级相同，有效内容图 31 张。 这个结构值得注意：作者没有为每一节新画一张大图，而是“一张总图 + 可独立传播的卡片”。每张卡都是 747×906 的竖版，适合手机阅读与转发；总图则承担“一页看全”的职责。同一套内容，两种粒度。 导读层 Harness 在哪一层 四句话 三步读图 图例与 12 词 全景层 入口 循环容器 五件能力 三条贯穿带 借用层 能力卡层 上下文 ×4 工具 ×4 编排 ×4 护栏 ×4 验证 ×4 决策层 管理者四问 五个坑 对照层 Anthropic OpenAI 开源与国内 开放标准 落地层 四阶段 买还是建 图注与出处 图 C1-1 资料">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">附录</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item is-current"><a href="appendix-c1-article-figures.html" aria-current="page"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">附录</span>
+<span class="doc-part">附录</span>
+<span class="doc-reading">约 18 分钟 · 7,475 字</span></div>
+<div class="doc-body">
+<h1 id="附录-c1-资料-1-图表精读">附录 C1　资料 1 图表精读<a class="anchor" href="#附录-c1-资料-1-图表精读" aria-label="本节锚点" title="锚点">#</a></h1>
+<blockquote>
+<p><strong>附录体例</strong>：本附录不设学习目标、引子、本章小结与思考题；图、表以附录字母编号（如 图 A-1、表 E-1），不占用正文章号。</p>
+</blockquote>
+<p>本附录解剖《Harness 架构图解》（公众号“与数据同行”，2026-10-28）的正文与 35 个图片文件。正文回答“讲了什么”，本附录回答“它是怎么把复杂系统画清楚的，本书能拿走什么”。建议先读<a href="ch01-harness-intro.html" class="link-internal">第 1 章</a>建立概念，再读本附录；需要忠实提炼资料 3 的，转<a href="appendix-c3-jai.html" class="link-internal">附录 C3</a>。</p>
+<h2 id="c11-资料-1-是什么一张海报撑起的文章">C1.1 资料 1 是什么：一张海报撑起的文章<a class="anchor" href="#c11-资料-1-是什么一张海报撑起的文章" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>资料 1 的本地文本副本约 0.9 万字符（汉字 6,493 个；2.4 万字是原网页含图注的口径，本地副本无法复核），配图由一张《企业 Harness 架构总图 v1.1》派生：总图（fig02）→ 两张竖版简图（fig03 全景、fig04 案例）→ 21 张能力卡（fig05–fig25）→ 8 张决策图（fig26 业界对照、fig27–fig30 四阶段、fig31–fig33 买还是建）。另有 fig34（26px 分隔线）与 fig35/36（二维码）不属于内容图。图片文件共 35 个，fig12 与 fig11 字节级相同，有效内容图 31 张。</p>
+<p>这个结构值得注意：作者没有为每一节新画一张大图，而是“一张总图 + 可独立传播的卡片”。每张卡都是 747×906 的竖版，适合手机阅读与转发；总图则承担“一页看全”的职责。同一套内容，两种粒度。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer"><span class="arch-label">导读层</span><div class="arch-items"><span>Harness 在哪一层</span><span>四句话</span><span>三步读图</span><span>图例与 12 词</span></div></div>
+      <div class="arch-layer arch-hl"><span class="arch-label">全景层</span><div class="arch-items"><span>入口</span><span>循环容器</span><span>五件能力</span><span>三条贯穿带</span><span>借用层</span></div></div>
+      <div class="arch-layer"><span class="arch-label">能力卡层</span><div class="arch-items"><span>上下文 ×4</span><span>工具 ×4</span><span>编排 ×4</span><span>护栏 ×4</span><span>验证 ×4</span></div></div>
+      <div class="arch-layer"><span class="arch-label">决策层</span><div class="arch-items"><span>管理者四问</span><span>五个坑</span></div></div>
+      <div class="arch-layer"><span class="arch-label">对照层</span><div class="arch-items"><span>Anthropic</span><span>OpenAI</span><span>开源与国内</span><span>开放标准</span></div></div>
+      <div class="arch-layer"><span class="arch-label">落地层</span><div class="arch-items"><span>四阶段</span><span>买还是建</span><span>图注与出处</span></div></div>
+    </div>
+  </div>
+  <figcaption>图 C1-1　资料 1 的海报是六段式结构：先教读法，再给全景，然后逐件展开，最后回答“谁拍板、怎么建”（来源：据资料 1 fig02 版面重绘）</figcaption>
+</figure>
+<h2 id="c12-十一段的骨架总分总">C1.2 十一段的骨架：总—分—总<a class="anchor" href="#c12-十一段的骨架总分总" aria-label="本节锚点" title="锚点">#</a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>节</th>
+<th>标题</th>
+<th>承担的任务</th>
+<th>一句话结论</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>一</td>
+<td>模型的五个短板</td>
+<td>立论</td>
+<td>智能体＝模型＋Harness，短板与能力一一对应</td>
+</tr>
+<tr>
+<td>二</td>
+<td>一个循环，五件挂在环节上</td>
+<td>给框架</td>
+<td>编排是循环本身，其余四件挂在环节上</td>
+</tr>
+<tr>
+<td>三</td>
+<td>一张投诉工单怎么走</td>
+<td>用案例落地</td>
+<td>危险能力占全时，改设计比加审批更有效</td>
+</tr>
+<tr>
+<td>四</td>
+<td>上下文</td>
+<td>能力 1</td>
+<td>上下文是预算，不是仓库</td>
+</tr>
+<tr>
+<td>五</td>
+<td>工具</td>
+<td>能力 2</td>
+<td>按活设计工具，先上架再上岗</td>
+</tr>
+<tr>
+<td>六</td>
+<td>编排</td>
+<td>能力 3</td>
+<td>流程打底，智能补位；每个循环都要有刹车</td>
+</tr>
+<tr>
+<td>七</td>
+<td>护栏</td>
+<td>能力 4</td>
+<td>硬约束进代码，提示只引导；按动作分级</td>
+</tr>
+<tr>
+<td>八</td>
+<td>验证与运营</td>
+<td>能力 5</td>
+<td>先有考题再上线；每次失败变成一道考题</td>
+</tr>
+<tr>
+<td>九</td>
+<td>管理者要拍板的四件事</td>
+<td>从技术到责任</td>
+<td>谁出题、谁签字、谁兜底、怎么算账</td>
+</tr>
+<tr>
+<td>十</td>
+<td>业界对照</td>
+<td>定位</td>
+<td>五件是共同结构，开放标准各管一段</td>
+</tr>
+<tr>
+<td>十一</td>
+<td>四个阶段、一笔账、五个坑</td>
+<td>落地</td>
+<td>考题、轨迹、权限、主人是底线</td>
+</tr>
+<tr>
+<td>结语</td>
+<td>带走三句话</td>
+<td>收束</td>
+<td>模型会换，Harness 要沉淀</td>
+</tr>
+</tbody></table></div>
+<p>结构的力量在“可预期”：从第四节起，每一件能力都用同一个四段式——“交付什么／看什么／原则／四张操作卡”。读者第一次需要学习模板，第二次开始只需消费内容。全书出现三次“总—分—总”：整体一次、每件能力一次、每个阶段一次。</p>
+<h2 id="c13-核心框架一个循环五件能力三条贯穿带">C1.3 核心框架：一个循环、五件能力、三条贯穿带<a class="anchor" href="#c13-核心框架一个循环五件能力三条贯穿带" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>资料 1 对框架有一个反直觉的处理：编排不是第五件并列能力，编排就是循环本身。全景图把它画成虚线大框（“容器”），任务规划、子智能体、检查点、刹车、人机交接都在容器内；上下文、工具、护栏、验证则挂在循环的环节上。这样画的好处是，读者不会把“编排”理解成另一个要采购的模块（图 C1-2）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">1</span><strong>组织上下文</strong><small>指令 · 技能 · 记忆 · 资料</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">2</span><strong>模型提议</strong><small>只决定下一步做什么</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">3</span><strong>过闸门</strong><small>权限 · 参数 · 人审</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">4</span><strong>工具执行</strong><small>Harness 真正动手</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">5</span><strong>验证结果</strong><small>完成交付，否则回流</small></div>
+    </div>
+  </div>
+  <figcaption>图 C1-2　资料 1 的五步循环：模型只在第 2 步出现，执行与把关都在 Harness 一侧（来源：据资料 1 第二节重绘）</figcaption>
+</figure>
+<p>两条铁律把框架钉死：“每次调用模型前，先组织本步上下文；每个动作执行前，先过对应闸门。”另外三条贯穿带——构建与工程、治理、运营——不占循环的某一步，而是横跨所有步。这一写法解决了架构图常见的难题：横切关注点怎么画。资料 1 的答案是“放在循环外面的色带里，不塞进流程”。</p>
+<h2 id="c14-关键数字与证据等级">C1.4 关键数字与证据等级<a class="anchor" href="#c14-关键数字与证据等级" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>资料 1 用四个数字支撑“Harness 值得建”，四个数字的分工见图 C1-3。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="kpis">
+      <div class="kpi"><b>52.8%</b><span>同一模型，换 Harness 前（Terminal-Bench 2.0）</span></div>
+      <div class="kpi"><b>66.5%</b><span>换 Harness 后；据资料 1 转引 LangChain</span></div>
+      <div class="kpi"><b>35</b><span>Qwen Code 连续版本，质量随 Harness 波动</span></div>
+      <div class="kpi"><b>1× / 4× / 15×</b><span>对话 / 单智能体 / 多智能体的 token 消耗</span></div>
+    </div>
+  </div>
+  <figcaption>图 C1-3　资料 1 用四个数字支撑“Harness 值得建”：前两个证明外层工程有效，后两个说明能力有代价（来源：据资料 1 转引；本书未独立复现）</figcaption>
+</figure>
+<p>引用这些数字要分级：52.8%→66.5% 与 35 个版本是资料 1 转引的实证，正文未给基准版本与 agent 配置；1×/4×/15× 是 token 消耗而非费用；海报图注里的 arXiv 编号（2607.03691、2606.20683）只出现在图片像素里，本地文本副本不可检索，引用时请注明“据海报图注”。写作时应写“据资料 1 转引”，不要写成 DSH 官方结论。</p>
+<div class="callout callout-source"><div class="callout-head"><span class="callout-tag">出处</span><span class="callout-title">资料 1 的图注明确写了版本（v1.1 / 2026-10）、参考来源（LangChain、Anthropic、OpenAI、Meta、Linux 基金会 AAIF）、以及“示例为简化场景，产品能力与状态以官方文档为准”。这种把免责声明也做成图的一部分的做法，比藏在文末小字更可信。</span></div><div class="callout-body">
+</div></div>
+<h2 id="c15-逐图精读">C1.5 逐图精读<a class="anchor" href="#c15-逐图精读" aria-label="本节锚点" title="锚点">#</a></h2>
+<h3 id="c151-总图-fig02让一张海报能自解释">C1.5.1 总图 fig02：让一张海报能自解释<a class="anchor" href="#c151-总图-fig02让一张海报能自解释" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>主题</strong>：模型之外要建什么，一页看全。<strong>结构</strong>：六段式（见图 C1-1），每段承担一个不同问题——“它是什么／怎么转／每件怎么做／谁负责／别人怎么做／我怎么建”。<strong>可视化手法</strong>：三列导读区（位置图、四句话、三步读图）；中部用一条竖线串起“入口→循环→三条带→借用层”；“看图须知”先给符号语义与 12 个黑话；图注列出参考来源与“本图不画”的边界。<strong>可借鉴点</strong>：把读者当第一次来的人，先教读法再给地图；把“不画什么”写出来，比画满更有信息量。</p>
+<h3 id="c152-竖版简图-fig03-fig04一图一主线">C1.5.2 竖版简图 fig03 / fig04：一图一主线<a class="anchor" href="#c152-竖版简图-fig03-fig04一图一主线" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>fig03（全景）</strong>：入口条（办公/客服/编码/分析/定时/事件/API）→ 虚线大框“编排＝循环本身”内五块（①上下文、模型、④护栏、②工具、⑤验证）→ 右侧“没完成结果回流”青线 → “完成交付” → 两条铁律 → 三条色带 → “借用，不重建”。手法是“单列 + 一个容器 + 一条回流线”，读者视线只需上下移动。<strong>fig04（投诉工单）</strong>：把同一循环实例化为“装资料→定计划→查系统→自检”，出口用菱形“闸”分流到“班长确认／转人工／写回”，写回强调“防重·重查·见回执”，尾部补“结果评估（归因到件→改技能/工具/规则→补考题）”与“三样占全”的安全设计。<strong>可借鉴点</strong>：概念图（fig03）之后紧跟实例图（fig04），且实例图只多画“分流与回执”，不引入新术语。</p>
+<h3 id="c153-上下文四张卡把预算讲成可操作">C1.5.3 上下文四张卡：把“预算”讲成可操作<a class="anchor" href="#c153-上下文四张卡把预算讲成可操作" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>fig05（上下文预算）</strong>：六类 token 色块 + 倒 U 曲线 + “示意”字样；曲线先平后降，标出“够用区”与“漏看、跑偏”。手法是用一张示意图把“越多越好”的直觉打掉，并在图上声明“示意，不是实测”。<strong>fig06（分层加载）</strong>：三行“常驻／按需／现取”，中间用虚线箭头表示“命中才展开全文”。手法是把“渐进式披露”画成文件展开动作，比定义句好记。<strong>fig07（记忆靠外置）</strong>：一条时间轴串“本次任务／跨会话／组织知识”三类记忆，每类下面用动词写要求（可清／可查可改可删／走数据治理）。<strong>fig08（压缩与隔离）</strong>：画一个“将满”的窗口容器，三支箭头分流到压缩、笔记、隔离。四张卡合起来回答“上下文怎么管”：预算、加载、外置、减负。</p>
+<h3 id="c154-工具四张卡数量对比与交叉连线">C1.5.4 工具四张卡：数量对比与交叉连线<a class="anchor" href="#c154-工具四张卡数量对比与交叉连线" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>fig09（按任务设计）</strong>：左边 40 个灰方块代表原始接口，右边 3 个任务级工具，中间一个“封装”箭头。手法是数量对比，一眼看出该做减法。<strong>fig10（接入与执行）</strong>：上排“接入方式”（直接接入／MCP 接入）、下排“执行方式”（调接口／跑代码／点界面），中间画交叉连线，直接打破“MCP＝安全”的等式。<strong>fig11（技能包）</strong>：一张“投诉处理技能”卡（说明／脚本／模板）辐射到客服、坐席、质检三类智能体，把“复用”画成扇出。<strong>fig13（工具要上架）</strong>：一张登记表（工具／主人／风险级），风险四级用四种色签。注意 fig12 与 fig11 重复，属资料整理时的冗余。</p>
+<h3 id="c155-编排四张卡判断矩阵与刹车">C1.5.5 编排四张卡：判断矩阵与刹车<a class="anchor" href="#c155-编排四张卡判断矩阵与刹车" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>fig14（流程还是自主）</strong>：2×2 矩阵（路径定不定 × 结果验不验），四格各配业务例子（报表、排障、公文、谈判）。手法是把“该不该让 Agent 自主”变成两个是非题。<strong>fig15（循环要有刹车）</strong>：左边循环箭头“想→做→看”，右边五个出口（完成交付、超步数/超时、超预算、原地打转、要人拍板）。把终止条件与主循环同等权重，是“设计出口”这一理念的图形化。<strong>fig16（子智能体分工）</strong>：主智能体扇出到三个子任务，再扇入“结论、证据、未决问题”；代价（1×/4×/15×）直接写在结论旁。<strong>fig17（长任务交接班）</strong>：三个班次共享一份“进度文件（做了什么·下一步·坑）”，检查点用旗子标在时间线上，回滚用虚线。用“交接班”这个成熟隐喻，读者无需理解“检查点恢复语义”。</p>
+<h3 id="c156-护栏四张卡集合矩阵与韦恩图">C1.5.6 护栏四张卡：集合、矩阵与韦恩图<a class="anchor" href="#c156-护栏四张卡集合矩阵与韦恩图" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>fig18（多道闸门）</strong>：输入、计划、调用前、执行中、输出、事后六段纵向排列，每段配 2–3 个检查动作。手法是“层层设卡”的堆叠，不画成流程图，避免读者以为有先后依赖。<strong>fig19（权限不放大）</strong>：两个圆取交集（用户权限与任务所需），下方画“用户→临时令牌→智能体→系统”的令牌流转。一张集合图讲完“取交集不取并集”。<strong>fig20（放权看两点）</strong>：2×2（撤得回 × 影响面），四格分别给“自动执行／先验再分批／先确认再做／必须人审”，并补两条调节规则（预审模板降级、超阈值升级）。<strong>fig21（三样不同时给）</strong>：三圆韦恩图，交集标“危险”，对策写“拆掉一角”。三张图都用“二维/集合”这种最少笔墨的结构承载最复杂的判断。</p>
+<h3 id="c157-验证四张卡把运营画成流水线">C1.5.7 验证四张卡：把运营画成流水线<a class="anchor" href="#c157-验证四张卡把运营画成流水线" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>fig22（验收三种查法）</strong>：代码验规则、模型评内容、人工校准与复核三条横条，右侧用闭环虚线表示“人工既校准模型评审，也抽查自动通过”。手法是“三条并列 + 一个闭环”，强调互补而非层层过滤。<strong>fig24（全链路轨迹）</strong>：泳道式时间条，任务、资料、模型×6、查系统、查计费、自检、人审、写回各占一行。把“轨迹”画成可算账的时间轴，而不是日志截图。<strong>fig25（Harness 飞轮）</strong>：环形六节点（线上失败→归因到件→改 Harness→补进考题→回归门禁→灰度发布），环心写“考题把关”，右侧五色点表示“可能出错的五件”。<strong>fig23（考题与门禁）</strong>：四个变更入口（换模型/改提示/加工具/改技能）汇入菱形门禁，再经灰度到全量，不过则打回重改——一张图像 CI 流水线，工程读者秒懂。</p>
+<h3 id="c158-决策图-fig26fig33把流程做成卡片">C1.5.8 决策图 fig26–fig33：把流程做成卡片<a class="anchor" href="#c158-决策图-fig26fig33把流程做成卡片" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>fig26（业界对照）</strong>：行是八类能力（指令与记忆、技能、工具与互通、子智能体、长任务与恢复、护栏与沙箱、人审、追踪与评测），列是 Anthropic／OpenAI／开源与国内／标准与协议；末列专门声明“同列不等于同职责”。这是全组最像“架构评审材料”的一张。<strong>fig27–fig30（四阶段）</strong>：四张同构卡，每张写“阶段名＋一句话状态＋先建什么（4 个物件）＋坑＋过关信号”。四张卡颜色由绿到深红，暗含难度与风险递增。<strong>fig31–fig33（买还是建）</strong>：采购·用云（大模型/推理算力/向量库/沙箱）、选型·可替换（Harness 框架/模型网关/追踪评测，接口 MCP/A2A/Agent Skills/OTel）、必须自己主导（考题集/技能与指令/动作与权限矩阵/工具说明书）。三张卡把“哪些买、哪些建”变成可贴进采购 PPT 的一页。</p>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">资料 1 的图不是“配图”，而是“另一种正文”。21 张能力卡把每件的操作要点压缩成“一句副题 + 一句规则 + 一句大字结论”，读者只看图也能复述 80% 的内容。这是教材图与 PPT 图的区别：教材图要能独立成立，PPT 图只服务讲述。</span></div><div class="callout-body">
+</div></div>
+<h2 id="c16-八条好架构图的画法">C1.6 八条“好架构图的画法”<a class="anchor" href="#c16-八条好架构图的画法" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>第一条：先教读法，再给地图。</strong> 资料 1 在图最上方放“三步读图”“图例”“12 个词”，读者不必猜符号。本书图例：第 1 章图 1-2（一个循环、五件能力）如果配一行“读法：从左下入口进入，虚线框内是编排容器”，第一次接触 Harness 的读者会少一次卡顿。FIGURES 的 flow 组件本身带编号，可在图注里补一句读法。</p>
+<p><strong>第二条：一图一结论。</strong> 每张卡底部一句大字（“上下文是预算，不是仓库”），把图的结论替读者总结掉。本书图例：<a href="ch07-tools-pipeline.html" class="link-internal">第 7 章</a>的工具流水线图，图注应写成“工具调用不是一次函数调用，而是 pre/execute/post 三段瀑布 + 单调守卫”这种结论句，而不是“工具执行流程图”。</p>
+<p><strong>第三条：用容器表达“非并列”关系。</strong> 编排画成虚线大框而不是第五个方框，读者立刻知道“它是容器”。本书图例：第 1 章的三层位置图（图 1-1）用 arch 的 arch-hl 高亮 Harness 层，表达“夹在中间”；若画成三个并排方框，就丢了“夹层”语义。</p>
+<p><strong>第四条：编号即索引。</strong> ①–⑤、第 N 件、第 4 章图 4-1，让正文与图能互相定位。本书图例：第 1 章图 1-2 的五件能力用编号对应正文小节顺序；交叉引用写“如图 1-2 的③”，读者能直接回到图上。</p>
+<p><strong>第五条：颜色承载语义。</strong> 五件五色、风险四级、部署状态蓝/灰；颜色一旦有含义就不要装饰化。本书图例：FIGURES 规定只用 CSS 变量（--accent、--danger 等），第 12 章的“拦截链路图”用 --danger 标被拒绝的调用、用 --accent 标放行路径，暗色模式自动适配。</p>
+<p><strong>第六条：箭头分类型。</strong> 资料 1 用实线（调用与数据）、青线（结果回流）、虚线（改 Harness）、菱形（闸门），箭头本身就是语法。本书图例：<a href="ch06-session-loop.html" class="link-internal">第 6 章</a>的 Turn/Step 状态机用实线表示事件推进、虚线表示取消/续跑，避免所有箭头一个样。</p>
+<p><strong>第七条：模板化降低认知负担。</strong> 20 张卡同一版式，学会一张就会读二十张。本书图例：第 2 章的“七要素四联表”（职责/状态在哪/典型实现/失败模式）就是模板化表格；第 15 章的五层逐层展开也应复用同一组小标题。</p>
+<p><strong>第八条：图注可核查。</strong> 版本、日期、来源、示意声明、勘误入口一个不少。本书图例：所有 figcaption 末尾写“（来源：docs/…）”或“（据资料 1 转引）”；第 1 章图 1-4 的数据图注明“本书未独立复现”。这既是学术规范，也是读者信任的来源。</p>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span><span class="callout-title">如果你只有一页纸向管理层汇报，学资料 1 的 fig02：先放“三层位置 + 四句话”，再放“一个循环 + 五件能力”，最后放“四阶段 + 买还是建”。如果你想教会工程师，学它的能力卡：一张图只解决一个判断，图注写结论，卡片之间用一句话串成链。</span></div><div class="callout-body">
+</div></div>
+<h2 id="c17-与-dsh-官方文档的取舍">C1.7 与 DSH 官方文档的取舍<a class="anchor" href="#c17-与-dsh-官方文档的取舍" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>两份材料的职责分工可以用一张对比图说清（图 C1-4）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="compare">
+      <div class="compare-col">
+        <h4>资料 1 擅长</h4>
+        <ul><li>给管理者一张全景地图</li><li>把“该建什么”翻译成交付物与指标</li><li>用卡片承载可执行判断</li><li>用四阶段与买建边界支撑立项</li></ul>
+      </div>
+      <div class="compare-col">
+        <h4>DSH 官方文档擅长</h4>
+        <ul><li>精确到类型与事件名的机制</li><li>插件树、seam、可替换性</li><li>turn/step 与 SessionEvent 的可回放语义</li><li>审批、沙箱、压缩、遥测的实现边界</li></ul>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 C1-4　两份材料的职责不同：资料 1 提供决策语言，DSH 文档提供机制事实，教材应各取所需（来源：资料 1 与 docs/architecture.zh.md 对照）</figcaption>
+</figure>
+<p>具体差异有五处。<strong>第一，编排的定位。</strong> 资料 1 说“编排＝循环本身”，这是管理视角的正确抽象；DSH 文档则说 agent loop 只是默认驱动器，core/agent-loop 可被替换，循环的每一步由事件与瀑布钩子定义。<strong>第二，护栏的粒度。</strong> 资料 1 讲“权限、钩子、沙箱、人审”四件套；DSH 文档精确到 ApprovalOutcome 只有 allowed-once（其余一律拒绝）、ctx.tools.guard() 是单调最终拒绝、tools/pre-execute 是可重排策略层。<strong>第三，验证与运营。</strong> 资料 1 的“考题、轨迹、飞轮”是方法论；DSH 文档给出的是 session-telemetry 的 OTel 记录、投影 seam、回放与 compaction 事件。<strong>第四，术语。</strong> 资料 1 用“喂对”“过闸”“刹车”这类动作词；DSH 文档用 Turn、Step、SessionEvent、Projection 这类类型词。<strong>第五，事实来源。</strong> 资料 1 把 DSH 放进业界对照表，但只有“会话与存储插件／技能插件／子代理／中间件”几格；不能把这张表当作 DSH 机制依据。</p>
+<p>本书的取舍：<strong>卷一（第 1–4 章）用资料 1 建立共同语言与决策框架；卷二（第 5–13 章）一律以 DSH 官方文档与源码为准；卷三、卷四把资料 1 的框架当作提问清单，而不是答案。</strong> 两者冲突时，按 STYLEGUIDE 第 7 节以官方文档为准，并在正文说明差异。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">不要把资料 1 的“能力卡”直接改写成 DSH 机制章。资料 1 说“护栏硬约束进代码”，DSH 文档能告诉你“哪段代码、什么顺序、失败时怎么拒绝”；前者是 What/Why，后者是 How。混写会让读者以为资料 1 是官方规范。</span></div><div class="callout-body">
+</div></div>
+<h2 id="c18-小结与延伸阅读">C1.8 小结与延伸阅读<a class="anchor" href="#c18-小结与延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>本附录的五个结论：</p>
+<ol>
+<li>资料 1 的骨架是“总—分—总”，每件能力复用四段式，读第三件时读者已形成预期。</li>
+<li>它最强的三张图是 fig02（全景）、fig04（案例）、fig25（飞轮）：分别承担“看全”“走通”“越用越好”。</li>
+<li>八条画法里，最值得本书直接借用的是“先教读法”“一图一结论”“容器表达非并列”。</li>
+<li>数字必须带证据等级：52.8%→66.5% 与 35 个版本属转引，1×/4×/15× 是 token 不是费用。</li>
+<li>与 DSH 文档是互补而非替代：资料 1 给地图，官方文档给地层。</li>
+</ol>
+<p>延伸阅读：</p>
+<ul>
+<li>资料 1 原文与配图：research/web/wechat-article.txt、research/web/wechat-images/（fig02 总图、fig05–fig25 能力卡）。</li>
+<li><a href="ch01-harness-intro.html" class="link-internal">第 1 章</a>：本书对“一个循环 × 五件能力 × 三条贯穿带”的正式展开，第 1 章图 1-1 至图 1-3 即据资料 1 重绘。</li>
+<li><a href="ch12-security-sandbox.html" class="link-internal">第 12 章</a>：资料 1 护栏四张卡的机制版，含审批、单调守卫与沙箱。</li>
+<li><a href="appendix-c3-jai.html" class="link-internal">附录 C3</a>：资料 3 的五层模型提炼，可与本附录的“业界对照”对读。</li>
+<li>DSH 官方文档：research/pkgs/@deepseek-ai/dsh/docs/architecture.zh.md，用于核对“编排、seam、事件”等机制表述。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="appendix-b-source-map.html"><span class="pager-label">上一章</span><span class="pager-title">附录 B　DSH 源码地图</span></a>
+<a class="pager-slot pager-next" href="appendix-c2-hello-agents.html"><span class="pager-label">下一章</span><span class="pager-title">附录 C2　资料 2 第 7–12 章导读</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#c11-资料-1-是什么一张海报撑起的文章">C1.1 资料 1 是什么：一张海报撑起的文章</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#c12-十一段的骨架总分总">C1.2 十一段的骨架：总—分—总</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#c13-核心框架一个循环五件能力三条贯穿带">C1.3 核心框架：一个循环、五件能力、三条贯穿带</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#c14-关键数字与证据等级">C1.4 关键数字与证据等级</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#c15-逐图精读">C1.5 逐图精读</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#c151-总图-fig02让一张海报能自解释">C1.5.1 总图 fig02：让一张海报能自解释</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#c152-竖版简图-fig03-fig04一图一主线">C1.5.2 竖版简图 fig03 / fig04：一图一主线</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#c153-上下文四张卡把预算讲成可操作">C1.5.3 上下文四张卡：把“预算”讲成可操作</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#c154-工具四张卡数量对比与交叉连线">C1.5.4 工具四张卡：数量对比与交叉连线</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#c155-编排四张卡判断矩阵与刹车">C1.5.5 编排四张卡：判断矩阵与刹车</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#c156-护栏四张卡集合矩阵与韦恩图">C1.5.6 护栏四张卡：集合、矩阵与韦恩图</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#c157-验证四张卡把运营画成流水线">C1.5.7 验证四张卡：把运营画成流水线</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#c158-决策图-fig26fig33把流程做成卡片">C1.5.8 决策图 fig26–fig33：把流程做成卡片</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#c16-八条好架构图的画法">C1.6 八条“好架构图的画法”</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#c17-与-dsh-官方文档的取舍">C1.7 与 DSH 官方文档的取舍</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#c18-小结与延伸阅读">C1.8 小结与延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

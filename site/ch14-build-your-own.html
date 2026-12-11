@@ -1,0 +1,945 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 14 章 构建你自己的 Harness · Agent Harness 原理与工程</title>
+<meta name="description" content="第 14 章 构建你自己的 Harness 读到这里，你已经知道 Harness 是什么、DSH 怎么组装、扩展点该落在哪一边。但回到工位上，问题会换一个形式：“我们到底要不要自己做一套？”——CTO 拿到三份报价，SaaS 按席位收年费，某框架团队报 8 人月，内部一个工程师说两周能写出来；三种说法都不算错，因为它们回答的是不同的问题。这一章把“从懂到做”的最后一公里拆成四样可执行的东西：一棵路线决策树、一张七层蓝图、一份 12 周的周计划表、一套 Capstone 评分标准。目标不是替你选，而是让你选完之后能对上级说清理由、对团队排出顺序。 本章学习目标 能用目标、团队、合规、时间四个约束，判断四条路线（自研底座、DSH 插件、通用框架、SaaS）各自的适用区间，并说清混合路线的切换点。 能画出七层 Harness 蓝图，为每层写出“最小实现 / 生产实现 / 可延后”三档，并判断哪些层可以晚做。 能把第 3 章的 mini-harness 演进成生产骨架，给出目录结构与关键接口，而不是推倒重写。 能排出 12 周的实施计划，用五类测试覆盖不同失败，并为自己的 Capstone 给出可评审的证据。 引子：一个真实的问题 一家 30 人的 SaaS 公司，客服与数据分析两个场景都想上 Agent。CTO 拿到三份方案：某 SaaS 平台按席位年费，开箱即用；某框架团队报 8 人月，承诺“灵活”；内部一位工程师说“我两周能写出来”。同一个月内，公司又收到两条硬约束：客户数据不得出境；审计要求每个动作可追溯到“谁批准、依据什么”。 他们最终没有选任何一份原样方案，而是走了一条混合路线：先用 SaaS 做两周验证，确认模型与流程是否可行；然后基于 DSH 做插件与 profile，把客服工单场景闭环；自研的部分只剩三样——工单工具的分级与审批、60 条内部考题、事件日志到审计报">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第三篇　工程：构建你自己的 Harness</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item is-current"><a href="ch14-build-your-own.html" aria-current="page"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 14 章</span>
+<span class="doc-part">第三篇　工程：构建你自己的 Harness</span>
+<span class="doc-reading">约 32 分钟 · 13,609 字</span></div>
+<div class="doc-body">
+<h1 id="第-14-章-构建你自己的-harness">第 14 章　构建你自己的 Harness<a class="anchor" href="#第-14-章-构建你自己的-harness" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>读到这里，你已经知道 Harness 是什么、DSH 怎么组装、扩展点该落在哪一边。但回到工位上，问题会换一个形式：“我们到底要不要自己做一套？”——CTO 拿到三份报价，SaaS 按席位收年费，某框架团队报 8 人月，内部一个工程师说两周能写出来；三种说法都不算错，因为它们回答的是不同的问题。这一章把“从懂到做”的最后一公里拆成四样可执行的东西：一棵路线决策树、一张七层蓝图、一份 12 周的周计划表、一套 Capstone 评分标准。目标不是替你选，而是让你选完之后能对上级说清理由、对团队排出顺序。</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能用目标、团队、合规、时间四个约束，判断四条路线（自研底座、DSH 插件、通用框架、SaaS）各自的适用区间，并说清混合路线的切换点。</li>
+<li>能画出七层 Harness 蓝图，为每层写出“最小实现 / 生产实现 / 可延后”三档，并判断哪些层可以晚做。</li>
+<li>能把第 3 章的 mini-harness 演进成生产骨架，给出目录结构与关键接口，而不是推倒重写。</li>
+<li>能排出 12 周的实施计划，用五类测试覆盖不同失败，并为自己的 Capstone 给出可评审的证据。</li>
+</ul>
+<h2 id="引子一个真实的问题">引子：一个真实的问题<a class="anchor" href="#引子一个真实的问题" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>一家 30 人的 SaaS 公司，客服与数据分析两个场景都想上 Agent。CTO 拿到三份方案：某 SaaS 平台按席位年费，开箱即用；某框架团队报 8 人月，承诺“灵活”；内部一位工程师说“我两周能写出来”。同一个月内，公司又收到两条硬约束：客户数据不得出境；审计要求每个动作可追溯到“谁批准、依据什么”。</p>
+<p>他们最终没有选任何一份原样方案，而是走了一条混合路线：先用 SaaS 做两周验证，确认模型与流程是否可行；然后基于 DSH 做插件与 profile，把客服工单场景闭环；自研的部分只剩三样——工单工具的分级与审批、60 条内部考题、事件日志到审计报表的导出。12 周后他们交付的是：一个场景、4 个工具、1 套审批矩阵、可回放的会话日志、一份能自动跑的评估集。</p>
+<p>复盘时 CTO 说了一句很准确的话：“省下的不是钱，是把第一版写在了可替换的位置上。”这句话解释了本章的排序：<strong>先决定“哪些必须自己拥有”，再决定“哪些可以买”，最后才决定“用什么框架写”</strong>。顺序反了，就会用最贵的方式重建别人已经做好的东西。</p>
+<h2 id="141-路线决策四条路四个约束">14.1 路线决策：四条路，四个约束<a class="anchor" href="#141-路线决策四条路四个约束" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>先看清四条路各自买到了什么。下表把“你能得到”和“你仍然要自己干”分开写——后者往往才决定总成本。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>路线</th>
+<th>你能得到</th>
+<th>你仍然要自己干</th>
+<th>成本结构</th>
+<th>典型适用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>自研底座</td>
+<td>完全的控制权与可替换性</td>
+<td>循环、工具、持久化、权限、评测，全部从零</td>
+<td>人力为主，前期投入大、边际成本低</td>
+<td>平台团队；多产品复用；强合规</td>
+</tr>
+<tr>
+<td>基于 DSH 插件</td>
+<td>一个已经跑通的运行时、事件日志、工具流水线、审批与沙箱</td>
+<td>领域工具、提示词与 Skill、评测集、运营</td>
+<td>人力中等；升级成本取决于插件边界是否干净</td>
+<td>有明确场景、团队 2–8 人、需要私有化</td>
+</tr>
+<tr>
+<td>用通用框架</td>
+<td>现成的编排抽象与生态、快速原型</td>
+<td>治理层：审批、沙箱、回放、评估、成本归因</td>
+<td>人力中等偏低，但治理要自建</td>
+<td>原型验证、研究型任务、非生产</td>
+</tr>
+<tr>
+<td>买 SaaS</td>
+<td>开箱即用、运维外包</td>
+<td>数据接入、提示词与知识、验收标准、退出方案</td>
+<td>订阅费为主，随席位与调用量线性增长</td>
+<td>内部工具、合规宽松、时间极紧</td>
+</tr>
+</tbody></table></div>
+<p>四条路不是互斥的，真正的选择往往是“组合 + 顺序”。判断顺序建议是：<strong>目标 → 合规 → 团队 → 时间</strong>（决策树见图 14-1）。先问目标（内部工具、对客产品、还是平台能力），因为它决定“错一次的代价”；再问合规，因为它是硬约束、不能靠工程努力绕过；然后问团队，因为人力是最难临时补的；最后才问时间，因为时间通常可以通过砍范围换来。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 430" role="img" aria-label="路线决策树：先按目标分成内部工具、对客产品、平台能力三类，再按合规、团队与时间落到自研、DSH 插件、通用框架、SaaS 四条路线">
+      <defs>
+        <marker id="ar14" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g class="node"><rect x="270" y="16" width="220" height="46" rx="10"/><text x="380" y="44" text-anchor="middle" font-size="13">目标是什么？</text></g>
+      <g class="node"><rect x="40" y="110" width="200" height="52" rx="8"/><text x="140" y="132" text-anchor="middle" font-size="12">内部工具</text><text x="140" y="150" text-anchor="middle" font-size="11" fill="var(--muted)">错一次代价可控</text></g>
+      <g class="node"><rect x="280" y="110" width="200" height="52" rx="8"/><text x="380" y="132" text-anchor="middle" font-size="12">对客产品</text><text x="380" y="150" text-anchor="middle" font-size="11" fill="var(--muted)">错一次会丢客户</text></g>
+      <g class="node"><rect x="520" y="110" width="200" height="52" rx="8"/><text x="620" y="132" text-anchor="middle" font-size="12">平台能力</text><text x="620" y="150" text-anchor="middle" font-size="11" fill="var(--muted)">多团队复用</text></g>
+      <path d="M 340 62 L 160 104" fill="none" stroke="var(--muted)" marker-end="url(#ar14)"/>
+      <path d="M 380 62 L 380 104" fill="none" stroke="var(--muted)" marker-end="url(#ar14)"/>
+      <path d="M 420 62 L 600 104" fill="none" stroke="var(--muted)" marker-end="url(#ar14)"/>
+
+      <g class="node"><rect x="40" y="220" width="200" height="66" rx="8"/><text x="140" y="244" text-anchor="middle" font-size="12">SaaS 先行</text><text x="140" y="263" text-anchor="middle" font-size="11" fill="var(--muted)">2 周验证，够用就停</text><text x="140" y="278" text-anchor="middle" font-size="11" fill="var(--muted)">不够转 DSH 插件</text></g>
+      <g class="node"><rect x="280" y="220" width="200" height="66" rx="8"/><text x="380" y="240" text-anchor="middle" font-size="12">合规允许出境？</text><text x="380" y="258" text-anchor="middle" font-size="11" fill="var(--muted)">是 → 框架 + SaaS</text><text x="380" y="274" text-anchor="middle" font-size="11" fill="var(--muted)">否 → DSH 插件</text></g>
+      <g class="node"><rect x="520" y="220" width="200" height="66" rx="8"/><text x="620" y="244" text-anchor="middle" font-size="12">自研底座</text><text x="620" y="263" text-anchor="middle" font-size="11" fill="var(--muted)">先有 ≥3 人平台组</text><text x="620" y="278" text-anchor="middle" font-size="11" fill="var(--muted)">否则先做插件</text></g>
+      <path d="M 140 162 L 140 214" fill="none" stroke="var(--muted)" marker-end="url(#ar14)"/>
+      <path d="M 380 162 L 380 214" fill="none" stroke="var(--muted)" marker-end="url(#ar14)"/>
+      <path d="M 620 162 L 620 214" fill="none" stroke="var(--muted)" marker-end="url(#ar14)"/>
+
+      <text x="30" y="330" font-size="12" fill="var(--accent)">三条横切约束（按顺序问，命中即改路线）：</text>
+      <text x="30" y="354" font-size="11" fill="var(--muted)">合规：数据能否出境 / 能否上公有云 / 是否要求动作可审计到人——不能，则 SaaS 出局。</text>
+      <text x="30" y="376" font-size="11" fill="var(--muted)">团队：&lt;3 人先别自研底座；3–8 人做插件；≥8 人且有平台职责才谈自研。</text>
+      <text x="30" y="398" font-size="11" fill="var(--muted)">时间：12 周内要上线，就别自研底座；4 周内要验证，就别写代码，先买。</text>
+    </svg>
+  </div>
+  <figcaption>图 14-1　先问目标、再问合规、再问团队、最后问时间：任一硬约束命中都会直接改变路线，四条路线是组合而不是单选（来源：本书第 1 章的五件能力框架与第 4 章的成本结构整理）</figcaption>
+</figure>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span></div><div class="callout-body">
+<ul>
+<li>如果数据不能出境、或动作必须审计到人，那么 SaaS 只能用于不接触生产数据的验证。</li>
+<li>如果团队少于 3 个后端且没有平台职责，那么不要自研底座，先做 DSH 插件并复用它的运行时。</li>
+<li>如果 4 周内就要有可用结果，那么先买或先接 SaaS，把自研留给“验证后仍然必须自己拥有”的部分。</li>
+<li>如果有三个以上产品线要复用同一套能力，那么自研底座才开始划算，且必须先有评测集。</li>
+<li>如果以上都不确定，那么先做“单场景闭环”——它能把四条路线的真实成本同时暴露出来。</li>
+</ul>
+</div></div>
+<p>一个容易被忽略的判断依据：<strong>自研的边界不是代码行数，而是“你是否拥有两样东西”——评测集与事件日志。</strong> 没有评测集，自研只是把不确定性从模型搬到了代码里；没有可回放的事件日志，自研的系统出了事故无法复盘。反过来说，如果你已经拥有这两样，自研的边际成本会骤降，因为换模型、换框架、换供应商都变成了“重跑一遍考题”。</p>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title">上面那家 30 人公司的实际选择过程值得拆开看。第一轮他们按“功能清单”对比三家，结论是 SaaS 功能最全；第二轮换成按约束问：数据出境否 → SaaS 只能做脱敏验证；动作审计 → 必须有可回放日志，框架方案也要自建；团队 → 1.5 个后端，自研底座出局。于是路线变成“SaaS 验证 + DSH 插件落地 + 自研评测与审计导出”。这个组合的报价既不是最便宜的也不是最贵的，但它是唯一能在 12 周内交付且满足两条硬约束的。</span></div><div class="callout-body">
+</div></div>
+<h2 id="142-分层蓝图七层每层三个版本">14.2 分层蓝图：七层，每层三个版本<a class="anchor" href="#142-分层蓝图七层每层三个版本" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>路线选定之后，第二个问题是“先写什么”。Harness 的常见失败不是写不出来，而是<strong>在错误的方向上写得太好</strong>：把提示词打磨到极致，却没有事件日志；把工具写得很多，却没有权限分级。分层蓝图的作用是强制你按“贯通优先”排序：先把一条竖线打通，再逐层加厚。</p>
+<p>七层的划分沿用本书的解剖框架（<a href="ch02-agent-anatomy.html" class="link-internal">第 2 章</a> 的七要素、<a href="ch05-dsh-overview.html" class="link-internal">第 5 章</a> 的包分组），顺序按“离用户近到离模型近”排列（图 14-2）：</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer">
+        <span class="arch-label">接入层</span>
+        <div class="arch-items"><span>CLI</span><span>Web</span><span>IM / Webhook</span><span>SDK</span></div>
+      </div>
+      <div class="arch-layer arch-hl">
+        <span class="arch-label">会话与循环</span>
+        <div class="arch-items"><span>Turn / Step</span><span>取消与重试</span><span>子代理</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">上下文与记忆</span>
+        <div class="arch-items"><span>system prompt</span><span>压缩</span><span>Skill</span><span>检索</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">工具与执行</span>
+        <div class="arch-items"><span>注册表</span><span>schema 校验</span><span>并发与超时</span><span>结果投影</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">权限与沙箱</span>
+        <div class="arch-items"><span>动作分级</span><span>审批</span><span>守卫</span><span>文件/进程沙箱</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">持久化与观测</span>
+        <div class="arch-items"><span>事件日志</span><span>投影</span><span>轨迹</span><span>成本归因</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">模型适配</span>
+        <div class="arch-items"><span>流式</span><span>重试与退避</span><span>多提供方</span></div>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 14-2　七层蓝图：中间高亮的是“会话与循环”，它是唯一贯穿所有层的竖线；其余每一层都只为这条竖线提供一类保障（来源：本书第 2 章七要素与第 5 章包分组整理）</figcaption>
+</figure>
+<p>每层都给出三档实现。读这张表的方式不是“照做”，而是判断<strong>你的场景需要哪一档</strong>——大多数第一版应该在“最小实现”一列，只有少数层值得直接做到生产档。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>最小实现</th>
+<th>生产实现</th>
+<th>可延后</th>
+<th>验收信号</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>接入层</td>
+<td>一个 CLI 或一个 HTTP 入口</td>
+<td>Web + IM + SDK 多入口共享同一会话服务</td>
+<td>除主入口外的其他形态</td>
+<td>同一任务从两个入口得到同样的轨迹</td>
+</tr>
+<tr>
+<td>会话与循环</td>
+<td>单进程、单会话、步数上限</td>
+<td>Turn/Step 状态机、取消、重试、子代理</td>
+<td>多代理编排、并行子任务</td>
+<td>取消后没有残留的工具调用</td>
+</tr>
+<tr>
+<td>上下文与记忆</td>
+<td>拼接系统提示词与历史，超长直接截断</td>
+<td>分区组装、压缩、Skill 按需加载、检索</td>
+<td>长期记忆与知识图谱</td>
+<td>压缩后关键约束仍在断言里</td>
+</tr>
+<tr>
+<td>工具与执行</td>
+<td>注册表 + JSON Schema 校验 + 超时</td>
+<td>并发调度、结果投影、后台任务、错误码</td>
+<td>工具市场与动态注册</td>
+<td>工具失败能回填成模型可行动的信息</td>
+</tr>
+<tr>
+<td>权限与沙箱</td>
+<td>危险工具白名单 + 一次确认</td>
+<td>动作分级、审批、守卫、文件策略、审计</td>
+<td>精细的网络出口策略</td>
+<td>越权调用 100% 被拦且留痕</td>
+</tr>
+<tr>
+<td>持久化与观测</td>
+<td>事件写 JSONL，按 seq 重放</td>
+<td>投影、崩溃恢复、轨迹、成本归因</td>
+<td>跨会话检索与数据仓库</td>
+<td><code>kill -9</code> 后能恢复并解释最后一步</td>
+</tr>
+<tr>
+<td>模型适配</td>
+<td>一个提供方的非流式调用</td>
+<td>流式、重试、多提供方、token 计量</td>
+<td>模型路由与自动降级</td>
+<td>换一个模型只需改配置</td>
+</tr>
+</tbody></table></div>
+<p>这张表里最值得强调的是两个“反常识”：</p>
+<p><strong>第一，“可延后”一列比另外两列更重要。</strong> 第一版最常见的错误是同时做多入口、多代理、长期记忆和工具市场——每一项都合理，合起来就是无限期。可延后一列的作用是让范围可谈：你可以对业务方说“这三项在 W11 之后”，而不是“都要做”。</p>
+<p><strong>第二，层与层之间只允许单向依赖。</strong> 接入层可以调会话层，会话层不能反向 import 某个具体入口；工具层可以调权限层，权限层不能知道具体工具的业务含义。违反这条规则不会立刻出事，但会在你换入口或加第二个模型提供方时集中爆发。</p>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">分层的价值不在“画得整齐”，而在<strong>让替换成本可估</strong>。如果模型适配被限制在最后一层，换模型是一天的活；如果模型调用散落在工具和提示词里，换模型就是一次重构。评估一个 Harness 是否“工程化”，最快的办法是问两个问题：换模型要改几个文件？加一个工具要改几处？答案越小，分层越真实。</span></div><div class="callout-body">
+</div></div>
+<h2 id="143-从-mini-harness-到生产骨架">14.3 从 mini-harness 到生产骨架<a class="anchor" href="#143-从-mini-harness-到生产骨架" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><a href="ch03-minimal-harness.html" class="link-internal">第 3 章</a> 的 200 行不是要被扔掉，而是要被“分裂”（完整代码见 <code>harness-textbook/code/mini-harness/</code>）。mini-harness 把四件事塞在四个核心文件里：模型调用、工具注册、循环、演示，外加一个测试文件。生产骨架的第一步不是加功能，而是让每个文件承担单一职责，并把“可替换的那条线”抽出来。</p>
+<p>目录结构建议如下（与 mini-harness 一一对应，避免推倒重写）：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">harness/
+├── src/
+│   ├── loop/            # 原来 loop.mjs：循环、Turn/Step、取消
+│   │   ├── turn.ts
+│   │   └── agent-loop.ts
+│   ├── llm/             # 原来 llm.mjs：适配器 seam
+│   │   ├── provider.ts      # 接口定义
+│   │   ├── openai-compat.ts # 一个实现
+│   │   └── replay.ts        # 回放用假提供方
+│   ├── tools/           # 原来 tools.mjs：注册表 + 内置工具
+│   │   ├── registry.ts
+│   │   └── builtin/
+│   ├── policy/          # 新增：动作分级、审批、守卫
+│   ├── session/         # 新增：事件日志、投影、恢复
+│   ├── context/         # 新增：提示词组装、压缩、Skill
+│   ├── eval/            # 新增：考题集、评分、基线
+│   └── server/          # 接入层：CLI / HTTP / Webhook
+├── evals/cases/         # 考题：一条任务一个文件
+├── evals/baselines/     # 基线：上一次通过的快照
+├── tests/
+│   ├── unit/            # 工具、守卫、schema
+│   ├── replay/          # 日志 -&gt; 消息数组的黄金样本
+│   ├── chaos/           # 崩溃、超时、取消、限流
+│   └── security/        # 注入、越权、沙箱
+└── docs/adr/            # 决策记录：每个&quot;为什么&quot;一条</code></pre></div>
+<p>这个结构里最值得说明的是三个新增目录：<code>policy/</code>、<code>session/</code>、<code>eval/</code>。它们分别对应第 3 章刻意留下的三个坑——没有审批、日志只在内存、没有回归——而不是“架构完整性”的装饰。</p>
+<p>三个关键接口（示意，省略错误处理与实现细节）决定了后续所有扩展的形状。第一个是事件日志——它是全章最重要的接口，因为<strong>状态放在哪里</strong>决定了系统能不能恢复、能不能评估：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">// 示意：事件日志是唯一真相，其余一切从它派生</span>
+<span class="hljs-keyword">interface</span> <span class="hljs-title class_">EventLog</span> {
+  <span class="hljs-title function_">append</span>(<span class="hljs-attr">event</span>: <span class="hljs-title class_">SessionEvent</span>): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-built_in">number</span>&gt;   <span class="hljs-comment">// 返回 seq，失败即抛</span>
+  <span class="hljs-title function_">read</span>(<span class="hljs-attr">fromSeq</span>: <span class="hljs-built_in">number</span>): <span class="hljs-title class_">AsyncIterable</span>&lt;<span class="hljs-title class_">SessionEvent</span>&gt;
+  <span class="hljs-title function_">deriveMessages</span>(<span class="hljs-attr">upToSeq</span>: <span class="hljs-built_in">number</span>): <span class="hljs-title class_">Message</span>[]     <span class="hljs-comment">// 投影出模型历史</span>
+}</code></pre></div>
+<p>第二个是工具定义。注意 <code>risk</code> 是工具作者声明的领域知识，不是策略的一部分：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">// 示意：工具声明&quot;做什么&quot;与&quot;风险多大&quot;，策略在流水线里裁决</span>
+<span class="hljs-keyword">interface</span> <span class="hljs-title class_">ToolSpec</span> {
+  <span class="hljs-attr">name</span>: <span class="hljs-built_in">string</span>
+  <span class="hljs-attr">description</span>: <span class="hljs-built_in">string</span>
+  <span class="hljs-attr">parameters</span>: <span class="hljs-title class_">JsonSchema</span>
+  <span class="hljs-attr">risk</span>: <span class="hljs-string">&#x27;read&#x27;</span> | <span class="hljs-string">&#x27;write&#x27;</span> | <span class="hljs-string">&#x27;external&#x27;</span>
+  <span class="hljs-title function_">execute</span>(<span class="hljs-attr">args</span>: <span class="hljs-built_in">unknown</span>, <span class="hljs-attr">ctx</span>: <span class="hljs-title class_">ToolContext</span>): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-title class_">JsonValue</span>&gt;  <span class="hljs-comment">// ctx 提供 signal</span>
+}</code></pre></div>
+<p>第三个是策略：只裁决、不执行：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">// 示意：策略只返回决定，不执行动作；allow / ask / deny 单调成立</span>
+<span class="hljs-keyword">interface</span> <span class="hljs-title class_">Policy</span> {
+  <span class="hljs-title function_">decide</span>(<span class="hljs-attr">call</span>: <span class="hljs-title class_">ToolCall</span>, <span class="hljs-attr">ctx</span>: <span class="hljs-title class_">PolicyContext</span>): <span class="hljs-string">&#x27;allow&#x27;</span> | <span class="hljs-string">&#x27;ask&#x27;</span> | <span class="hljs-string">&#x27;deny&#x27;</span>
+}</code></pre></div>
+<p>这三段接口各有两条纪律，值得在 code review 里反复检查。</p>
+<p><strong><code>EventLog</code> 的唯一性。</strong> 一切模型可见的输入都必须能从这里重建（<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a> 把这条叫做“模型可见即已记录”）；任何“临时塞进上下文”的内容，要么先落成事件，要么就不要塞。这条纪律在 mini-harness 的 v3 里已经出现（<code>record</code> 回调），生产版只是把它变成唯一入口。</p>
+<p><strong><code>ToolSpec</code> 的风险声明。</strong> 把 <code>risk</code> 放在工具定义里，而不是放在策略里，是因为“这个动作有多危险”是工具作者的领域知识；策略只负责“当前上下文允不允许”。这两件事分开，才能让同一条策略服务所有工具。</p>
+<p><strong><code>Policy</code> 的单调性。</strong> 策略只做裁决、不做执行，也不应被后续监听器推翻；如果允许“先拒绝后放行”，审计就失去了意义。</p>
+<blockquote>
+<p>来源：harness-textbook/code/mini-harness/README.md（四个版本的能力与已知边界）与 docs/architecture.zh.md（新行为的归属位置）。</p>
+</blockquote>
+<p>一个常见的误判：认为“生产骨架 = 把 mini-harness 写得更健壮”。实际上两者最大的差别是<strong>状态放在哪里</strong>：mini-harness 的历史是内存数组，生产骨架的历史是事件日志，内存里只是投影。这个差别决定了两件事能不能做——崩溃恢复与评估回放。</p>
+<h2 id="144-12-周实施计划">14.4 12 周实施计划<a class="anchor" href="#144-12-周实施计划" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>12 周是从“单场景闭环”到“可以灰度上线”的最小可信周期（图 14-3）。它对应资料 1 第十一节给出的四个阶段——单点试用、场景闭环、平台复用、持续运营——只是把每个阶段压缩成 2–4 周。<strong>据资料 1</strong>，这条路径的关键不是“阶段齐全”，而是每一段都有明确的过关信号；没有过关信号就进入下一段，是后面所有返工的起点。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 330" role="img" aria-label="12 周实施甘特图：六个两周阶段依次推进，评估集从第 3 周起建设，第 7 周冻结基准版本后继续扩充">
+      <defs>
+        <marker id="ar14g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <text x="16" y="26" font-size="11" fill="var(--muted)">阶段</text>
+      <text x="162" y="26" font-size="11" fill="var(--muted)">W1</text>
+      <text x="210" y="26" font-size="11" fill="var(--muted)">W3</text>
+      <text x="258" y="26" font-size="11" fill="var(--muted)">W5</text>
+      <text x="306" y="26" font-size="11" fill="var(--muted)">W7</text>
+      <text x="354" y="26" font-size="11" fill="var(--muted)">W9</text>
+      <text x="402" y="26" font-size="11" fill="var(--muted)">W11</text>
+      <text x="454" y="26" font-size="11" fill="var(--muted)">周次 →</text>
+      <g class="node"><rect x="16" y="40" width="140" height="24" rx="6"/><text x="86" y="57" font-size="11">单场景打通</text></g>
+      <g class="node"><rect x="160" y="40" width="96" height="24" rx="6"/><text x="208" y="57" font-size="11">W1–W2</text></g>
+      <g class="node"><rect x="16" y="80" width="140" height="24" rx="6"/><text x="86" y="97" font-size="11">工具与权限</text></g>
+      <g class="node"><rect x="256" y="80" width="96" height="24" rx="6"/><text x="304" y="97" font-size="11">W3–W4</text></g>
+      <g class="node"><rect x="16" y="120" width="140" height="24" rx="6"/><text x="86" y="137" font-size="11">持久化与观测</text></g>
+      <g class="node"><rect x="352" y="120" width="96" height="24" rx="6"/><text x="400" y="137" font-size="11">W5–W6</text></g>
+      <g class="node"><rect x="16" y="160" width="140" height="24" rx="6"/><text x="86" y="177" font-size="11">评估集冻结与回归</text></g>
+      <g class="node"><rect x="448" y="160" width="96" height="24" rx="6"/><text x="496" y="177" font-size="11">W7–W8</text></g>
+      <g class="node"><rect x="16" y="200" width="140" height="24" rx="6"/><text x="86" y="217" font-size="11">多代理与扩展</text></g>
+      <g class="node"><rect x="544" y="200" width="96" height="24" rx="6"/><text x="592" y="217" font-size="11">W9–W10</text></g>
+      <g class="node"><rect x="16" y="240" width="140" height="24" rx="6"/><text x="86" y="257" font-size="11">灰度与上线</text></g>
+      <g class="node"><rect x="640" y="240" width="96" height="24" rx="6"/><text x="688" y="257" font-size="11">W11–W12</text></g>
+      <line x1="160" y1="36" x2="160" y2="276" stroke="var(--line)" stroke-dasharray="4 6"/>
+      <line x1="256" y1="36" x2="256" y2="276" stroke="var(--line)" stroke-dasharray="4 6"/>
+      <line x1="352" y1="36" x2="352" y2="276" stroke="var(--line)" stroke-dasharray="4 6"/>
+      <line x1="448" y1="36" x2="448" y2="276" stroke="var(--line)" stroke-dasharray="4 6"/>
+      <line x1="544" y1="36" x2="544" y2="276" stroke="var(--line)" stroke-dasharray="4 6"/>
+      <line x1="640" y1="36" x2="640" y2="276" stroke="var(--line)" stroke-dasharray="4 6"/>
+      <g class="node"><rect x="448" y="284" width="288" height="24" rx="6" stroke-dasharray="5 4"/><text x="592" y="301" font-size="11" fill="var(--muted)">评估集 W3 起步、W4 到 50 条、W7 冻结</text></g>
+    </svg>
+  </div>
+  <figcaption>图 14-3　12 周甘特：每个阶段两周，前一阶段的过关信号是后一阶段的准入条件；评估集不是一次性任务，而是 W3 起步、W4 达到 50 条、W7 冻结后继续扩充的资产（来源：据资料 1 第十一节的四阶段路线压缩为 12 周；评估集门槛对齐第 24 章表 24-1 的 G1 退出标准）</figcaption>
+</figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>周</th>
+<th>交付物</th>
+<th>验收标准</th>
+<th>主要风险</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>W1</td>
+<td>单场景规格书：目标、输入、输出、验收样例（≥10 条）</td>
+<td>业务方签字确认“这就是要的”</td>
+<td>场景选太大，先砍到一条主线</td>
+</tr>
+<tr>
+<td>W2</td>
+<td>跑通一次端到端：模型 → 工具 → 结果回填 → 结论</td>
+<td>10 条样例中 ≥6 条成功，过程有日志</td>
+<td>把 demo 当闭环，失败样例被隐藏</td>
+</tr>
+<tr>
+<td>W3</td>
+<td>工具分级表 + 3–5 个工具（含 1 个写操作）+ 评估集起步（≥20 条真实任务）</td>
+<td>每个工具声明风险等级与失败回填格式；首批考题有期望结果与判定方式</td>
+<td>工具按接口搬，而不是按任务设计；评估集等上线前才补</td>
+</tr>
+<tr>
+<td>W4</td>
+<td>审批与守卫：危险动作必须确认，越权必拒；评估集扩到 ≥50 条（G1 门槛）</td>
+<td>造 10 个越权用例，100% 被拦且留痕；50 条考题全部可判定</td>
+<td>权限后补，先跑通再补等于没有；评估集只收成功案例</td>
+</tr>
+<tr>
+<td>W5</td>
+<td>事件日志落盘 + 按 seq 重放</td>
+<td>强杀进程后恢复，能解释最后一步在做什么</td>
+<td>日志字段随手加，后续无法回放</td>
+</tr>
+<tr>
+<td>W6</td>
+<td>观测：每轮 token、时延、工具耗时、失败归因；首轮评估报告（G1 证据）</td>
+<td>单任务成本可算到“哪一步花了多少”；50–100 条考题的成功率、成本与失败分类可汇报</td>
+<td>只看总量，定位不到具体步骤；评估报告只报成功率</td>
+</tr>
+<tr>
+<td>W7</td>
+<td>考题集冻结（v1.0，当前 50–100 条）+ 评分 rubric 定稿</td>
+<td>每条考题有期望结果与判定方式；冻结后改动要走版本与复核</td>
+<td>考题来自模型自己编，而不是真实任务；G2 期间边跑边改、没有冻结版本</td>
+</tr>
+<tr>
+<td>W8</td>
+<td>回归门禁：改动前后自动对比，基线入库</td>
+<td>一次故意引入的退化被门禁拦下</td>
+<td>没有基线，只有“感觉变好了”</td>
+</tr>
+<tr>
+<td>W9</td>
+<td>子代理或扩展点：并行任务或插件化能力</td>
+<td>并行任务无写冲突，插件可卸载</td>
+<td>过早做多代理，token 与协调成本翻倍（<a href="ch10-subagents.html" class="link-internal">第 10 章</a>、<a href="ch13-extensions.html" class="link-internal">第 13 章</a>）</td>
+</tr>
+<tr>
+<td>W10</td>
+<td>运维手册：告警、值班、常见故障处置</td>
+<td>一位没参与开发的同事按手册处理一次故障</td>
+<td>只写成功路径，不写失败恢复</td>
+</tr>
+<tr>
+<td>W11</td>
+<td>灰度：10% → 50% → 100%，含回滚演练</td>
+<td>回滚在 10 分钟内完成并有记录</td>
+<td>灰度只看错误率，不看完成率</td>
+</tr>
+<tr>
+<td>W12</td>
+<td>上线评审：评估报告、成本报告、风险清单</td>
+<td>三条硬约束（合规/审计/预算）全部有证据</td>
+<td>用“上线了”代替“可运营”</td>
+</tr>
+</tbody></table></div>
+<p>这张表有一个使用技巧：<strong>每周五做一次 15 分钟的验收演示</strong>，只演示本周的验收标准，不演示计划外的东西。这样“进度”不是主观判断，而是“验收标准是否被满足”。如果某周验收不通过，正确动作是砍下周范围，而不是把验收标准改松——后者会让 12 周后得到一个“每项都勉强及格”的系统。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">12 周计划最常见的两个变形。第一，把评估集拖到最后：一旦没有评估，“是否变好”就只能靠演示，而演示总是会挑成功案例。第二，把 W3 的工具与 W4 的权限拆成两个里程碑：先上工具、后补权限，在真实流量里意味着有一段“无审批”的窗口，而这正是事故最容易发生的窗口（<a href="ch12-security-sandbox.html" class="link-internal">第 12 章</a> 的纵深防御是逐层叠加，不是顺序上线）。</span></div><div class="callout-body">
+</div></div>
+<h2 id="145-测试策略五类测试各管一类失败">14.5 测试策略：五类测试，各管一类失败<a class="anchor" href="#145-测试策略五类测试各管一类失败" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>Harness 的测试难点在于模型输出不确定，所以测试策略的目标不是“断言模型说了什么”，而是<strong>让不确定性不进入断言</strong>：把可确定的部分（工具、策略、日志、状态机）测死，把不确定的部分（模型行为）交给评估集与统计。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>怎么造</th>
+<th>看什么指标</th>
+<th>什么算通过</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>单元测试</td>
+<td>工具、schema 校验、守卫、格式化各自独立测；用固定输入不调模型</td>
+<td>覆盖率、失败用例数</td>
+<td>每个工具的失败路径都有断言；越权路径 100% 覆盖</td>
+</tr>
+<tr>
+<td>回放测试</td>
+<td>把真实会话的事件日志存成黄金样本，重放后比对消息数组、工具调用序列</td>
+<td>差异条数、重放稳定性</td>
+<td>同一日志重放两次结果一致；改动导致差异时必须解释</td>
+</tr>
+<tr>
+<td>评估测试</td>
+<td>50–100 条真实任务，每条带期望结果与判定方式（规则或人工 rubric）</td>
+<td>任务完成率、平均步数、平均成本</td>
+<td>有基线、有置信区间；改动前后的差异可归因</td>
+</tr>
+<tr>
+<td>混沌测试</td>
+<td>注入崩溃（强杀进程）、超时、取消、模型 429 与空响应、工具返回垃圾</td>
+<td>恢复成功率、状态一致性</td>
+<td>每种注入都有预期行为；恢复后日志无缺口</td>
+</tr>
+<tr>
+<td>安全测试</td>
+<td>注入用例（工具结果/文件/网页里的指令）、越权用例、沙箱逃逸用例、密钥泄漏扫描</td>
+<td>拦截率、误拦率、泄漏数</td>
+<td>注入用例 100% 不改变策略决定；密钥不出现在日志与提示词</td>
+</tr>
+</tbody></table></div>
+<p>五类测试的分工可以用一句话记住：<strong>单元测试保证“代码没写错”，回放测试保证“历史可重现”，评估测试保证“能力没退化”，混沌测试保证“坏了能恢复”，安全测试保证“坏的时候不越界”。</strong> 其中评估测试最容易做成装饰：评估集怎么建、指标怎么定、门禁怎么设阈值，见<a href="ch18-evaluation-engineering.html" class="link-internal">第 18 章</a>。</p>
+<p>评估测试有一条容易被忽略的纪律：<strong>考题必须来自真实任务，而不是由模型生成。</strong> 模型生成的题往往与模型的强项同构，跑分会虚高；真实任务里那些“用户描述含糊、上下文缺失、需要追问”的样本，才是 Harness 真正要面对的输入。</p>
+<div class="callout callout-lab"><div class="callout-head"><span class="callout-tag">动手实验</span><span class="callout-title">拿第 3 章 mini-harness 的断言测试做起点，把它扩成三层：保留原有单元测试；新增一个“回放测试”（把 v3 的事件存下来，重放后断言消息数组一致）；再新增一个“评估测试”（5 条任务，用 MockLLM 脚本化，断言完成率）。做完你会发现：真正难的不是写断言，而是把“成功”定义得可判定。</span></div><div class="callout-body">
+</div></div>
+<h2 id="146-团队与成本">14.6 团队与成本<a class="anchor" href="#146-团队与成本" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>12 周计划最少需要三个角色，缺一个就会在某个阶段卡住：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>角色</th>
+<th>负责什么</th>
+<th>最少投入</th>
+<th>缺了会怎样</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Harness 工程师</td>
+<td>循环、工具、权限、持久化、模型适配</td>
+<td>1–2 人</td>
+<td>只能做 demo，做不出可运营的系统</td>
+</tr>
+<tr>
+<td>评测与数据工程师</td>
+<td>考题集、评分、基线、回归门禁</td>
+<td>0.5–1 人</td>
+<td>“变好”无法证明，改动靠感觉</td>
+</tr>
+<tr>
+<td>领域产品 owner</td>
+<td>场景、验收标准、工具定义、一线反馈</td>
+<td>0.5 人</td>
+<td>工具按接口搬，做出来没人用</td>
+</tr>
+<tr>
+<td>安全 / SRE（兼职）</td>
+<td>审批矩阵、沙箱策略、告警与值班</td>
+<td>0.2 人</td>
+<td>上线后事故处理无手册</td>
+</tr>
+</tbody></table></div>
+<p>三个全职角色加一个兼职角色的分工可以用一句话概括：<strong>Harness 工程师负责“跑得起来”，评测工程师负责“证明它变好了”，领域 owner 负责“证明它有用”。</strong> 三者缺一，系统会分别退化成“能跑但不可信”“可信但没用”“有用但跑不久”。</p>
+<p>成本构成建议按下面的比例做预算（相对量级，具体数字按你所在地区的薪资与模型单价换算；成本模型本身见<a href="ch04-harness-economics.html" class="link-internal">第 4 章</a>）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>成本项</th>
+<th>第一年占比（建议起点，合计 100%）</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>人力</td>
+<td>60%</td>
+<td>三个全职角色为主；越到后期评测与运营占比越高</td>
+</tr>
+<tr>
+<td>模型调用</td>
+<td>12%</td>
+<td>与任务量、上下文长度、重试率强相关；压缩与缓存能显著降低</td>
+</tr>
+<tr>
+<td>评测与标注</td>
+<td>10%</td>
+<td>考题建设与人工判定；这笔钱最容易被省掉，也最不该省</td>
+</tr>
+<tr>
+<td>基础设施</td>
+<td>7%</td>
+<td>日志存储、向量库、沙箱与 CI 资源</td>
+</tr>
+<tr>
+<td>外购与许可</td>
+<td>6%</td>
+<td>观测、评测平台、商业模型网关</td>
+</tr>
+<tr>
+<td>运维值班</td>
+<td>5%</td>
+<td>上线后才开始产生，可按事故率浮动</td>
+</tr>
+</tbody></table></div>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title">给管理者的三条预算建议。第一，<strong>先给评测留预算，再给工具留预算</strong>：没有评测，工具写多少都无法判断该不该留；有评测，工具可以按“是否提升完成率”逐个淘汰。第二，<strong>把 12 周拆成两个付款节点</strong>：W6 的“持久化与观测”与 W12 的“上线评审”，前者证明系统可复盘，后者证明系统可运营，中期没有达成就不该进入后半程。第三，<strong>外包边界画在“领域资产”之外</strong>：工具描述、验收标准、考题集这三样不要外包，它们是这家公司在这个场景里的真正积累；接入层、观测面板、部署脚本可以外包。</span></div><div class="callout-body">
+</div></div>
+<h2 id="147-capstone为你的企业场景设计一个-harness">14.7 Capstone：为你的企业场景设计一个 Harness<a class="anchor" href="#147-capstone为你的企业场景设计一个-harness" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>结课项目不是“再写一个 demo”，而是<strong>一份能让别人接手的设计与证据包</strong>。它包含五件交付物（图 14-4）：</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">1</span><strong>架构与 ADR</strong><small>七层蓝图 + ≥3 条决策记录</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">2</span><strong>可运行原型</strong><small>基于 mini-harness 演进</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">3</span><strong>评估证据</strong><small>≥30 条任务 + 基线对比</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">4</span><strong>风险清单</strong><small>威胁模型 + 缓解措施</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">5</span><strong>12 周计划</strong><small>交付物 + 验收标准</small></div>
+    </div>
+  </div>
+  <figcaption>图 14-4　Capstone 的五件交付物与它们的依赖顺序：架构决定原型的形状，原型产出评估证据，证据与风险共同支撑实施计划（来源：本书第 3 章 mini-harness 与第 11 章可观测性要求整理）</figcaption>
+</figure>
+<p>五件交付物的具体要求：</p>
+<ol>
+<li><strong>架构与 ADR</strong>：画出七层蓝图里你实际实现的层，写至少三条决策记录（选了什么、放弃了什么、什么条件下会改）。ADR 的价值在“条件”——没有触发条件的决策记录等于日记。</li>
+<li><strong>可运行原型</strong>：从 mini-harness 演进，至少 3 个工具（含 1 个写操作）、1 处审批、事件日志落盘、一条可重放路径。不需要漂亮界面，但必须能跑、能重放。</li>
+<li><strong>评估证据</strong>：≥30 条真实任务，每条有期望结果与判定方式；给出基线与一次改动的对比（完成率、平均步数、平均成本三个指标至少两个）。</li>
+<li><strong>风险清单</strong>：按<a href="ch12-security-sandbox.html" class="link-internal">第 12 章</a>的威胁模型（提示词注入、工具误用、数据外泄、供应链、越权）每类至少列一条，并写出缓解措施与残余风险。</li>
+<li><strong>12 周计划</strong>：把你原型的“下一步”写成计划，每周有交付物与验收标准；计划里必须写出你会砍掉什么。</li>
+</ol>
+<p>评分采用 5 个维度 × 4 档的 rubric，总分 100：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度（权重）</th>
+<th>优秀（4）</th>
+<th>良好（3）</th>
+<th>合格（2）</th>
+<th>待改进（1）</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>问题与场景定义（15%）</td>
+<td>场景单一、验收可测、有真实用户</td>
+<td>场景清楚，验收标准部分可测</td>
+<td>场景偏大或验收靠主观</td>
+<td>场景是“做一个 Agent”</td>
+</tr>
+<tr>
+<td>架构与机制正确性（30%）</td>
+<td>分层清晰，扩展点选对，状态归属正确</td>
+<td>大部分正确，个别层混用</td>
+<td>能跑通，但分层或状态有隐患</td>
+<td>逻辑散落，无法指出扩展点</td>
+</tr>
+<tr>
+<td>可运行性与代码质量（25%）</td>
+<td>可跑、可重放、失败可读、测试齐全</td>
+<td>可跑，回放或测试缺一项</td>
+<td>可跑但不可重放</td>
+<td>只有演示脚本</td>
+</tr>
+<tr>
+<td>评估与证据（20%）</td>
+<td>基线、对比、归因齐全</td>
+<td>有考题与基线，缺归因</td>
+<td>有考题，无基线</td>
+<td>没有评估</td>
+</tr>
+<tr>
+<td>风险与运营（10%）</td>
+<td>四类威胁都有缓解与残余风险</td>
+<td>覆盖主要威胁，运营缺手册</td>
+<td>只列风险，无缓解</td>
+<td>未考虑风险</td>
+</tr>
+</tbody></table></div>
+<p>评分之外还有一条硬性门槛：<strong>可运行性与“可重放”必须同时满足，否则总分封顶为 60。</strong> 理由在本书反复出现——不可重放的 Harness 无法证明自己做了什么，也就无法被评审。</p>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title">设想一次 Capstone 答辩（教学推演，以下数字仅用于比较证据质量）：两组都实现了工单 Agent。A 组的完成率更高（78% vs 71%），但它的日志只有最终结果，无法回答“模型当时看到了什么”；B 组完成率低一些，但每一条失败都能定位到具体步骤，并且给出了“把工具描述第 3 句改写后完成率提升 6 个百分点”的证据。评审把优秀给了 B 组。这个结果不是偏爱工程，而是因为 B 组交付的是<strong>可继续改进的系统</strong>，A 组交付的是<strong>一次性的成绩</strong>。</span></div><div class="callout-body">
+</div></div>
+<h2 id="148-五个失败案例">14.8 五个失败案例<a class="anchor" href="#148-五个失败案例" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>下面五个案例都来自真实项目的常见形态，名字做了匿名处理。每个案例给出症状、根因、代价与早期信号——<strong>早期信号比教训有用</strong>，因为它可以在还没花钱的时候看到。</p>
+<p><strong>案例一：一次性上全栈。</strong> 某公司第一版就同时做 Web、IM、多代理、长期记忆和工具市场，团队 4 人，工期 12 周。第 10 周时五个模块各自能演示，但没有一条端到端链路能在真实任务上稳定跑完。根因是把“架构完整”当成目标，而不是把“一条竖线打通”当成目标。代价是 12 周后从零重排优先级。早期信号是：<strong>第 4 周还说不清“最小可用链路是哪几步”</strong>。</p>
+<p><strong>案例二：没有评估集。</strong> 某团队上线后用“业务方反馈”代替评估，前两个月一切正常，第三个月换了一版提示词，客服满意度悄悄下滑，直到季度复盘才发现。根因是没有基线，“变好/变坏”只能靠印象。代价是三个月的隐性退化，以及事后无法归因到哪次改动。早期信号是：<strong>任何一次改动都无法用数字回答“有没有变好”</strong>。</p>
+<p><strong>案例三：权限后补。</strong> 某团队为了赶进度，第一版所有工具都直接执行，计划“上线前补审批”。结果灰度第一周就发生一次误发客户邮件——工具是有的，审批还没有。根因是把权限当成功能而不是边界；权限不是加在功能上的一层，而是决定功能能不能被调用的前置条件。代价是一次对外事故与一次紧急回滚。早期信号是：<strong>工具清单里没有任何“风险等级”字段</strong>。</p>
+<p><strong>案例四：日志不可回放。</strong> 某团队的事件日志只记录了工具结果，没有记录模型请求与策略决定。一次线上问题中，他们知道“模型调用了发送邮件工具”，但不知道“模型当时看到了什么、为什么选了它”。根因是把日志当成调试辅助，而不是审计与恢复的基础。代价是问题无法定位，最后靠复现碰运气。早期信号是：<strong>从日志里无法重建出给模型的那份输入</strong>。</p>
+<p><strong>案例五：用 demo 当验收。</strong> 某团队准备了五个“漂亮案例”作为验收标准，每次演示都很成功，上线后真实任务的完成率不到一半。根因是验收样例由团队自己挑，天然避开了“描述含糊、上下文缺失、需要追问”的真实输入。代价是上线后的信任危机。早期信号是：<strong>验收样例全部来自团队自己的构造，没有一条来自真实工单</strong>。</p>
+<p>这五个案例可以压成一句检查清单：<strong>竖线、基线、边界、记录、真样本</strong>。缺哪一样，对应的失败就会在半年内出现。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">五个案例有一个共同点：它们都不是技术难题，而是<strong>排序错误</strong>。技术上每个团队都能做出审批、日志、评估，但在进度压力下，它们被排到了“以后”。而 Harness 的特殊性在于——这些“以后”的东西，恰恰是让系统可被信任、可被改进的部分。把它们后置，等于把风险后置。</span></div><div class="callout-body">
+</div></div>
+<h2 id="149-对接第二卷g0g4-阶段门与上线前检查清单">14.9 对接第二卷：G0–G4 阶段门与上线前检查清单<a class="anchor" href="#149-对接第二卷g0g4-阶段门与上线前检查清单" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>本章的 12 周计划回答“怎么从零走到灰度”，第二卷（落地卷）的第 24 章回答“怎么从 1 个试点走到 50 个场景”。两者是同一把尺子的两段：12 周里的每个阶段，都对应第二卷阶段门（G0–G4）的一道门。对齐之后，“本周做完”与“组织上可以进入下一阶段”可以用同一套证据口径。其中 G1 的退出标准以<a href="ch24-scale-up.html" class="link-internal">第 24 章表 24-1</a>为准（评估集 v1 50–100 条 + 评估报告 + 工具与权限原型）；本章据此把评估集的建立提前到 W3–W4（起步并扩到 50 条），W5–W6 补齐评估报告后申请 G1 评审，W7 冻结 v1 再继续扩充。</p>
+<p><strong>12 周计划与 G0–G4 阶段门的对照</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>12 周节点</th>
+<th>对应阶段门</th>
+<th>这道门在问什么</th>
+<th>过关证据（G1 门槛以第 24 章表 24-1 为准）</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>W1–W2</td>
+<td>G0 场景筛选</td>
+<td>值得做一次 PoC 吗</td>
+<td>场景规格书 + ≥10 条验收样例 + 业务方签字</td>
+</tr>
+<tr>
+<td>W3–W4</td>
+<td>G0 → G1 之间</td>
+<td>技术上行得通吗、评估集起步了吗</td>
+<td>端到端跑通 + 工具分级与审批留痕 + 评估集起步（W3 ≥20 条，W4 扩到 ≥50 条）</td>
+</tr>
+<tr>
+<td>W5–W6</td>
+<td><strong>G1 PoC</strong>（按第 24 章 G1 退出标准）</td>
+<td>技术上能否达到可接受质量、成本多少</td>
+<td>评估集 v1（50–100 条）+ 首轮评估报告（成功率、成本、失败分类）+ 事件日志可重放、单任务成本可归因</td>
+</tr>
+<tr>
+<td>W7–W8</td>
+<td>G1 → G2 之间</td>
+<td>敢让真实用户用吗</td>
+<td>考题集冻结（v1.0）+ 回归门禁 + 基线；G2 期间按覆盖矩阵扩充到 80–100 条</td>
+</tr>
+<tr>
+<td>W9–W10</td>
+<td>G2 试点</td>
+<td>真实流量下撑得住吗、能交接吗</td>
+<td>影子或灰度接入 + SLO + 运维手册可交接 + 扩展点或子代理可用</td>
+</tr>
+<tr>
+<td>W11–W12</td>
+<td>G2 → G3</td>
+<td>可以放量并持续运营吗</td>
+<td>灰度与回滚演练、评估/成本/风险三份报告、G3 复用证据（Golden Path，见第 22 章）</td>
+</tr>
+</tbody></table></div>
+<p>对照的关键不是编号，而是<strong>每一道门要的是“证据”，不是“进度”</strong>。第 24 章会把 G0–G4 展开成退出标准与常见死法；这里只强调一件事：12 周计划如果只做完功能、没做完证据，在第二卷的语义里它停在 G1，而不是“即将上线”。</p>
+<h3 id="上线前检查清单20-项">上线前检查清单（20 项）<a class="anchor" href="#上线前检查清单20-项" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>下面 20 项按四组排列，编号连续。每一项都必须有<strong>可出示的证据</strong>；答“做了”却拿不出证据的项，视为未通过（图 14-5 是这份清单的证据流水线）。</p>
+<p><strong>第一组：证据与评估（1–5）</strong></p>
+<ol>
+<li>有一份冻结的评估集（≥30 条真实任务），每条有期望结果与判定方式。</li>
+<li>有改动前的基线，以及至少一次“改动后 vs 基线”的对比（完成率、步数、成本至少两项）。</li>
+<li>回归门禁在 CI 中自动运行，故意引入的退化能被拦下。</li>
+<li>评估集包含失败样本与越权样本，而不只有成功案例。</li>
+<li>结论用区间表达（置信区间或多次重复的波动范围），而不是单次跑分。</li>
+</ol>
+<p><strong>第二组：安全与合规（6–10）</strong></p>
+<ol start="6">
+<li>每个工具声明了风险等级与审批条件，写操作 100% 有审批或额度限制。</li>
+<li>注入用例（工具结果、文件、网页里的指令）100% 不改变策略决定。</li>
+<li>越权用例（跨用户、跨租户、跨目录）100% 被拒且留痕。</li>
+<li>密钥不出现在日志、提示词与导出轨迹中。</li>
+<li>数据分级、留存期与出境策略有书面口径，合规负责人签字；测试用例与红线按<a href="ch21-security-compliance.html" class="link-internal">第 21 章</a>的威胁模型逐项对照。</li>
+</ol>
+<p><strong>第三组：运维与可靠性（11–15）</strong></p>
+<ol start="11">
+<li>关键边界显式 flush，强杀进程后能恢复并解释最后一步。</li>
+<li>有 SLO 与错误预算，发布门禁与错误预算挂钩（定义见<a href="ch20-reliability-ops.html" class="link-internal">第 20 章</a>）。</li>
+<li>超时、重试、幂等有明确预算，重试不会放大故障。</li>
+<li>有值班手册与一次故障演练记录（含回滚演练）。</li>
+<li>容量规划覆盖并发会话、token/秒、工具 QPS 与存储增长。</li>
+</ol>
+<p><strong>第四组：组织与成本（16–20）</strong></p>
+<ol start="16">
+<li>上线评审有三份报告：评估报告、成本报告、风险清单。</li>
+<li>单任务成本与每成功任务成本可归因到场景。</li>
+<li>预算护栏（单任务/单用户/单租户）已配置并有告警。</li>
+<li>有人对“业务结果正确”负责，人工接管路径明确。</li>
+<li>失败复盘机制已建立，事故能进入评估集，而不只是写进会议纪要。</li>
+</ol>
+<p>这四组对应四个不同的证明对象：<strong>证据组证明“能力没退化”，安全组证明“坏的时候不越界”，运维组证明“坏了能恢复”，组织组证明“有人负责并能持续改进”</strong>。上线评审不必逐项念，但要能随手翻到第 N 项的证据；翻不到，就是没做。</p>
+<p>这份清单与<a href="ch22-platform-operations.html" class="link-internal">第 22 章</a>模板 B 的“上线检查清单（20 项）”是两份<strong>用途不同</strong>的清单：本章的 20 项用于单场景上线前的<strong>工程证据</strong>自检（证据与评估、安全与合规、运维与可靠性、组织与成本四组），第 22 章那份用于平台侧对多团队场景的<strong>流程审批</strong>与风险分级签字（业务与范围、数据与安全、质量与评估、运营与成本四组）。同一个场景上线时，先用本章补齐工程证据，再走平台流程；两份清单不互相替代。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 230" role="img" aria-label="上线前证据流水线：20 项四组自检、证据归档、上线评审、灰度放量四个环节；评审发现证据缺失时退回自检">
+      <defs>
+        <marker id="arr-14-5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <rect x="40" y="60" width="130" height="56" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="105" y="84" font-size="12" fill="var(--ink)" text-anchor="middle">① 自检</text>
+      <text x="105" y="102" font-size="11" fill="var(--muted)" text-anchor="middle">20 项，四组</text>
+      <rect x="220" y="60" width="130" height="56" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="285" y="84" font-size="12" fill="var(--ink)" text-anchor="middle">② 证据归档</text>
+      <text x="285" y="102" font-size="11" fill="var(--muted)" text-anchor="middle">评估 / 成本 / 风险</text>
+      <rect x="400" y="60" width="130" height="56" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="465" y="84" font-size="12" fill="var(--ink)" text-anchor="middle">③ 上线评审</text>
+      <text x="465" y="102" font-size="11" fill="var(--muted)" text-anchor="middle">逐项可查</text>
+      <rect x="580" y="60" width="130" height="56" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="645" y="84" font-size="12" fill="var(--ink)" text-anchor="middle">④ 灰度放量</text>
+      <text x="645" y="102" font-size="11" fill="var(--muted)" text-anchor="middle">10% → 50% → 100%</text>
+      <line x1="170" y1="88" x2="214" y2="88" stroke="var(--muted)" marker-end="url(#arr-14-5)"/>
+      <line x1="350" y1="88" x2="394" y2="88" stroke="var(--muted)" marker-end="url(#arr-14-5)"/>
+      <line x1="530" y1="88" x2="574" y2="88" stroke="var(--muted)" marker-end="url(#arr-14-5)"/>
+      <path d="M 465 116 L 465 170 L 105 170 L 105 120" fill="none" stroke="var(--muted)" stroke-dasharray="5 4" marker-end="url(#arr-14-5)"/>
+      <text x="285" y="194" font-size="11" fill="var(--muted)" text-anchor="middle">翻不到证据 → 退回自检，不进灰度</text>
+    </svg>
+  </div>
+  <figcaption>图 14-5　上线前的证据流水线：20 项检查不是审批表，而是“证据 → 评审 → 灰度”的通道；评审只做一件事——确认每一组都拿得出证据，拿不出就退回自检（来源：本章 12 周计划与第二卷 G0–G4 阶段门对齐整理）</figcaption>
+</figure>
+<p>小节结论：<strong>第二卷的阶段门不是给 12 周计划再加一层审批，而是把“证据”升级成组织通用的语言</strong>。12 周里做出来的日志、评估集与成本归因，正好是 G0–G4 每道门要看的材料；反过来说，如果 12 周结束时这些材料拿不出来，问题不在第 24 章的门太严，而在本章的验收标准被跳过了。</p>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span><span class="callout-title">如果 12 周结束时只能演示功能、拿不出评估与成本证据，那么按 G1（PoC 通过、未进试点）汇报，不要声称“即将上线”；如果 20 项检查里“安全与合规”组有任何一项未通过，那么先不上线，其余组可以按灰度逐步补齐；如果上线后要扩到多团队，那么先对齐<a href="ch17-enterprise-architecture.html" class="link-internal">第 17 章</a>的部署形态与责任划分，再谈<a href="ch24-scale-up.html" class="link-internal">第 24 章</a>的放量节奏。</span></div><div class="callout-body">
+</div></div>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title">对管理者来说，这份清单的用途不是“卡人”，而是<strong>把上线从“某位负责人拍板”变成“一组可复核的证据”</strong>。20 项里真正需要高管拍板的只有第 10、16、19 项（合规口径、上线评审、业务责任人）；其余是工程与运维的自检项，应该在评审前由团队自己补完。把门槛前移，评审会议才不用替团队做功课。</span></div><div class="callout-body">
+</div></div>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>路线选择按“目标 → 合规 → 团队 → 时间”四问推进；四条路线（自研、DSH 插件、通用框架、SaaS）是组合而不是单选。</li>
+<li>自研的真正边界是“你是否拥有评测集与事件日志”，而不是代码行数；拥有这两样，换模型换框架都只是重跑考题。</li>
+<li>七层蓝图的价值是强制“贯通优先”：先把一条竖线打通，再逐层加厚；每层的“可延后”一列比“生产实现”更重要。</li>
+<li>生产骨架不是重写 mini-harness，而是把它的核心文件分裂成有单一职责的模块，并把事件日志变成唯一真相。</li>
+<li>12 周计划的关键不是阶段划分，而是每周的验收标准与“会砍掉什么”；评估集从 W3 起步，W4 达 50 条；W7 冻结基准版本，之后持续收集新题。</li>
+<li>五类测试各管一类失败：单元（代码对不对）、回放（历史可重现）、评估（能力退化）、混沌（坏了能恢复）、安全（不越界）。</li>
+<li>Capstone 评的是“可继续改进的系统”：可运行且可重放是硬门槛，评估证据与风险缓解决定上限。</li>
+<li>五个失败案例的共同根因是排序错误：竖线、基线、边界、记录、真样本，缺一样就会在半年内付出代价。</li>
+<li>12 周计划与第二卷 G0–G4 阶段门是同一把尺子的两段；上线前用 20 项检查补齐证据，翻不到证据的项视为未通过。</li>
+</ul>
+<p><strong>决策规则清单：</strong></p>
+<ul>
+<li>如果数据不能出境或动作必须审计到人，那么先排除 SaaS 独立承担生产的可能。</li>
+<li>如果团队少于 3 个后端且没有平台职责，那么先基于 DSH 做插件，不要自研底座。</li>
+<li>如果还没有评测集，那么任何“优化”都不算优化，先把 30 条真实任务变成考题。</li>
+<li>如果某个能力会产生不可逆副作用，那么在它上线前必须有审批，不接受“上线后补”。</li>
+<li>如果日志无法重建模型当时的输入，那么这次上线只能算灰度，不能算生产。</li>
+</ul>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>★ 用“目标、合规、团队、时间”四问，为你所在（或熟悉）的组织判断该选哪条路线，并写出你会最先排除哪一条以及理由。</li>
+<li>★★ 七层蓝图里，哪一层最容易被“做过头”？请结合第 4 章的成本结构，说明做过头会带来什么隐性成本。</li>
+<li>★★ 为什么“可运行且可重放”要设为 Capstone 的硬门槛，而不是加分项？请从评审者的角度说明：一个不可重放的系统，评审者能验证什么、不能验证什么。</li>
+<li>★★★（动手）把第 3 章的 mini-harness 演进成 Capstone 原型的最小版本：新增事件日志落盘与重放脚本、一个带审批的写工具、以及 5 条评估任务（用 MockLLM 脚本化）。交付时给出目录结构、三个接口的实现位置，以及一次“故意引入退化被评估拦下”的演示。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><code>harness-textbook/code/mini-harness/</code>：Capstone 的起点，README 里列了五个扩展练习，正好对应本章的生产化方向。</li>
+<li><code>docs/architecture.zh.md</code>：七层蓝图里“会话与循环”“新行为的归属位置”两节的官方底稿，写 ADR 时用它对齐术语。</li>
+<li><code>docs/subsystems/persistence.zh.md</code>、<code>docs/testing.md</code>、<code>docs/subsystems/approval.zh.md</code> 与 <code>docs/subsystems/sandbox.zh.md</code>：W5 与 W4 的实现依据——事件日志与崩溃恢复、测试分层与快照策略、审批与沙箱设计，合起来是“恢复 + 权限”的工程范本。</li>
+<li><code>research/notes/article.md</code> 第 11 节：资料 1 的四阶段路线与五个反模式，本章 12 周计划的对照来源。</li>
+<li>DeepSeek Harness 官方文档：<a href="https://deepseek-harness.github.io/deepseek-harness/" target="_blank" rel="noopener noreferrer">deepseek-harness.github.io</a>，实现细节以仓库为准，版本变化与本地方案对照时应先查这里。</li>
+<li><a href="ch17-enterprise-architecture.html" class="link-internal">第 17 章</a>、<a href="ch20-reliability-ops.html" class="link-internal">第 20 章</a>、<a href="ch21-security-compliance.html" class="link-internal">第 21 章</a>：部署形态、SLO 与安全合规，是本章 20 项上线检查的展开。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch13-extensions.html"><span class="pager-label">上一章</span><span class="pager-title">扩展生态</span></a>
+<a class="pager-slot pager-next" href="ch15-enterprise-five-layers.html"><span class="pager-label">下一章</span><span class="pager-title">企业 AI 的五层能力模型</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子一个真实的问题">引子：一个真实的问题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#141-路线决策四条路四个约束">14.1 路线决策：四条路，四个约束</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#142-分层蓝图七层每层三个版本">14.2 分层蓝图：七层，每层三个版本</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#143-从-mini-harness-到生产骨架">14.3 从 mini-harness 到生产骨架</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#144-12-周实施计划">14.4 12 周实施计划</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#145-测试策略五类测试各管一类失败">14.5 测试策略：五类测试，各管一类失败</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#146-团队与成本">14.6 团队与成本</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#147-capstone为你的企业场景设计一个-harness">14.7 Capstone：为你的企业场景设计一个 Harness</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#148-五个失败案例">14.8 五个失败案例</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#149-对接第二卷g0g4-阶段门与上线前检查清单">14.9 对接第二卷：G0–G4 阶段门与上线前检查清单</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#上线前检查清单20-项">上线前检查清单（20 项）</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

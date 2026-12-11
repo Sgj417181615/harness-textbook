@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 26 章 MelonAgentAutoLoop：让发布检查等人拍板，而不是让人守着终端 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 26 章 MelonAgentAutoLoop：让发布检查等人拍板，而不是让人守着终端 春芽课堂（虚构）周五要开新班。运营拿到两份材料：课程页写的是 299 元，审批单写的是 269 元。两者不一致很容易查出来，难的是下一步：负责定价的同事正在开会。此时最有价值的自动化不是猜一个价格，而是 停在差异处，把问题交给有决定权的人；等她回答，再带着原来的证据接着办 。如果一张通知发出去后没人知道谁答了、后续怎么办，流程只走了一半。 读完本章，你应能把一个经营例外拆成“事件—规则—轮次—决定—回执”，在隔离的 Mac 上验证完整问答，并判断这套中台值不值得进入业务试点。不会写代码也可以先读 26.1、26.2 和 26.5，拿案例表做一次桌面推演。 26.1 买到的是什么能力？ 本地目录叫 MelonAgentAutoLoop，上游项目名是 Agent Autoloop ，命令名为 agent-autoloop 。它是负责登记、派单、等回复的中台，不是模型，也不是一个新的聊天窗口。负责人、证据来源、谁能发布仍须企业定义。在经营材料固定、判断要等人、错过回复代价较高时值得试；只有一个定时计算、没有判断分支时，普通脚本和一条通知通常已经足够。 角色 在春芽课堂里做什么 不替谁负责 来源与规则 来源报告“课程草稿待检查”；可信规则指定由哪个 Agent、在哪个目录检查 来稿人不能通过备注改变执行地点、工具权限或收件人 中台与接单程序（worker） 中台记账排队；worker 领一批事件，调用已有的命令行 Agent，收它的最后一条消息 系统“收到任务”不等于课程已验收 Agent 与负责人 Agent 列两处价格，负责人选择“退回改稿”或“交定价负责人核实” 发现差异的人不获得改价权；同意核实也不等于授权上线 通道与业务系统 通道递送卡片；课程系统才是价格、发布状态的权威来源 卡片">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第六篇　项目决策：从一项工作到一组项目</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item is-current"><a href="24-melon-autoloop.html" aria-current="page"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 26 章</span>
+<span class="doc-part">第六篇　项目决策：从一项工作到一组项目</span>
+<span class="doc-reading">约 13 分钟 · 5,449 字</span></div>
+<div class="doc-body">
+<h1 id="第-26-章-melonagentautoloop让发布检查等人拍板而不是让人守着终端">第 26 章　MelonAgentAutoLoop：让发布检查等人拍板，而不是让人守着终端<a class="anchor" href="#第-26-章-melonagentautoloop让发布检查等人拍板而不是让人守着终端" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>春芽课堂（虚构）周五要开新班。运营拿到两份材料：课程页写的是 299 元，审批单写的是 269 元。两者不一致很容易查出来，难的是下一步：负责定价的同事正在开会。此时最有价值的自动化不是猜一个价格，而是<strong>停在差异处，把问题交给有决定权的人；等她回答，再带着原来的证据接着办</strong>。如果一张通知发出去后没人知道谁答了、后续怎么办，流程只走了一半。</p>
+<p>读完本章，你应能把一个经营例外拆成“事件—规则—轮次—决定—回执”，在隔离的 Mac 上验证完整问答，并判断这套中台值不值得进入业务试点。不会写代码也可以先读 26.1、26.2 和 26.5，拿案例表做一次桌面推演。</p>
+<h2 id="261-买到的是什么能力">26.1 买到的是什么能力？<a class="anchor" href="#261-买到的是什么能力" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>本地目录叫 MelonAgentAutoLoop，上游项目名是 <strong>Agent Autoloop</strong>，命令名为 <code>agent-autoloop</code>。它是负责登记、派单、等回复的中台，不是模型，也不是一个新的聊天窗口。负责人、证据来源、谁能发布仍须企业定义。在经营材料固定、判断要等人、错过回复代价较高时值得试；只有一个定时计算、没有判断分支时，普通脚本和一条通知通常已经足够。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>角色</th>
+<th>在春芽课堂里做什么</th>
+<th>不替谁负责</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>来源与规则</td>
+<td>来源报告“课程草稿待检查”；可信规则指定由哪个 Agent、在哪个目录检查</td>
+<td>来稿人不能通过备注改变执行地点、工具权限或收件人</td>
+</tr>
+<tr>
+<td>中台与接单程序（worker）</td>
+<td>中台记账排队；worker 领一批事件，调用已有的命令行 Agent，收它的最后一条消息</td>
+<td>系统“收到任务”不等于课程已验收</td>
+</tr>
+<tr>
+<td>Agent 与负责人</td>
+<td>Agent 列两处价格，负责人选择“退回改稿”或“交定价负责人核实”</td>
+<td>发现差异的人不获得改价权；同意核实也不等于授权上线</td>
+</tr>
+<tr>
+<td>通道与业务系统</td>
+<td>通道递送卡片；课程系统才是价格、发布状态的权威来源</td>
+<td>卡片关掉不能证明网页真的改了</td>
+</tr>
+</tbody></table></div>
+<p><strong>和 DeepSeek Harness 的位置关系。</strong> AutoLoop 管“什么时候叫人或叫 Agent”；DSH 可以是它叫来的一个执行器，而不是安装 AutoLoop 的前提。快照中的 <a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/plugins/dsh/agent.ts#L34-L80" target="_blank" rel="noopener noreferrer">DSH 适配器</a> 构造 <code>dsh headless --json</code>，逐轮传权限、禁止临时提权，续办时带实际会话 ID；它看最后的 <code>final</code>，并不把中途一个步骤结束当作交付。适配器的<a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/plugins/dsh/agent.ts#L85-L99" target="_blank" rel="noopener noreferrer">兼容性检查</a>检查命令帮助中是否有 <code>--approval-policy</code>，作者标注要求 0.2.2 或更新。仅有桌面应用不能证明后台 CLI 可用。本章可复现主线选用初始化器直接支持的 Codex；不是给 <code>init</code> 虚构一个 <code>--agent dsh</code> 选项。</p>
+<h2 id="262-跟一张卡走完一轮为什么轮次完成不等于事项完成">26.2 跟一张卡走完一轮：为什么“轮次完成”不等于“事项完成”<a class="anchor" href="#262-跟一张卡走完一轮为什么轮次完成不等于事项完成" aria-label="本节锚点" title="锚点">#</a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>节点</th>
+<th>输入与动作</th>
+<th>运营拿什么作证</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>① 登记</td>
+<td>收到合成事件 <code>lesson.review</code>，对象 <code>course-07</code>，业务修订号 <code>rev1</code>。同一来源重发同一事件 ID 只记一次</td>
+<td>来源、事件 ID 和版本；不要把姓名、合同放进编号</td>
+</tr>
+<tr>
+<td>② 取证</td>
+<td>规则选出检查员；在指定目录比对课程草稿 299 与审批单 269</td>
+<td>两份材料的版本和差额 30 元；不是 Agent 的置信分</td>
+</tr>
+<tr>
+<td>③ 决策门</td>
+<td>检查员找不到授权依据，最后一条回复带 <code>ask</code>，列出两个处置选项。本轮退出，事项仍在等人</td>
+<td>一张未回答的卡片。等待时不占该 Agent 的运行进程、不继续调用模型；中台仍须能运行</td>
+</tr>
+<tr>
+<td>④ 续办</td>
+<td>人选择“退回改稿”。回答成为新事件，worker 开下一轮，尽可能接回原会话；即使换会话也要依据回答和版本重新核对</td>
+<td>谁作了什么决定、何时接单；示例只写检查结论，不接发布接口</td>
+</tr>
+<tr>
+<td>⑤ 收尾</td>
+<td>回执写“已退回；未发布”。若还要核验新稿，可另约一次 <code>later</code>，或等新版本事件</td>
+<td>看轮次时间线和权威系统状态；没有新稿时不得写“价格已修正”</td>
+</tr>
+</tbody></table></div>
+<div data-decision-lab="melon">价格不一致时结束本轮并请求负责人决定；收到回答后另起一轮记录处置，不能自动发布。</div>
+<p><strong>这不是一个永不退出的模型进程。</strong> <a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/docs/protocol.md#L20-L38" target="_blank" rel="noopener noreferrer">协议</a>把“事项”与“一轮”分开：事项是持续跟进的对象，一轮是一次执行。多门课程同时送审时，规则可写 <code>parallel: 1</code> 并给事件填稳定的 <code>subject</code>，按对象分事项而组内仍串行；不写 <code>parallel</code> 时一条规则默认共用一个事项。不要为了“有记忆”给不同客户共用的规则开启 <code>resume: true</code>，前人的材料可能进入后人的会话。</p>
+<p>中台用 <a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/docs/protocol.md#L423-L433" target="_blank" rel="noopener noreferrer">SQLite 事务与事实日志</a> 一起记下判断和结果。相同轮次凭据重交相同回执可得到同样的确认，但这是<strong>中台内</strong>的去重，不保证外部系统只动作一次。群消息已经发出、送达回报却丢失，仍可能重发。业务上若分不清“没发布”还是“发布了但没回报”，先读业务系统的修订号和状态，不要再点一次发布。</p>
+<h2 id="263-mac-实训先让一个没有业务后果的问题走通">26.3 Mac 实训：先让一个没有业务后果的问题走通<a class="anchor" href="#263-mac-实训先让一个没有业务后果的问题走通" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>版本与证据。</strong> 本章按 2026-12-11 只读核对的 <a href="https://github.com/KKKKhazix/agent-autoloop/tree/196259b579e067ff507bc74a8458864c04b117a7" target="_blank" rel="noopener noreferrer">提交 196259b579e0</a> 编写。Git 描述是 <code>v1.12.1-2-g196259b</code>，即在本地最近的正式标签 v1.12.1 之后两次提交，<strong>不是正式版 v1.12.1，也不是 v1.12.2</strong>。版本号取自 Git，而非 npm 包版本。下列命令已与该提交的 <a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/cli/main.ts#L993-L1032" target="_blank" rel="noopener noreferrer">CLI 实现</a>、<a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/cli/main.ts#L383-L436" target="_blank" rel="noopener noreferrer">初始化和试跑</a>及<a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/INSTALL.md#L60-L92" target="_blank" rel="noopener noreferrer">作者验收说明</a>逐项核对；<strong>编写时未安装、未启动服务、未调用真实模型</strong>。以下都是供获准试点者运行的步骤和预期，不是本机实测结果。</p>
+<p><strong>开工条件。</strong> 一台能保持唤醒的 Mac、两个终端窗口、Git、PATH 中的 Node.js 24 或更新、本人已经授权并登录的 Codex CLI、可访问获准模型端点的网络及试跑额度。官方 macOS 安装路径另列 curl；本练习直接从固定源码运行，不执行远程安装脚本、不装 npm 依赖、不写启动服务。首次请用<strong>全新的普通测试系统账号</strong>，没有业务资料、发布凭据、生产 MCP 或共享群通道；测试桌面只对本人可见，或预先在系统里关闭桌面通知。不替别人登录，不复制日常账号的登录文件。不满足条件可只做纸上案例，不必降级权限保护。</p>
+<p><strong>A｜准备。</strong> 以下在测试账号的第一个终端逐段运行，从包含 <code>MelonAgentAutoLoop</code> 子目录的目录开始。<code>$HOME/melon-course-26</code> 必须不存在，遇到报错就停。克隆只读取原仓库，所用源码和产生的状态都在专属练习目录。不会改日常的 <code>~/.agent-autoloop</code>。</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">bash</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-bash"><span class="hljs-comment"># 在测试终端中运行；任一步失败不继续</span>
+<span class="hljs-built_in">set</span> -e
+<span class="hljs-built_in">umask</span> 077
+node --version
+git --version
+<span class="hljs-built_in">command</span> -v codex
+node -e <span class="hljs-string">&#x27;process.exit(Number(process.versions.node.split(&quot;.&quot;)[0]) &gt;= 24 ? 0 : 1)&#x27;</span>
+LAB=<span class="hljs-string">&quot;<span class="hljs-variable">$HOME</span>/melon-course-26&quot;</span>
+<span class="hljs-built_in">mkdir</span> <span class="hljs-string">&quot;<span class="hljs-variable">$LAB</span>&quot;</span>  <span class="hljs-comment"># 已存在即停，不复用已有实例</span>
+PIN=196259b579e067ff507bc74a8458864c04b117a7
+git <span class="hljs-built_in">clone</span> --no-local -- ./MelonAgentAutoLoop <span class="hljs-string">&quot;<span class="hljs-variable">$LAB</span>/src&quot;</span>
+git -C <span class="hljs-string">&quot;<span class="hljs-variable">$LAB</span>/src&quot;</span> checkout --detach <span class="hljs-string">&quot;<span class="hljs-variable">$PIN</span>&quot;</span>
+<span class="hljs-built_in">test</span> <span class="hljs-string">&quot;<span class="hljs-subst">$(git -C <span class="hljs-string">&quot;<span class="hljs-variable">$LAB</span>/src&quot;</span> rev-parse HEAD)</span>&quot;</span> = <span class="hljs-string">&quot;<span class="hljs-variable">$PIN</span>&quot;</span>
+<span class="hljs-built_in">export</span> AGENT_AUTOLOOP_HOME=<span class="hljs-string">&quot;<span class="hljs-variable">$LAB</span>/state&quot;</span>
+<span class="hljs-built_in">unset</span> AGENT_AUTOLOOP_RULES AGENT_AUTOLOOP_COMMIT AGENT_AUTOLOOP_RELEASE
+<span class="hljs-function"><span class="hljs-title">alo</span></span>() { node <span class="hljs-string">&quot;<span class="hljs-variable">$LAB</span>/src/bin/agent-autoloop.ts&quot;</span> <span class="hljs-string">&quot;<span class="hljs-variable">$@</span>&quot;</span>; }
+alo --version
+port=$(node -e <span class="hljs-string">&#x27;const s=require(&quot;node:net&quot;).createServer().listen(0,&quot;127.0.0.1&quot;,()=&gt;{console.log(s.address().port);s.close()})&#x27;</span>)
+alo init --agent codex --no-service --port <span class="hljs-string">&quot;<span class="hljs-variable">$port</span>&quot;</span></code></pre></div>
+<p>预期版本行含 <code>未发布</code> 与 <code>196259b579e0</code>。<code>init</code> 创建测试规则、回环监听配置和本机密钥，默认生成桌面通道；<code>--no-service</code> 意味着不装登录项，<strong>不是</strong>不写本地数据。若端口被别的进程抢占，停在启动环节，换空闲端口并在新的隔离目录重做，不改线上实例。</p>
+<p><strong>B｜收紧权限后启动。</strong> 初始化规则默认权限不是只读。以下只调整新建的试点规则，不读凭据；再验证“试一下”确实接 <code>try.start</code>。等出现 <code>listening on 127.0.0.1:…</code> 后保留此终端。</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">bash</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-bash">node -e <span class="hljs-string">&#x27;const fs=require(&quot;node:fs&quot;), p=process.env.AGENT_AUTOLOOP_HOME+&quot;/rules.json&quot;; const r=JSON.parse(fs.readFileSync(p,&quot;utf8&quot;)); r.agents.codex.access=&quot;read&quot;; fs.writeFileSync(p,JSON.stringify(r,null,2)+&quot;\n&quot;)&#x27;</span>
+alo check
+alo rules explain
+alo emit try.start --subject demo-01 --dry-run
+alo up</code></pre></div>
+<p><strong>C｜第二个终端：走完两轮。</strong> 使用同一个测试账号；下列 <code>alo</code> 函数总是指向固定的副本，而非 PATH 上另一个实例。<code>try</code> 真的调用模型并消耗额度。它内置“蓝色/绿色”而不是定价案例，用这个无业务后果的问题先验证接单、停等和续办。</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">bash</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-bash">LAB=<span class="hljs-string">&quot;<span class="hljs-variable">$HOME</span>/melon-course-26&quot;</span>
+<span class="hljs-built_in">export</span> AGENT_AUTOLOOP_HOME=<span class="hljs-string">&quot;<span class="hljs-variable">$LAB</span>/state&quot;</span>
+<span class="hljs-built_in">unset</span> AGENT_AUTOLOOP_RULES AGENT_AUTOLOOP_COMMIT AGENT_AUTOLOOP_RELEASE
+<span class="hljs-function"><span class="hljs-title">alo</span></span>() { node <span class="hljs-string">&quot;<span class="hljs-variable">$LAB</span>/src/bin/agent-autoloop.ts&quot;</span> <span class="hljs-string">&quot;<span class="hljs-variable">$@</span>&quot;</span>; }
+alo doctor
+alo try &lt;/dev/null
+alo status</code></pre></div>
+<p><code>doctor</code> 提示没有系统服务是本练习的设计，不要为了消掉提示启用常驻服务。若中台连不上或 CLI 未授权则不继续。<code>&lt;/dev/null</code> 使试跑以非交互方式在打印问题后退出；此时<strong>先读卡片</strong>。出现预期的颜色题且第二项确是绿色，才在第二个终端运行下面三步。编号从刚才的输出取，卡片号和轮次号不是同一个概念。</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">bash</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-bash"><span class="hljs-built_in">printf</span> <span class="hljs-string">&#x27;颜色卡片编号（只填数字）：&#x27;</span>; <span class="hljs-built_in">read</span> -r CARD
+alo answer <span class="hljs-string">&quot;<span class="hljs-variable">$CARD</span>&quot;</span> 2
+alo status
+alo runs <span class="hljs-string">&#x27;试一下&#x27;</span></code></pre></div>
+<p>给回答后的轮次一点时间，必要时再次 <code>alo status</code>。合格证据是：先看到等待选择，后看到“你选了绿色，试跑通过”；从 <code>runs</code> 抄下完成的轮次编号再看时间线。不要只截“中台在线”的图。</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">bash</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-bash"><span class="hljs-built_in">printf</span> <span class="hljs-string">&#x27;完成的轮次编号（只填数字）：&#x27;</span>; <span class="hljs-built_in">read</span> -r RUN
+alo why <span class="hljs-string">&quot;<span class="hljs-variable">$RUN</span>&quot;</span></code></pre></div>
+<p><strong>故障分流。</strong> <code>--dry-run</code> 没匹配：检查本地来源名和 <code>types</code>，不是换模型。<code>try</code> 已打印卡片但没有结论：看是否已回答、worker 是否在线，不重复发 <code>try</code>。若显示轮次结果未知或多次失败，先看该轮 <code>why</code>；不要把“不确定”改记为“没有做过”。颜色题过关只证明问答闭环，不能证明拥有浏览器、课程后台、财务数据或发布权。</p>
+<h2 id="264-把颜色题换成经营检查">26.4 把颜色题换成经营检查<a class="anchor" href="#264-把颜色题换成经营检查" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>一次小作业（只用合成资料）。</strong> 在练习目录新建独立的 <code>course-07</code> 文件夹，两份纯文本分别只写“草稿 rev1：299 元”和“定价单 rev1：269 元”。把下列对象加进<strong>试点规则</strong>的 <code>rules</code> 数组；保留原来的 <code>agents</code>、<code>sources</code> 和“试一下”规则。本机 <code>cwd</code> 使用测试账号的路径，<code>~</code> 指该接单账号的家目录。先在旁边编辑规则副本，用 <code>alo check 副本路径</code> 过检后再保存到生效位置，避免把编辑到一半的内容交给中台。</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">json</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-json"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;春芽发布检查&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;when&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;local&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;types&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;lesson.review&quot;</span><span class="hljs-punctuation">]</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;to&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;codex&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;cwd&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;~/melon-course-26/course-07&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;parallel&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;prompt&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;只核对本目录两份合成文本和本轮资料中的 answers。无回答且价格不一致时，报告两个数和版本，提交 ask，选项为退回改稿、交定价负责人核实。已有回答时照所选项写处置回执并明确未发布，不再发问。不修改文件，不联系任何人。&quot;</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">bash</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-bash">alo check
+alo rules explain
+alo emit lesson.review --subject course-07 --<span class="hljs-built_in">id</span> course-07-rev1 --dry-run
+alo emit lesson.review --subject course-07 --<span class="hljs-built_in">id</span> course-07-rev1
+alo status</code></pre></div>
+<p><strong>验收方法：</strong> 只有预演正确匹配“春芽发布检查”且确认真实派单已获准，才运行没有 <code>--dry-run</code> 的那行。待卡片出现，检查两个事实和选项；无证据时不替它圆场。负责人用 <code>alo answer</code> 加实际卡号和所选序号回答，按 26.3 的 <code>runs</code>、<code>why</code> 复查。通过的回执应说“发现 30 元差异，按选择退回；未发布”或如实记录另一个选项，而不是“已改成 269 元”。这是<strong>检查练习</strong>，一律不向真实系统写入。</p>
+<h2 id="265-数据放行和回滚谁愿意为第二周签字">26.5 数据、放行和回滚：谁愿意为第二周签字？<a class="anchor" href="#265-数据放行和回滚谁愿意为第二周签字" aria-label="本节锚点" title="锚点">#</a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>边界</th>
+<th>实际会留下或流出什么</th>
+<th>试点决定</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>测试机</td>
+<td>独立数据目录有规则、配置、SQLite 数据库、主密钥；worker 的轮次目录有上下文和标准输出／错误</td>
+<td>只留课程代号和两份合成资料。目录权限 <code>0700</code> 防的是其他账号，不能隔离同一账号的程序；<code>read</code> 也不等于“只能读这两个文件”</td>
+</tr>
+<tr>
+<td>模型与工具</td>
+<td>已登录的 CLI 可能向模型服务发送提示词及读过的材料，并在自己的位置留会话；回环监听只约束中台入站</td>
+<td>先确认提供商、保留期、账号权限和预算。不接生产浏览器、云盘、邮箱或任意命令插件。<code>askFirst</code> 是对模型的要求，不能当作强制授权</td>
+</tr>
+<tr>
+<td>人和通知</td>
+<td>卡片含 Agent 写的标题；可回答链接在有效期内由持有者使用。即便规则缩窄通道，接收身份仍须单独配置</td>
+<td>只在测试账号本人可见处读卡；不上群、不转发卡片链接，不在截图里展示链接或密钥</td>
+</tr>
+<tr>
+<td>备份与退出</td>
+<td><code>backup</code> 含数据库、主密钥、规则、配置及可能存在的 <code>secrets.env</code>；不是课程后台备份，也不是所有外部模型记录的备份</td>
+<td>只许责任人保管，不能放教材附件或同步到共享盘。课程结束按批准期限处理本地副本、备份及提供商侧记录</td>
+</tr>
+</tbody></table></div>
+<p><strong>Go / No-Go（课堂建议，不是项目宣称的成绩）。</strong> 负责人先备好 5 份价格一致、5 份价格冲突的合成样本，人工检查作为基线。每例记录：是否正确发现冲突、是否交给正确的人、等待时间、人工实际用时、用量是否完整、是否能追到回执。进入下一轮只读影子试点的最低门槛：5 个冲突全部停在审批前，10 个样本均可追溯，未经授权写入或外发为 0；再看相对人工基线是否真的省时。模型没有上报的成本记“未知”，不记 0。出现错发对象、泄密、擅自发布或无法停止时，不以平均准确率抵消，一票停止。</p>
+<p><strong>停止不是撤销。</strong> 在第二个终端用 <code>alo pause &#39;春芽发布检查&#39; --reason &#39;转人工复核&#39;</code> 拦下新触发；如仅运行颜色题，把规则名换成 <code>试一下</code>。看 <code>alo status</code>，有在跑的轮次就用 <code>alo stop 实际轮次号</code>，等状态确认停止。然后才在运行 <code>alo up</code> 的终端按 Ctrl-C。为什么不能直接关窗口？<a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/host/up.ts#L1-L13" target="_blank" rel="noopener noreferrer">宿主启动代码</a>说明 Agent 是独立运行的进程，中台停止不保证它立即停止。外部动作若真的发生了，数据恢复也不能撤销，须业务负责人逐项核对、补偿、通知。</p>
+<p><strong>恢复或退场。</strong> 若要练习回滚，<strong>在改规则前</strong>用 <code>alo backup &quot;$LAB/before-case&quot;</code> 留一份仅本人可读的基线。按上一步停轮并停中台后，在第二个终端运行 <code>alo restore &quot;$LAB/before-case&quot;</code>，核对是练习实例才交互确认；这将替换该实例的数据和密钥。再启动 <code>alo up</code>，到另一终端用 <code>alo check</code>、<code>alo status</code> 核对规则和状态。只暂停未恢复旧数据时可 <code>alo resume &#39;春芽发布检查&#39;</code>；恢复不自动补跑，确有必要才审查被跳过事件并有选择地安排处理，不盲目重放。源码运行法没有安装登录服务或 PATH 链接，退场不必卸载日常实例。停机后由责任人按保留期处理<strong>核对过绝对路径的测试目录</strong>。若走的是官方安装器，则 <a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/INSTALL.md#L102-L112" target="_blank" rel="noopener noreferrer">官方卸载说明</a>明确：<code>uninstall</code> 默认留数据，不是清除密钥和历史的承诺。</p>
+<h2 id="266-知识检查">26.6 知识检查<a class="anchor" href="#266-知识检查" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>卡片已经发出，Agent 第一轮状态是完成。能否把任务记作“已发布”？<strong>不能。</strong> 第一轮只完成核对并提交问题；处置须有负责人的回答，发布还需权威系统证据。</li>
+<li>一次试跑不消耗模型额度，因为程序装在 Mac 上。哪里错了？<strong>等待时不调用模型，产生问题和续办时会调用。</strong> 回环端口不是“全程离线”的保证。</li>
+<li>两条不同课程事件意外共享上下文，该先查什么？<strong>查规则是否按 <code>subject</code> 分事项及是否设了 <code>resume</code>，再查身份和资料范围。</strong> 不应靠在提示词里写“忘掉上一个客户”来隔离数据。</li>
+<li>负责人说“撤回试点”。先关 <code>up</code> 还是先停轮？<strong>先暂停派单、停止并核实在途轮次，再停中台。</strong> 已经发出的通知或生产变更须在外部系统另行处理。</li>
+</ol>
+<p><strong>课后交付：</strong> 交一张不含秘密的验收单，列明提交号、样本号、差额、负责岗位、处置、相关轮次、成本是否已知和 Go/No-Go 理由。不交数据库、卡片链接或原始业务日志。</p>
+<h3 id="可复核的材料">可复核的材料<a class="anchor" href="#可复核的材料" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/INSTALL.md#L32-L74" target="_blank" rel="noopener noreferrer">本地运行前提与锁定来源的安装差异</a>；<a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/package.json#L9-L18" target="_blank" rel="noopener noreferrer">命令入口与 Node 引擎约束</a>。官方安装器默认选择发布标签；本章固定另一个已核对的提交，不能用下载 <code>main</code> 后直接执行的方式代替。</li>
+<li><a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/cli/main.ts#L270-L289" target="_blank" rel="noopener noreferrer">颜色题初始规则与非交互等待</a>；<a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/cli/main.ts#L495-L548" target="_blank" rel="noopener noreferrer">试跑、回答后完成条件</a>；<a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/cli/main.ts#L781-L806" target="_blank" rel="noopener noreferrer">预演不连中台</a>。</li>
+<li><a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/docs/protocol.md#L120-L158" target="_blank" rel="noopener noreferrer">事件去重及轮次状态</a>；<a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/SECURITY.md#L9-L48" target="_blank" rel="noopener noreferrer">运行权限、令牌、备份边界</a>；<a href="https://github.com/KKKKhazix/agent-autoloop/blob/196259b579e067ff507bc74a8458864c04b117a7/plugins/codex/agent.ts#L75-L92" target="_blank" rel="noopener noreferrer">Codex 实际启动参数</a>。这些是设计与实现证据，不是生产验收报告。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch25-control-loops.html"><span class="pager-label">上一章</span><span class="pager-title">一节课上线以前</span></a>
+<a class="pager-slot pager-next" href="25-multica.html"><span class="pager-label">下一章</span><span class="pager-title">Multica</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#261-买到的是什么能力">26.1 买到的是什么能力？</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#262-跟一张卡走完一轮为什么轮次完成不等于事项完成">26.2 跟一张卡走完一轮：为什么“轮次完成”不等于“事项完成”</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#263-mac-实训先让一个没有业务后果的问题走通">26.3 Mac 实训：先让一个没有业务后果的问题走通</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#264-把颜色题换成经营检查">26.4 把颜色题换成经营检查</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#265-数据放行和回滚谁愿意为第二周签字">26.5 数据、放行和回滚：谁愿意为第二周签字？</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#266-知识检查">26.6 知识检查</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#可复核的材料">可复核的材料</a></li>
+  </ul>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

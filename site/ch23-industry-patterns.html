@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 23 章 行业落地模式 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 23 章 行业落地模式 设想一个同时服务医院和车企的项目组（教学构造）：两场评审的结论相反：病历摘要助手获批，条件是“医生签字前必须看到原文与指南来源”；同一套模型支撑的车企研发知识库被打回，理由是“图纸不得出园区、模型只能落在本区域”。分歧不在技术，而在行业约束有没有变成可执行配置：同一个循环、同一套工具，落在不同行业要做不同的判定。本章回答：医疗、汽车、金融、制造、客服、软件研发六个行业，各该改 Harness 的哪几处？ 本章学习目标 能用六个旋钮判断行业场景该定制什么、能复用平台什么。 能说清医疗的 PHI、临床人审与证据链如何落成架构，以及 HIPAA、FDA/MDR 的映射边界。 能区分汽车的车机、研发制造售后、自动驾驶三类场景，并解释为什么 ISO 26262 不等于 Agent 安全。 能按行业设计评估集与反指标，识别“解决率”“采纳率”的口径陷阱。 能用证据分级读公开案例，估出行业场景的 ROI 结构。 引子：一次模拟的跨行业评审 本节为构造案例，结构取自本章引用的公开材料与调研。 一家企业 AI 平台团队同期接到两个需求：医院要“病历摘要助手”，把门诊录音与检查结果整理成病程记录草稿，医生改完签字；工程部要“研发知识助手”，让工程师在 PLM 里查标准件参数与试验报告。技术清单几乎一样，评审会上问题完全不同。院方追问：摘要里的数字能不能点回原文、谁签的字、模型下周升级要不要重新验证；工程部追问：图纸会不会离开园区、全球数据存在哪、现场工程师能不能让助手直接改 PLC 参数。 团队最后做的事并不神秘：把六件事写成可判定配置——数据从哪来、工具能写什么、谁必须签字、评估集怎么定、部署在哪、变更怎么留证。在这个构造案例里，能直接挪用的代码不多，可复用的机制却很清楚：循环、工具流水线、事件日志几乎原样搬过去。六行业的差异不在模型，而在约束。 23.1 六个旋">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第五篇　落地：企业 Harness 实战</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item is-current"><a href="ch23-industry-patterns.html" aria-current="page"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 23 章</span>
+<span class="doc-part">第五篇　落地：企业 Harness 实战</span>
+<span class="doc-reading">约 42 分钟 · 17,635 字</span></div>
+<div class="doc-body">
+<h1 id="第-23-章-行业落地模式">第 23 章　行业落地模式<a class="anchor" href="#第-23-章-行业落地模式" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>设想一个同时服务医院和车企的项目组（教学构造）：两场评审的结论相反：病历摘要助手获批，条件是“医生签字前必须看到原文与指南来源”；同一套模型支撑的车企研发知识库被打回，理由是“图纸不得出园区、模型只能落在本区域”。分歧不在技术，而在行业约束有没有变成可执行配置：同一个循环、同一套工具，落在不同行业要做不同的判定。本章回答：医疗、汽车、金融、制造、客服、软件研发六个行业，各该改 Harness 的哪几处？</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能用六个旋钮判断行业场景该定制什么、能复用平台什么。</li>
+<li>能说清医疗的 PHI、临床人审与证据链如何落成架构，以及 HIPAA、FDA/MDR 的映射边界。</li>
+<li>能区分汽车的车机、研发制造售后、自动驾驶三类场景，并解释为什么 ISO 26262 不等于 Agent 安全。</li>
+<li>能按行业设计评估集与反指标，识别“解决率”“采纳率”的口径陷阱。</li>
+<li>能用证据分级读公开案例，估出行业场景的 ROI 结构。</li>
+</ul>
+<h2 id="引子一次模拟的跨行业评审">引子：一次模拟的跨行业评审<a class="anchor" href="#引子一次模拟的跨行业评审" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>本节为构造案例，结构取自本章引用的公开材料与调研。</p>
+<p>一家企业 AI 平台团队同期接到两个需求：医院要“病历摘要助手”，把门诊录音与检查结果整理成病程记录草稿，医生改完签字；工程部要“研发知识助手”，让工程师在 PLM 里查标准件参数与试验报告。技术清单几乎一样，评审会上问题完全不同。院方追问：摘要里的数字能不能点回原文、谁签的字、模型下周升级要不要重新验证；工程部追问：图纸会不会离开园区、全球数据存在哪、现场工程师能不能让助手直接改 PLC 参数。</p>
+<p>团队最后做的事并不神秘：把六件事写成可判定配置——数据从哪来、工具能写什么、谁必须签字、评估集怎么定、部署在哪、变更怎么留证。在这个构造案例里，能直接挪用的代码不多，可复用的机制却很清楚：循环、工具流水线、事件日志几乎原样搬过去。六行业的差异不在模型，而在约束。</p>
+<h2 id="231-六个旋钮行业差异不在模型在约束">23.1 六个旋钮：行业差异不在模型，在约束<a class="anchor" href="#231-六个旋钮行业差异不在模型在约束" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>循环、工具流水线、事件日志、沙箱、模型网关、审批闸门都是机制件（见<a href="ch15-enterprise-five-layers.html" class="link-internal">第 15 章</a>、<a href="ch17-enterprise-architecture.html" class="link-internal">第 17 章</a>），不因行业而改。</p>
+<p>真正变的是六个旋钮。<strong>数据源与口径</strong>：事实从哪来、以谁的版本为准。<strong>工具写权限</strong>：能改什么；判据是是否按“只读/草稿/提交/执行”四级分开。<strong>人审角色</strong>：谁签、签前看什么、拒绝后怎么退（见<a href="ch21-security-compliance.html" class="link-internal">第 21 章</a>）。<strong>评估集</strong>：什么算对、分母是什么。<strong>部署形态</strong>：SaaS、单租户 VPC、私有化、气隙（见<a href="ch17-enterprise-architecture.html" class="link-internal">第 17 章</a>）。<strong>证据与变更控制</strong>：留什么证据、模型升级算不算发版。</p>
+<p>前三个决定上线后能不能用，后三个决定能不能上线。图 23-1 把十步压成五段。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">1</span><strong>约束与场景</strong><small>失败代价多大？谁用、谁签</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">2</span><strong>工具与数据</strong><small>能写什么、写错怎么回滚</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">3</span><strong>合规与评估</strong><small>是不是器械/高风险？什么算对</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">4</span><strong>护栏与架构</strong><small>谁签字？数据落在哪</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">5</span><strong>案例与 ROI</strong><small>证据到哪一级？钱从哪省</small></div>
+    </div>
+  </div>
+  <figcaption>图 23-1　行业落地十问压成五步：前两步决定“能不能做”，中间两步决定“敢不敢上”，最后一步决定“值不值得投”（来源：本书对六行业案例与<a href="ch17-enterprise-architecture.html" class="link-internal">第 17 章</a>、<a href="ch18-evaluation-engineering.html" class="link-internal">第 18 章</a>、<a href="ch21-security-compliance.html" class="link-internal">第 21 章</a>框架的归纳）</figcaption>
+</figure>
+<p><strong>表 23-1　六行业里哪些机制可复用、哪些必须定制</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>层次</th>
+<th>可复用（平台默认）</th>
+<th>必须定制（行业交付物）</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>机制</td>
+<td>循环、事件日志、工具流水线、沙箱、审批闸门、模型网关</td>
+<td>只在“执行”级工具上增加双人复核与回滚</td>
+</tr>
+<tr>
+<td>知识</td>
+<td>检索框架、引用渲染、权限过滤、评测回流</td>
+<td>数据模型、术语与口径、来源可信度、时效判定</td>
+</tr>
+<tr>
+<td>工具</td>
+<td>MCP/HTTP 适配、schema 校验、重试与超时</td>
+<td>写权限分级、金额/参数限额、幂等键、业务回滚</td>
+</tr>
+<tr>
+<td>评估</td>
+<td>指标计算、回归门禁、judge 校准、报告模板</td>
+<td>评估集与金标准、切片、反指标、验收阈值</td>
+</tr>
+<tr>
+<td>治理</td>
+<td>审计格式、留存策略、配额、showback</td>
+<td>人审角色、签署证据、法规映射、变更通知对象</td>
+</tr>
+</tbody></table></div>
+<p>结论：行业化的成本主要不在写代码，而在把隐性规则写成显性判定。</p>
+<h2 id="232-六行业能力矩阵定制强度一眼看清">23.2 六行业能力矩阵：定制强度一眼看清<a class="anchor" href="#232-六行业能力矩阵定制强度一眼看清" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>图 23-2 把六行业排在一起：● 必须为行业重写，◐ 改配置，○ 平台默认可用；矩阵不评分，只告诉你哪一列会卡住上线。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 780 400" role="img" aria-label="六行业能力矩阵：行为医疗、汽车、金融、制造、客服、软件研发，列为数据源与口径、工具写权限、人审角色、评估集、部署形态、证据与变更控制，用实心圆、半圆、空心圆表示必须定制、改配置、可复用">
+      <text x="16" y="26" font-size="12" fill="var(--muted)">列 = 六个旋钮；● 必须定制　◐ 改配置　○ 可直接复用</text>
+      <text x="300" y="60" font-size="11" fill="var(--ink)" text-anchor="middle">数据源/口径</text>
+      <text x="382" y="60" font-size="11" fill="var(--ink)" text-anchor="middle">写权限</text>
+      <text x="456" y="60" font-size="11" fill="var(--ink)" text-anchor="middle">人审</text>
+      <text x="524" y="60" font-size="11" fill="var(--ink)" text-anchor="middle">评估集</text>
+      <text x="598" y="60" font-size="11" fill="var(--ink)" text-anchor="middle">部署</text>
+      <text x="690" y="60" font-size="11" fill="var(--ink)" text-anchor="middle">证据/变更</text>
+      <line x1="16" y1="72" x2="764" y2="72" stroke="var(--line)"/>
+      <text x="16" y="102" font-size="12" fill="var(--ink)">医疗</text>
+      <text x="300" y="102" font-size="14" fill="var(--accent)" text-anchor="middle">●</text><text x="382" y="102" font-size="14" fill="var(--accent)" text-anchor="middle">●</text><text x="456" y="102" font-size="14" fill="var(--accent)" text-anchor="middle">●</text><text x="524" y="102" font-size="14" fill="var(--accent)" text-anchor="middle">●</text><text x="598" y="102" font-size="14" fill="var(--accent)" text-anchor="middle">●</text><text x="690" y="102" font-size="14" fill="var(--accent)" text-anchor="middle">●</text>
+      <text x="16" y="146" font-size="12" fill="var(--ink)">汽车</text>
+      <text x="300" y="146" font-size="14" fill="var(--accent-2)" text-anchor="middle">◐</text><text x="382" y="146" font-size="14" fill="var(--accent)" text-anchor="middle">●</text><text x="456" y="146" font-size="14" fill="var(--accent)" text-anchor="middle">●</text><text x="524" y="146" font-size="14" fill="var(--accent)" text-anchor="middle">●</text><text x="598" y="146" font-size="14" fill="var(--accent)" text-anchor="middle">●</text><text x="690" y="146" font-size="14" fill="var(--accent)" text-anchor="middle">●</text>
+      <text x="16" y="190" font-size="12" fill="var(--ink)">金融</text>
+      <text x="300" y="190" font-size="14" fill="var(--muted)" text-anchor="middle">○</text><text x="382" y="190" font-size="14" fill="var(--accent)" text-anchor="middle">●</text><text x="456" y="190" font-size="14" fill="var(--accent)" text-anchor="middle">●</text><text x="524" y="190" font-size="14" fill="var(--accent-2)" text-anchor="middle">◐</text><text x="598" y="190" font-size="14" fill="var(--accent-2)" text-anchor="middle">◐</text><text x="690" y="190" font-size="14" fill="var(--accent)" text-anchor="middle">●</text>
+      <text x="16" y="234" font-size="12" fill="var(--ink)">制造</text>
+      <text x="300" y="234" font-size="14" fill="var(--accent)" text-anchor="middle">●</text><text x="382" y="234" font-size="14" fill="var(--accent)" text-anchor="middle">●</text><text x="456" y="234" font-size="14" fill="var(--accent)" text-anchor="middle">●</text><text x="524" y="234" font-size="14" fill="var(--accent-2)" text-anchor="middle">◐</text><text x="598" y="234" font-size="14" fill="var(--accent)" text-anchor="middle">●</text><text x="690" y="234" font-size="14" fill="var(--accent)" text-anchor="middle">●</text>
+      <text x="16" y="278" font-size="12" fill="var(--ink)">客服</text>
+      <text x="300" y="278" font-size="14" fill="var(--muted)" text-anchor="middle">○</text><text x="382" y="278" font-size="14" fill="var(--accent)" text-anchor="middle">●</text><text x="456" y="278" font-size="14" fill="var(--accent-2)" text-anchor="middle">◐</text><text x="524" y="278" font-size="14" fill="var(--accent)" text-anchor="middle">●</text><text x="598" y="278" font-size="14" fill="var(--muted)" text-anchor="middle">○</text><text x="690" y="278" font-size="14" fill="var(--accent-2)" text-anchor="middle">◐</text>
+      <text x="16" y="322" font-size="12" fill="var(--ink)">软件研发</text>
+      <text x="300" y="322" font-size="14" fill="var(--accent-2)" text-anchor="middle">◐</text><text x="382" y="322" font-size="14" fill="var(--accent-2)" text-anchor="middle">◐</text><text x="456" y="322" font-size="14" fill="var(--accent-2)" text-anchor="middle">◐</text><text x="524" y="322" font-size="14" fill="var(--accent-2)" text-anchor="middle">◐</text><text x="598" y="322" font-size="14" fill="var(--muted)" text-anchor="middle">○</text><text x="690" y="322" font-size="14" fill="var(--accent-2)" text-anchor="middle">◐</text>
+      <line x1="16" y1="340" x2="764" y2="340" stroke="var(--line)"/>
+      <text x="16" y="366" font-size="11" fill="var(--muted)">越往下越接近可复制平台资产；越往上，写权限、人审与证据三列越硬</text>
+      <text x="16" y="386" font-size="11" fill="var(--muted)">依据：六行业公开案例与法规映射，分级为本书判断，不是行业统计</text>
+    </svg>
+  </div>
+  <figcaption>图 23-2　六行业能力矩阵：写权限、人审、证据三列几乎全是实心圆——行业化交付物是判定规则与证据链，不是行业词表（来源：本书整理，案例如 23.3–23.8）</figcaption>
+</figure>
+<h2 id="233-医疗把可追溯做成架构">23.3 医疗：把“可追溯”做成架构<a class="anchor" href="#233-医疗把可追溯做成架构" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>医疗有两条硬边界。第一，病历是法律与计费文书：一个数字错了，可能影响诊疗、编码与理赔，责任要落到具体的人。第二，证据链先于智能：要的不是更聪明的答案，而是答案从哪来、谁审过、能不能复现。这决定了医疗 Harness 的主架构不是对话，而是“草稿—证据—审阅—签署—归档”的状态机。</p>
+<p><strong>业务约束</strong>：医生时间稀缺；EHR 生态封闭，集成靠 FHIR、HL7 v2、C-CDA；采购涉及信息科、临床与法务；合规证据就是上线条件。</p>
+<p><strong>典型场景</strong>（风险从低到高）：患者侧预约与随访；环境记录与病历摘要；支付方的事前授权；编码质控与收入周期。规律是越靠文书、越远离诊断越先落地。国内讯飞医疗走制度嵌入路径，厂商称覆盖 7 万多个基层机构（<a href="https://www.xunfeihealthcare.com/news/181/1095.html" target="_blank" rel="noopener noreferrer">https://www.xunfeihealthcare.com/news/181/1095.html</a> ，2026-11-25 访问）。</p>
+<p><strong>工具集与数据</strong>：读包括 EHR、检验检查、指南与编码规则；写包括病历草稿回写、预约、编码提交。工具按四级分：只读、草稿写回（需医生签）、提交（需复核）、执行（医疗不允许）；评测集必须去标识化，观测与审计日志分管道。</p>
+<p><strong>合规与安全</strong>（工程视角，不构成法律意见；截至 2026-11，需法务与临床安全负责人复核）：HIPAA 管 PHI 的使用与披露、最小必要与业务伙伴协议（BAA）；模型、转录、向量库、观测平台都要在 BAA 覆盖内，日志可能含 PHI，不能落到没有 BAA 的轨迹（Trace）平台。用于诊断治疗的软件可能构成 FDA SaMD；2024-12-04 的 PCCP 指南允许“事先约定变更”，但生成式“每次调用都可能不同”与器械“版本锁定”有张力，现实做法是把生成式限制在非器械的文档辅助层。EU MDR 要求 CE、临床评价与上市后监督，对应 IEC 62304 与 ISO 14971；ONC HTI-1 要求认证 EHR 的预测性决策支持给出来源属性；EU AI Act 按风险分级。</p>
+<div class="callout callout-source"><div class="callout-head"><span class="callout-tag">出处</span><span class="callout-title">法规只做工程映射。官方入口：HHS（<a href="https://www.hhs.gov/hipaa/index.html" target="_blank" rel="noopener noreferrer">https://www.hhs.gov/hipaa/index.html</a> ）、FDA SaMD（<a href="https://www.fda.gov/medical-devices/software-medical-device-samd/artificial-intelligence-enabled-medical-devices" target="_blank" rel="noopener noreferrer">https://www.fda.gov/medical-devices/software-medical-device-samd/artificial-intelligence-enabled-medical-devices</a> ）、EUR-Lex MDR（<a href="https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32017R0745" target="_blank" rel="noopener noreferrer">https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32017R0745</a> ）、EU AI Act（<a href="https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai" target="_blank" rel="noopener noreferrer">https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai</a> ），访问日期 2026-11-25；部分页面本轮抓取受阻，正式引用前需人工复核。三条结论：能不能上先看是不是器械或高风险；能不能持续看变更控制；能不能审计看证据链。</span></div><div class="callout-body">
+</div></div>
+<p><strong>评估集</strong>：结果级看病历事实一致性、字段完整率、编码字段级准确率、引用可回溯率；过程级看编辑距离、审阅时长、红旗漏报率（0 容忍）。反指标同时在场：只测写作时间，系统就会把工作推给审阅。</p>
+<p><strong>护栏与人审</strong>：人审是角色，不是弹窗。三级闸门写进运行时：没有证据片段与指南条款，不出草稿；命中胸痛、自杀风险等红旗，强制升级人工；签署前展示草稿与修改差异。</p>
+<p><strong>参考架构变体</strong>：图 23-3 与通用架构相比有五处不同：证据存储独立；模型网关受 BAA 约束；PHI 库与去标识评测库分开；审计与观测分管道；签署是独立服务。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer"><span class="arch-label"><span>接入与<br>临床工作流</span></span><div class="arch-items"><span>EHR 内嵌</span><span>医生工作站</span><span>患者门户</span></div></div>
+      <div class="arch-layer"><span class="arch-label">Harness 运行时</span><div class="arch-items"><span>循环</span><span>上下文</span><span>工具</span><span>审批闸门</span></div></div>
+      <div class="arch-layer arch-hl"><span class="arch-label">证据与签署</span><div class="arch-items"><span>原文片段</span><span>指南条款</span><span>编码规则</span><span>签署服务</span></div></div>
+      <div class="arch-layer"><span class="arch-label">知识与数据</span><div class="arch-items"><span>PHI 库</span><span>去标识评测集</span><span>术语服务</span></div></div>
+      <div class="arch-layer"><span class="arch-label">模型网关</span><div class="arch-items"><span>BAA 覆盖模型</span><span>区域驻留</span><span>版本冻结</span></div></div>
+      <div class="arch-layer"><span class="arch-label">审计与合规证据</span><div class="arch-items"><span>不可篡改日志</span><span>留存与销毁</span><span>变更记录</span></div></div>
+    </div>
+  </div>
+  <figcaption>图 23-3　医疗参考架构变体：证据层独立、模型网关受 BAA 约束、审计与观测分管道、签署是服务而非按钮（来源：本书据 HIPAA、EU MDR 与<a href="ch17-enterprise-architecture.html" class="link-internal">第 17 章</a>七平面整理）</figcaption>
+</figure>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title"><strong>Abridge / Geisinger / 环境记录 / 2026-05</strong></span></div><div class="callout-body"><p>厂商称 10 个月内推广到 1,000+ 名临床医生，2025 年 4—11 月采用率增长 187%，每 8 小时门诊减少约 45 分钟写病历时间，倦怠与“下班后工作”下降约 50%；Geisinger 规模为 3,000 名医生、每年 120 万次就诊。
+口径与局限：厂商自述，含客户高管引语，未独立验证；无对照组，未披露样本量。可借鉴的是推广方式：临床医生主导、允许选择性使用。
+来源：<a href="https://www.abridge.com/blog/geisinger-ambient-ai-adoption" target="_blank" rel="noopener noreferrer">https://www.abridge.com/blog/geisinger-ambient-ai-adoption</a> （2026-05-26，2026-11-25 访问）</p>
+</div></div>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title"><strong>Microsoft / Nuance DAX Copilot / 环境记录 / 2024-09</strong></span></div><div class="callout-body"><p>厂商称 400+ 家机构使用；Northwestern Medicine 医生在至少 50% 就诊中使用，平均每月多看 11.3 名患者，写病历时间减少 24%，“pajama time”减少 17%。
+口径与局限：厂商自述并引用客户数据，非随机非独立；未给样本量与对照；“每月多看 11.3 名患者”受排班与病例组合影响。可借鉴的是口径纪律：把装机基数（全球 60 万+ 医生）与活跃使用（400+ 机构）分开报。
+来源：<a href="https://blogs.microsoft.com/blog/2024/09/26/a-year-of-dax-copilot-healthcare-innovation-that-refocuses-on-the-clinician-patient-connection/" target="_blank" rel="noopener noreferrer">https://blogs.microsoft.com/blog/2024/09/26/a-year-of-dax-copilot-healthcare-innovation-that-refocuses-on-the-clinician-patient-connection/</a> （2024-09-26，2026-11-25 访问）</p>
+</div></div>
+<p>厂商案例说明规模化长什么样，同行评议说明效果到底多大。质量最高的证据是 NEJM AI 2025-11-26 在线的阶梯楔形随机试验：2 个州 66 名从业者、71,487 份病历（38% 由 AI 生成），写病历时间减少 0.36 小时/天（95% CI −0.55 至 −0.17），倦怠下降 0.44 分，编码质量未下降。JAMA Network Open 的单组研究（Stanford，162 名医生）则显示 20% 的回复用了 AI 草稿，但回复与写作时间没有变化——采用率高不等于省时间，工作从“写”转向“审”。</p>
+<p><strong>ROI 结构</strong>：三本账——医生时间当量、编码与授权件数、拒付与回款改善。CodaMetrix 称编码成本降 60%、拒付降 70%（厂商自述，2024-03-12；<a href="https://www.codametrix.com/resources/codametrix-announces-40m-series-b-financing" target="_blank" rel="noopener noreferrer">https://www.codametrix.com/resources/codametrix-announces-40m-series-b-financing</a> ，2026-11-25 访问）。保守算例：0.36 小时/天 × 250 天 ≈ 90 小时/医生/年，按 45 美元/小时（示意）≈ 4,000 美元/医生/年，尚未扣除审阅转移。</p>
+<p><strong>三个坑</strong>：一是把“省时间”当“提效”：20% 采纳率没换来时间下降，Cureus 2026-07 的综述（PMID 42465700）更直接：AI 倾向转移负担。二是让生成式进入器械边界却没有变更控制。三是 PHI 混进观测与评测管道，轨迹若无 BAA 就是外泄通道。</p>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：首席医疗信息官（A）｜PHI 数据流图、工具四级清单、人审状态机、BAA 清单、去标识评测集｜签署可追溯率 100%，证据回绑率 ≥ 98%，红旗漏报率 0。</p>
+<h2 id="234-汽车把安全边界画在架构图上">23.4 汽车：把“安全边界”画在架构图上<a class="anchor" href="#234-汽车把安全边界画在架构图上" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>汽车最容易犯的错，是把三类场景当成一类：车机助手是消费电子节奏，研发制造售后是 TISAX 与 OT 节奏，自动驾驶是型式批准节奏。三者有三套合规栈、三种数据边界、三类失败代价。</p>
+<p><strong>业务约束</strong>：车型与年款碎片化；全球车型要求区域驻留；供应链分层决定安全责任怎么切；停机成本决定审批粒度；车机面对弱网、离线与驾驶分心。</p>
+<p><strong>四个典型场景</strong>：研发 Copilot 嵌在 TIA Portal 里生成 PLC 代码，工程师审后下装；经销商售后用语音接听、预约排程，与 DMS 打通；车机助手知识问答走云端、车控留车端；产线质检由助手给建议、人决定动作。保修理赔未找到可核实案例。</p>
+<p><strong>工具集与数据</strong>：PLM/ALM、工程软件、DMS、车端 API 与 OTA、诊断接口、保修规则库、工单、仿真。数据分图纸与原型（TISAX）、车辆与位置（个人数据）、产线数据（OT）。写操作四类——改参数、下装代码、OTA、开工单——每类都要回滚与复核。</p>
+<p><strong>合规与安全</strong>（工程视角，不构成法律意见；截至 2026-11，需法务与功能安全负责人复核）：TISAX 管供应链信息安全评估，标签有效期 3 年；UNECE R155 要求网络安全管理体系（CSMS）与型式批准，R156 要求更新管理（SUMS）须可追溯、可回滚、可告知；ISO 26262 是功能安全，ISO/SAE 21434 管网络安全与 TARA，ISO/PAS 8800:2024 面向量产车辆的 AI 安全；GDPR 约束语音、位置与驾驶员画像；车机对话通常落在 EU AI Act 的有限风险加透明度义务。</p>
+<p>这里要说透：<strong>ISO 26262 不等于 Agent 安全</strong>。26262 假设可定义的失效模式与确定性验证；生成式输出不可穷举，提示词注入、工具越权、数据外泄都不属于 E/E 功能失效。处理只有两条：让 Agent 只做建议，或按 ISO/PAS 8800 与 21434 单独建安全案例。R156 最直接：模型、提示词、技能包更新等同软件更新，需版本、签名、灰度与回滚。</p>
+<p>IT/OT 隔离是办公网、DMZ、生产网三张网：模型调用若走公网必须在 DMZ 做代理与审计；检索与小模型放在产线侧，大模型放云侧或厂区私有云；车机把“车控”与“问答”分两条链路。图 23-4 并排三类场景的合规栈。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="cards cards-3">
+      <div class="card">
+        <span class="card-kicker">01</span>
+        <h4>车机助手</h4>
+        <p>增强既有语音；知识问答走云端，车控留车端；OTA 灰度、opt-in、区域化发布。</p>
+        <span class="card-tag">合规：透明度 + GDPR + 驻留 / 代价：体验与信任</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">02</span>
+        <h4>研发 · 制造 · 售后</h4>
+        <p>嵌进工程软件与 DMS；输出需工程师或服务顾问审阅；写操作双人复核与回滚。</p>
+        <span class="card-tag">合规：TISAX + OT 安全 + 数据产权 / 代价：停机与返工</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">03</span>
+        <h4>自动驾驶（L2+/L4）</h4>
+        <p>端到端模型栈 + 数据闭环 + 仿真；Agent 不承担安全功能，人工接管与降级必须保留。</p>
+        <span class="card-tag">合规：ISO 26262 + 21434 + 8800 + R155/R156 / 代价：人身安全</span>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 23-4　汽车三类场景的合规栈：同一个“汽车 AI”说法下三套约束、三种失败代价，混用会让车机需求走自动驾驶流程（来源：UNECE R155/R156、ISO 26262、ISO/SAE 21434、ISO/PAS 8800 公开摘要与本书整理，2026-11）</figcaption>
+</figure>
+<p><strong>评估集</strong>：车机看唤醒率、误触发、首字延迟 P95、离线降级；研发看编译通过率、采纳率、返工率；售后看预约转化、错约率；产线看漏检率、停机时间、一次修复率。反指标成对：研发采纳率配返工率，车机正确率配延迟。</p>
+<p><strong>护栏与人审</strong>：车控执行器隔离；工具白名单按域授权；OTA 与模型更新走灰度与回滚；区域路由保证数据不出境；下装代码与改参数强制双人复核。</p>
+<p><strong>参考架构变体</strong>：图 23-5 把汽车版架构压成六层，关键是三条边界——车端执行边界、TISAX 数据边界、OT/IT 网络边界。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer"><span class="arch-label">车端</span><div class="arch-items"><span>座舱 HPC</span><span>语音前端</span><span>车控域（隔离）</span><span>OTA 客户端</span></div></div>
+      <div class="arch-layer arch-hl"><span class="arch-label"><span>区域云<br>（数据驻留）</span></span><div class="arch-items"><span>模型路由</span><span>账号与订阅</span><span>区域日志</span><span>内容审计</span></div></div>
+      <div class="arch-layer"><span class="arch-label">研发网（TISAX）</span><div class="arch-items"><span>PLM / ALM</span><span>工程 IDE Copilot</span><span>代码与图纸</span></div></div>
+      <div class="arch-layer"><span class="arch-label">工厂 OT / DMZ</span><div class="arch-items"><span>MES / historian（只读）</span><span>现场平板</span><span>DMZ 代理</span></div></div>
+      <div class="arch-layer"><span class="arch-label">Harness 与工具网关</span><div class="arch-items"><span>循环</span><span>工具白名单</span><span>审批闸门</span><span>沙箱</span></div></div>
+      <div class="arch-layer"><span class="arch-label">治理与证据</span><div class="arch-items"><span>CSMS / SUMS</span><span>TARA</span><span>更新签名</span><span>审计留存</span></div></div>
+    </div>
+  </div>
+  <figcaption>图 23-5　汽车参考架构变体：车端执行、区域驻留、TISAX 研发网、OT/DMZ 四条边界先画，再谈用哪个模型；模型与提示词更新并入 SUMS（来源：本书据 UNECE R155/R156、TISAX 与<a href="ch17-enterprise-architecture.html" class="link-internal">第 17 章</a>七平面整理）</figcaption>
+</figure>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title"><strong>Siemens Industrial Copilot / thyssenkrupp、Schaeffler / 2024-10</strong></span></div><div class="callout-body"><p>厂商称 100+ 家欧洲与美国企业在用；一处稿件写 12,000+ 名工程师“已可使用”，另一处写 120,000 名 TIA Portal 工程师“有机会”用上。
+口径与局限：厂商自述含客户引语；“可触达”与“已开通”混在同批稿件里，说明数字必须拆开读。
+来源：<a href="https://press.siemens.com/global/en/pressrelease/siemens-and-microsoft-scale-industrial-ai" target="_blank" rel="noopener noreferrer">https://press.siemens.com/global/en/pressrelease/siemens-and-microsoft-scale-industrial-ai</a> （2024-10-24，访问日期 2026-11-25）</p>
+</div></div>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title"><strong>Mercedes-Benz / MBUX + ChatGPT / 2023-06</strong></span></div><div class="callout-body"><p>厂商称自 2023-06-16 起在美国以 OTA 向 90 万辆以上配备 MBUX 的车辆推送可选公测，opt-in 而非默认开启。
+口径与局限：厂商自述；“90 万辆”是覆盖车辆数不是使用人数，未公布使用率、延迟与离线降级。
+来源：<a href="https://media.mercedes-benz.be/fr/mercedes-benz-hisse-la-commande-vocale-embarquee-a-un-niveau-inedit-avec-chatgpt/" target="_blank" rel="noopener noreferrer">https://media.mercedes-benz.be/fr/mercedes-benz-hisse-la-commande-vocale-embarquee-a-un-niveau-inedit-avec-chatgpt/</a> （2023-06-16，访问日期 2026-11-25）</p>
+</div></div>
+<p>反面案例也来自汽车：Ford 因质量检测过度依赖 AI 返工、重招 350 名资深工程师，完整分析见 23.11。</p>
+<p><strong>ROI 结构</strong>：研发按“工程小时 × 工程师数”，售后按“预约量 × 单车产值”，产线按“停机分钟 × 产线价值”，车机最难归因——它影响品牌与订阅。</p>
+<p><strong>三个坑</strong>：一是把 ISO 26262 当 Agent 安全；二是一套 Harness 全球部署；三是用覆盖车辆数当采用指标。修复动作：Agent 只做建议层或单独建 AI 安全案例；网关按区域路由；同时报激活与周活。</p>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：整车电子电气架构负责人（A）｜三类场景清单与合规栈、数据驻留矩阵、TARA 与 SUMS 对照表、写操作回滚清单｜高风险场景 100% 有安全案例，模型更新 100% 走签名与灰度。</p>
+<h2 id="235-金融让采纳率经得起模型风险管理">23.5 金融：让“采纳率”经得起模型风险管理<a class="anchor" href="#235-金融让采纳率经得起模型风险管理" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>金融的验收标准不是“好不好用”，而是“能不能被审计、能不能被模型风险管理接受”。美联储 2026-04-17 的 SR 26-2 取代 2011 年的 SR 11-7，把模型清单、独立验证、持续监控、文档与变更记录写成监管语言——这四件事正好对应能力目录、评估门禁、观测与审计事件。</p>
+<p><strong>业务约束</strong>：员工不直接持模型密钥；写操作默认不是“能不能做”而是“谁批、批多少”；面向客户输出与内部助手是两个风险台阶；数据分级与出境评估在选型阶段完成。</p>
+<p><strong>典型场景</strong>：内部知识与文档助手几乎是大机构起点；客服与远程银行先把交易类做成确定性流程；合规审查与 KYC 规则密集但缺公开量化案例；投研与信贷受 EU AI Act 高风险约束。规律是先做低风险、对内、不直接产生法律承诺的任务。</p>
+<p><strong>工具集与数据</strong>：研究库、文档库、CRM、核心系统只读接口、工单、模型网关、DLP。写操作默认“禁止”或“双人审批”，金额、频次、白名单写进配置而不是提示词。</p>
+<p><strong>合规与安全</strong>（工程视角，不构成法律意见）：SR 26-2 映射到模型清单、独立验证、持续监控与变更记录；EU AI Act 对信贷等高风险场景的义务原定 2026-08-02，经 2026 年 AI Omnibus 政治协议，Annex III 敏感用途延至 2027-12-02、Annex I 产品内嵌延至 2028-08-02（截至 2026-11，需法务复核）；《生成式人工智能服务管理暂行办法》自 2023-08-15 施行。官方入口：SR 26-2（<a href="https://www.federalreserve.gov/supervisionreg/srletters/sr2602.htm" target="_blank" rel="noopener noreferrer">https://www.federalreserve.gov/supervisionreg/srletters/sr2602.htm</a> ）、EU AI Act（<a href="https://eur-lex.europa.eu/eli/reg/2024/1689/oj" target="_blank" rel="noopener noreferrer">https://eur-lex.europa.eu/eli/reg/2024/1689/oj</a> ），2026-11-25 访问。</p>
+<p><strong>评估集</strong>：结果级看答案正确率与引用可回溯率、拒答是否合理；轨迹级看越权拦截、单任务成本；过程级看接管率、审批命中率。反指标是采纳率与单任务成本。</p>
+<p><strong>护栏与人审</strong>：员工侧不接触密钥；只读优先；写操作双人审批并设金额上限；DLP 控制出口。金融的人审不是业务复核，而是模型风险与合规的签字人。</p>
+<p><strong>参考架构变体</strong>：与<a href="ch17-enterprise-architecture.html" class="link-internal">第 17 章</a>中型架构差别不大，核心是“平台型门户 + 场景 Agent”两段式。</p>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title"><strong>JPMorgan Chase / LLM Suite / 内部助手 / 2024-07</strong></span></div><div class="callout-body"><p>2024 年 7 月上线时约 6 万名员工获权，约 8 个月后约 20 万员工注册（占 30 万+ 员工约三分之二），据报道未下强制使用命令。
+口径与局限：第三方媒体依据内部备忘录与采访，属二次转引；“注册/获权”是累计口径不是月活，不能作为 ROI 证据。
+来源：<a href="https://www.cio.com/article/4208197/what-jpmorgan-does-differently-in-ai-and-how-any-company-can-apply-these-strategies.html" target="_blank" rel="noopener noreferrer">https://www.cio.com/article/4208197/what-jpmorgan-does-differently-in-ai-and-how-any-company-can-apply-these-strategies.html</a> （访问日期 2026-11-25）</p>
+</div></div>
+<p>另一组数字来自 Morgan Stanley：厂商联合案例页称 98% 以上的顾问团队活跃使用，接入约 10 万份研究报告，上线前建立评估体系并以结果决定放开范围（<a href="https://openai.com/index/morgan-stanley/" target="_blank" rel="noopener noreferrer">https://openai.com/index/morgan-stanley/</a> ，2026-11-25 访问）。注意分母是“顾问团队”而非人数。</p>
+<p><strong>ROI 结构</strong>：人力当量、风险损失避免、收入增量。DBS 披露 2024 年 AI 经济价值 S$7.5 亿、2025 年 S$10 亿（内部估算，不可跨机构比较；<a href="https://www.businesstimes.com.sg/companies-markets/dbs-unlocks-s1-billion-ai-value-2025" target="_blank" rel="noopener noreferrer">https://www.businesstimes.com.sg/companies-markets/dbs-unlocks-s1-billion-ai-value-2025</a> ，2026-11-25 访问）。</p>
+<p><strong>三个坑</strong>：一是把注册数、获权人数当价值证明；二是上线后才补模型清单与审计；三是忽略“面向客户”这个台阶——Commonwealth Bank 2025-08 撤回基于分流裁减 45 个岗位的决定。</p>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：模型风险管理负责人（A）｜模型清单与能力目录映射、评估与独立验证报告、审计事件清单、写操作限额表｜高风险模型 100% 有独立验证。</p>
+<h2 id="236-制造ot-的写权限是红线">23.6 制造：OT 的写权限是红线<a class="anchor" href="#236-制造ot-的写权限是红线" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>制造业第一课是分清三类“AI”：老一代机器学习与闭环优化、规则自动化、LLM Agent。混在一起宣传，会让管理层用“自动执行”的预期去要求一个只能给建议的系统。闭环优化在产线上跑了十几年，但被功能安全、操作规程与责任边界严格约束。</p>
+<p><strong>业务约束</strong>：办公网、DMZ、生产网三张网；停机成本以分钟计；一线交互要适配手套、噪声与弱网；知识资产往往归客户，合同要写清不得用于训练。</p>
+<p><strong>典型场景</strong>：工程 IDE 内的 Copilot 生成 PLC 代码，工程师审后下装；车间故障诊断把维修文档变成现场平板上的助手；过程工业助手读 historian 与告警、给建议，不直接下发控制指令。</p>
+<p><strong>工具集与数据</strong>：工程软件、historian/DCS（只读）、MES、EAM/CMMS、维修文档、边缘设备与平板。工具按“只读/建议/草稿/执行”四级分，执行级在 OT 里基本等于禁止。</p>
+<p><strong>合规与安全</strong>（工程视角，不构成法律意见）：功能安全与 OT 安全有各自标准族（如 IEC 61508、IEC 62443），落地须由对应团队确认；数据产权与训练边界写进合同；离线环境必须做“离线包 + 签名 + 回滚”。</p>
+<p><strong>评估集</strong>：停机时间与 MTTR、一次修复率、缺陷率与漏检率、工程返工率、离线可用性、一线采纳率。反指标是修复速度与复修率。</p>
+<p><strong>护栏与人审</strong>：建议与执行分离；执行级写操作双人复核、可回滚、全审计；离线包灰度发布；一线界面以“步骤引导 + 引用原文”为主。</p>
+<p><strong>参考架构变体</strong>：与汽车研发制造侧共用“边界先行”思路——OT 只读、DMZ 代理、厂区私有云跑模型；把差异写进<a href="ch17-enterprise-architecture.html" class="link-internal">第 17 章</a>的部署形态，不另画平台。</p>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title"><strong>Bosch / Shopfloor Agent / 产线诊断 / 2025</strong></span></div><div class="callout-body"><p>厂商称把历史故障记录、维修文档与设备手册变成可对话 Agent，装在现场平板上指导操作员排查；Bamberg 工厂先用，2025 年底起对外销售。
+口径与局限：厂商自述；德文故事页提到“每年约 85 万欧元节省”，但单位在抓取文本中不完整，本书不采用；SICK 试点的“最高十倍”为受访者表述。
+来源：<a href="https://www.bosch.com/stories/agentic-ai-manufacturing-production/" target="_blank" rel="noopener noreferrer">https://www.bosch.com/stories/agentic-ai-manufacturing-production/</a> （访问日期 2026-11-25）</p>
+</div></div>
+<p>对照案例是 GE Vernova 的燃烧闭环优化：厂商白皮书称客户 NOx 改善 10–17%、热耗改善约 0.5%（特定机组与工况；数字来自白皮书《Digital solutions for coal-fired plants》，<a href="https://www.gevernova.com/content/dam/gepower-steam/global/en_US/documents/future-of-energy-digital-for-coal-fired-plants-white-paper.pdf" target="_blank" rel="noopener noreferrer">https://www.gevernova.com/content/dam/gepower-steam/global/en_US/documents/future-of-energy-digital-for-coal-fired-plants-white-paper.pdf</a> ，白皮书未标日期、内容约 2016 年，早于生成式 AI；官方博客 <a href="https://www.gevernova.com/software/blog/ai-helps-power-energy-organizations" target="_blank" rel="noopener noreferrer">https://www.gevernova.com/software/blog/ai-helps-power-energy-organizations</a> 只称“显著降低”、未给新数字；均访问 2026-11-25）。它说明 OT 的自动执行早已存在，但一直被硬约束与人工兜底包围。</p>
+<p><strong>ROI 结构</strong>：停机分钟 × 产线价值、工程小时、能耗与物耗。最容易犯的错误是“借数字”：某平台在能耗分析上省了 12.97%，被写成“生成式助手省了 12.97%”。</p>
+<p><strong>三个坑</strong>：一是把 ML、闭环优化与 LLM Agent 混为一谈；二是 OT 写权限没有门禁；三是没有离线方案却承诺核心产线。</p>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：工厂数字化负责人（A）｜三网数据流图、工具四级清单、离线包与回滚方案、OT 写操作审批矩阵｜执行级写操作 100% 双人复核，离线可用性 ≥ 99%。</p>
+<h2 id="237-客服解决率是被定义的指标">23.7 客服：解决率是被定义的指标<a class="anchor" href="#237-客服解决率是被定义的指标" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>客服是公开数字最多、也最容易被误读的行业。同一套系统在“全部会话”“可自动化会话”“AI 参与会话”三个分母下，解决率能差二十个百分点；把“客户未回复”“转人工后解决”算作 AI 解决，又能抬高十几个点。采购的第一件事是把定义写死。</p>
+<p><strong>业务约束</strong>：坐席人力与排班是主要成本；写操作（退款、改地址）风险高但金额小、频次高；长尾工单情绪强；多语言上线快，但一致性靠分语言评估集。</p>
+<p><strong>典型场景</strong>：在线分流与答复；工单闭环（Agent 执行退款、改单，必要时转人工）；内部服务台每单节省分钟数最容易折算 ROI；语音客服公开数据明显少于文字客服。</p>
+<p><strong>工具集与数据</strong>：工单/CRM、订单与支付 API、知识库、坐席辅助、质检、排班。写操作按金额与频次限额，超限转人工；承诺类话术必须走模板或人工。</p>
+<p><strong>合规与安全</strong>（工程视角，不构成法律意见）：个人数据保护（如 GDPR）、消费者权益与行业话术规范；会话留存与脱敏；退款与改单留可审计记录。客服 Agent 的事故几乎都出在“有权执行但无权判断”的边界上。</p>
+<p><strong>评估集</strong>：解决率（写清分母与“已解决”定义）、错误解决率（公开数据几乎为零，必须自建）、转人工率、CSAT、一次解决率、质检覆盖率、写操作差错率。反指标是解决率与复访率。</p>
+<p><strong>护栏与人审</strong>：金额与频次限额、人工复核、承诺类话术黑名单、错约与重复预约专项评测、全量自动质检。Salesforce 的公开客户案例里，有服务商把质检覆盖率从 3% 提升到接近全覆盖（<a href="https://www.salesforce.com/services/customer-success-awards/" target="_blank" rel="noopener noreferrer">https://www.salesforce.com/services/customer-success-awards/</a> ，2026-11-25 访问）。</p>
+<p><strong>参考架构变体</strong>：SaaS 多租户 + 工具网关 + 质检回流即可，不必单独造平台；与<a href="ch22-platform-operations.html" class="link-internal">第 22 章</a>的能力目录共用资产。</p>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title"><strong>Intercom / Fin / 客服 Agent / 2024–2026</strong></span></div><div class="callout-body"><p>厂商页面称 Fin 平均解决率 76%、端到端最多可解决 65%，按“解决一次”约 0.99 美元计费；客户 Lightspeed 案例称在其工单量中解决 45–65%；第三方审计（竞品 Drag）指出厂商自己发布的案例多落在 42–50%。
+口径与局限：混合证据，且审计方是竞品，存在利益冲突；76% 的分母未公开。采购启示：把“已解决”定义、分母、抽检比例写进合同。
+来源：<a href="https://fin.ai/drlp/ai-customer-service" target="_blank" rel="noopener noreferrer">https://fin.ai/drlp/ai-customer-service</a> 、<a href="https://www.dragapp.com/blog/ai-support-agent-resolution-rates/" target="_blank" rel="noopener noreferrer">https://www.dragapp.com/blog/ai-support-agent-resolution-rates/</a> （2026，访问日期 2026-11-25）</p>
+</div></div>
+<p>另一个对照是 ServiceNow 的内部服务台：合作伙伴案例称 Bell Canada 每单节省 5–10 分钟、90% 坐席正面反馈，另一家全球保险公司案例称坐席生产力提升 22% 且生成式 AI 的 credit 消耗持平（实施伙伴案例，独立性有限，来源 <a href="https://ateko.com/en/case-studies/bell-canada-now-assist-for-csm/" target="_blank" rel="noopener noreferrer">https://ateko.com/en/case-studies/bell-canada-now-assist-for-csm/</a> ，访问日期 2026-11-25）。</p>
+<p><strong>ROI 结构</strong>：单工单成本 =（模型 + 工具 + 接管人力）/ 解决工单数。Klarna 的会话量折算与回撤弧线见 23.11。</p>
+<p><strong>三个坑</strong>：一是解决率定义被放宽，尤其按结果计费时；二是自动化率冲高伤满意度；三是写操作无分级。</p>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：客服运营负责人（A）｜解决率定义文档、写操作限额表、质检与抽检方案、升级路径｜解决率与错误解决率成对披露，写操作差错率 ≤ 0.5%。</p>
+<h2 id="238-软件研发沙箱-变更评审">23.8 软件研发：沙箱 + 变更评审<a class="anchor" href="#238-软件研发沙箱-变更评审" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>软件研发是“厂商自述比例最高”的行业：几乎所有生产力数字都来自厂商委托研究或企业内部数据。也正因如此，它最适合练“证据分级”。</p>
+<p><strong>业务约束</strong>：知识产权与许可证、供应链投毒、代码不得用于训练、评审负载随 Agent 产出上升。研发 Agent 的产出不是答案而是变更，验收标准天然是“编译通过 + 测试通过 + 人评审通过”。</p>
+<p><strong>典型场景</strong>：IDE 内补全与对话；异步编码 Agent，每个任务一个隔离 VM、产出 diff/PR 供人评审；大规模可验证的代码改造（版本升级、API 迁移），ROI 最硬；评审与测试补全缺公开数据。</p>
+<p><strong>工具集与数据</strong>：Git 与 PR、CI、一次性沙箱、测试框架、SAST、依赖与许可证扫描、SBOM、Issue 跟踪；凭证按任务临时签发、短时有效。</p>
+<p><strong>合规与安全</strong>（工程视角，不构成法律意见）：开源许可证（GPL/AGPL 等）审查、SBOM 更新、代码不用于训练的合同条款、审计留存。Agent 会自动引入依赖与代码片段，这是“提效工具”变成“供应链事故放大器”的主要路径。</p>
+<p><strong>评估集</strong>：任务成功率（SWE-bench 只测“补丁能否通过测试”）、PR 合并率、CI 通过率、评审返工率、逃逸缺陷率、每 PR 成本、开发者采纳率；团队层看 DORA 四项。反指标是生成比例与采纳率。</p>
+<p><strong>护栏与人审</strong>：一次性沙箱、PR 交付不直推主干、CI 门禁、凭证最小化。异步 Agent 改变了协作节奏：人从“结对写代码”变成“派单 + 评审”。</p>
+<p><strong>参考架构变体</strong>：与<a href="ch16-open-source-map.html" class="link-internal">第 16 章</a>的轻量/中型架构高度重合，差异只在沙箱与供应链门禁：每任务一环境、产出 diff、CI 四道闸。</p>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title"><strong>Amazon / Q Developer / 大规模 Java 升级 / 2024-08</strong></span></div><div class="callout-body"><p>高管在财报电话会披露：累计节省 4,500+ 开发者年、年化效率收益 2.6 亿美元，单个 Java 升级从约 50 天缩短到数小时，覆盖 1,000+ 开发者。
+口径与局限：厂商自述加第三方转述；“开发者年”是按人工基准折算的内部估算，方法未公开；节省的是内部成本不是现金。
+来源：<a href="https://aws.amazon.com/blogs/devops/amazon-q-developer-just-reached-a-260-million-dollar-milestone/" target="_blank" rel="noopener noreferrer">https://aws.amazon.com/blogs/devops/amazon-q-developer-just-reached-a-260-million-dollar-milestone/</a> （2024-08，访问日期 2026-11-25）</p>
+</div></div>
+<p>证据分级的最好教材是 Copilot 这条链：累计用户超 2,000 万（财报披露，第三方转述）；2023 年实验室随机试验（95 名开发者写一个 HTTP 服务器）称快 55%；DORA 2025 调查称 90% 在工作中使用 AI（+14pp），但个人感知与组织交付指标并不同步；JetBrains 2026 调查只有约 11% 开发者使用其 AI 助手。四个数字不能混引（来源：<a href="https://techcrunch.com/2025/07/30/github-copilot-crosses-20-million-all-time-users/" target="_blank" rel="noopener noreferrer">https://techcrunch.com/2025/07/30/github-copilot-crosses-20-million-all-time-users/</a> 、<a href="https://cloud.google.com/blog/products/ai-machine-learning/announcing-the-2025-dora-report" target="_blank" rel="noopener noreferrer">https://cloud.google.com/blog/products/ai-machine-learning/announcing-the-2025-dora-report</a> ，访问日期 2026-11-25）。</p>
+<p><strong>ROI 结构</strong>：可验证改造最硬（编译与测试就是验收标准）；新功能与设计最难证明；平台层看“每 PR 成本 + 合并吞吐 + 逃逸缺陷”。</p>
+<p><strong>三个坑</strong>：一是生产力数字跨级引用；二是省掉沙箱与供应链检查；三是把“生成比例”当“采纳率”，Google 内部 75% 新代码由 AI 生成（公司口径）指生成，评审删改了多少并未公开。</p>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：研发效能负责人（A）｜沙箱与凭证策略、CI 四道闸、许可证与 SBOM 检查、评审负载看板｜100% PR 经 CI 与人工评审，逃逸缺陷率与每 PR 成本季度可对账。</p>
+<h2 id="239-横向对照合规与评估集">23.9 横向对照：合规与评估集<a class="anchor" href="#239-横向对照合规与评估集" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>两张表截至 2026-11，属工程视角、不构成法律意见。</p>
+<p><strong>表 23-2　六行业合规对照：硬约束与必须留下的证据</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>行业</th>
+<th>主要法规/标准</th>
+<th>对 Harness 的硬约束</th>
+<th>必须留下的证据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>医疗</td>
+<td>HIPAA；FDA SaMD/PCCP；EU MDR；ONC HTI-1；EU AI Act</td>
+<td>PHI 最小化与 BAA 覆盖；器械边界与版本冻结；临床签署</td>
+<td>PHI 范围、检索来源、修改差异、签署人</td>
+</tr>
+<tr>
+<td>汽车</td>
+<td>TISAX；UNECE R155/R156；ISO 26262/21434/8800；GDPR</td>
+<td>供应链评估；CSMS/SUMS；Agent 不承担安全功能；区域驻留</td>
+<td>驻留证明、签名与回滚记录、TARA 项</td>
+</tr>
+<tr>
+<td>金融</td>
+<td>SR 26-2；EU AI Act（信贷高风险）；生成式 AI 服务管理办法</td>
+<td>模型清单、独立验证、持续监控、变更文档</td>
+<td>模型卡与验证报告、审批与审计事件</td>
+</tr>
+<tr>
+<td>制造</td>
+<td>功能安全与 OT 安全标准族（IEC 61508/62443）；数据产权合同</td>
+<td>建议与执行分离；OT 写权限双人复核与回滚</td>
+<td>写操作审批、回滚记录、离线包签名</td>
+</tr>
+<tr>
+<td>客服</td>
+<td>个人数据保护（GDPR 等）；消费者权益</td>
+<td>写操作限额与复核；承诺类话术拦截</td>
+<td>退款/改单记录、限额命中、质检样本</td>
+</tr>
+<tr>
+<td>软件研发</td>
+<td>开源许可证；SBOM；数据条款</td>
+<td>沙箱隔离；PR 不推主干；CI 门禁</td>
+<td>CI 与扫描结果、许可证清单、凭证记录</td>
+</tr>
+</tbody></table></div>
+<p><strong>表 23-3　六行业评估集：三层指标与一个反指标</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>行业</th>
+<th>结果级</th>
+<th>轨迹级</th>
+<th>过程级</th>
+<th>反指标</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>医疗</td>
+<td>病历事实一致性、编码准确率、引用可回溯</td>
+<td>检索命中、工具正确率、每次就诊成本</td>
+<td>编辑距离、审阅时长、红旗漏报</td>
+<td>审阅时间转移</td>
+</tr>
+<tr>
+<td>汽车</td>
+<td>编译通过率、预约转化、漏检率</td>
+<td>白名单命中、P95 延迟、下装回滚</td>
+<td>采纳率、错约率、一次修复率</td>
+<td>采纳率 vs 返工率</td>
+</tr>
+<tr>
+<td>金融</td>
+<td>答案正确率与引用、拒答合理性</td>
+<td>越权拦截、单任务成本</td>
+<td>接管率、审批命中率</td>
+<td>采纳率 vs 单任务成本</td>
+</tr>
+<tr>
+<td>制造</td>
+<td>一次修复率、缺陷与漏检率</td>
+<td>离线可用性、回滚耗时</td>
+<td>一线采纳率、返工率、停机时间</td>
+<td>修复速度 vs 复修率</td>
+</tr>
+<tr>
+<td>客服</td>
+<td>解决率（写清分母）、CSAT、错误解决率</td>
+<td>转人工率、单工单成本</td>
+<td>质检覆盖率、写操作差错率</td>
+<td>解决率 vs 复访率</td>
+</tr>
+<tr>
+<td>软件研发</td>
+<td>CI 通过率、PR 合并率、任务成功率</td>
+<td>每 PR 成本、评审轮次</td>
+<td>返工率、逃逸缺陷率、采纳率</td>
+<td>生成比例 vs 采纳率</td>
+</tr>
+</tbody></table></div>
+<p>读案例时先看证据等级，再看数字。图 23-6 按<a href="appendix-e-case-library.html" class="link-internal">附录 E</a> 表 E-1 的 A/B/C 三级口径分栏（A 最强、C 最弱，与附录 E 使用同一套字母）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="cards cards-3">
+      <div class="card">
+        <span class="card-kicker">A</span>
+        <h4>官方通报或同行评议</h4>
+        <p>NEJM AI 环境记录随机试验、JAMA 门户草稿、JAMIA 交叉试验、Cureus 倦怠综述；监管原文与年报类披露。</p>
+        <span class="card-tag">能证明“效应量级”，注意单中心偏差与资助方</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">B</span>
+        <h4>可信媒体 / 客户联合发布 / 独立调查</h4>
+        <p>Ford 返工、CBA 撤回裁员、Klarna 回撤、JPMorgan 披露、DBS 经济价值、Fin 42–50% 审计、Devin 20 任务 3 成功；DORA 2025、JetBrains AI Pulse、SWE-bench 等独立调查与基准。</p>
+        <span class="card-tag">能证明“事件发生”，注意转引层级</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">C</span>
+        <h4>厂商自述 / 二手转述</h4>
+        <p>Abridge、DAX、CodaMetrix、讯飞、Siemens、Mercedes、Bosch、Intercom、Amazon Q、Morgan Stanley 案例页、GE Vernova 白皮书。</p>
+        <span class="card-tag">能证明“规模化存在”，不能证明效果大小</span>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 23-6　案例证据等级墙：A 级是官方通报或同行评议（最强），C 级是厂商自述或二手转述（最弱），字母含义与<a href="appendix-e-case-library.html" class="link-internal">附录 E</a> 表 E-1 完全一致；把“规模叙事”与“效果量级”混用是最常见的误读（来源：本章 23.3–23.8 引用的公开案例与<a href="ch18-evaluation-engineering.html" class="link-internal">第 18 章</a>的证据分级框架）</figcaption>
+</figure>
+<h2 id="2310-把行业约束写成配置而不是文档">23.10 把行业约束写成配置，而不是文档<a class="anchor" href="#2310-把行业约束写成配置而不是文档" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>行业差异最后都要落到“运行时能不能判定”。下面是一份医疗行业的示意配置（字段设计来自本章归纳）。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="industry-profile.medical.yaml（示意：把行业约束写成配置）">industry-profile.medical.yaml（示意：把行业约束写成配置）</span><span class="code-lang">yaml</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-yaml"><span class="hljs-comment"># 示意：字段设计为本书归纳，不是 DSH 或任何产品的真实配置项</span>
+<span class="hljs-attr">industry:</span> <span class="hljs-string">medical</span>
+<span class="hljs-attr">data:</span>
+  <span class="hljs-attr">residency:</span> <span class="hljs-string">in-region</span>                 <span class="hljs-comment"># PHI 不出境</span>
+  <span class="hljs-attr">classification:</span> [<span class="hljs-string">phi</span>, <span class="hljs-string">deidentified</span>, <span class="hljs-string">aggregate</span>]
+  <span class="hljs-attr">vendors_requiring_baa:</span> [<span class="hljs-string">model-gateway</span>, <span class="hljs-string">asr</span>, <span class="hljs-string">vector-store</span>, <span class="hljs-string">trace-store</span>]
+<span class="hljs-attr">tools:</span>
+  <span class="hljs-attr">write_policy:</span>
+    <span class="hljs-attr">ehr_note_draft:</span> { <span class="hljs-attr">mode:</span> <span class="hljs-string">draft</span>,  <span class="hljs-attr">requires_signoff:</span> [<span class="hljs-string">clinician</span>] }
+    <span class="hljs-attr">coding_submit:</span>  { <span class="hljs-attr">mode:</span> <span class="hljs-string">commit</span>, <span class="hljs-attr">requires_signoff:</span> [<span class="hljs-string">coder</span>, <span class="hljs-string">auditor</span>] }   <span class="hljs-comment"># 双人</span>
+    <span class="hljs-string">patient_message:{</span> <span class="hljs-attr">mode:</span> <span class="hljs-string">draft,</span>  <span class="hljs-attr">requires_signoff:</span> [<span class="hljs-string">clinician</span>]<span class="hljs-string">,</span>
+                      <span class="hljs-attr">blocklist:</span> [<span class="hljs-string">diagnosis</span>, <span class="hljs-string">dosage</span>] <span class="hljs-string">}</span>
+  <span class="hljs-attr">allowlist:</span> [<span class="hljs-string">fhir.search</span>, <span class="hljs-string">guideline.search</span>, <span class="hljs-string">coding.suggest</span>]
+<span class="hljs-attr">review:</span>
+  <span class="hljs-attr">gates:</span>
+    <span class="hljs-bullet">-</span> <span class="hljs-attr">id:</span> <span class="hljs-string">evidence-bound</span>                 <span class="hljs-comment"># 无证据不出草稿</span>
+      <span class="hljs-attr">require:</span> [<span class="hljs-string">source_span</span>, <span class="hljs-string">guideline_id</span>]
+      <span class="hljs-attr">on_fail:</span> <span class="hljs-string">refuse</span>
+    <span class="hljs-bullet">-</span> <span class="hljs-attr">id:</span> <span class="hljs-string">red-flag</span>                       <span class="hljs-comment"># 红旗强制升级</span>
+      <span class="hljs-attr">triggers:</span> [<span class="hljs-string">chest_pain</span>, <span class="hljs-string">suicidal_ideation</span>]
+      <span class="hljs-attr">action:</span> <span class="hljs-string">escalate_human</span>
+<span class="hljs-attr">eval:</span>
+  <span class="hljs-attr">gate:</span> { <span class="hljs-attr">min_cases:</span> <span class="hljs-number">120</span>, <span class="hljs-attr">max_regression_pp:</span> <span class="hljs-number">2</span>,
+          <span class="hljs-attr">required_slices:</span> [<span class="hljs-string">specialty</span>, <span class="hljs-string">note_type</span>] }
+  <span class="hljs-attr">reverse_metrics:</span> [<span class="hljs-string">review_time_delta</span>, <span class="hljs-string">edit_distance</span>]
+<span class="hljs-attr">change_control:</span>
+  <span class="hljs-attr">model_upgrade:</span> <span class="hljs-string">frozen_without_notice</span>   <span class="hljs-comment"># 版本冻结 + 变更通知</span>
+  <span class="hljs-attr">prompt_change:</span> <span class="hljs-string">requires_eval_rerun</span>
+<span class="hljs-attr">audit:</span>
+  <span class="hljs-attr">retention_years:</span> <span class="hljs-number">6</span>
+  <span class="hljs-attr">separate_pipeline_from_trace:</span> <span class="hljs-literal">true</span>     <span class="hljs-comment"># 审计含 PHI，观测必须脱敏</span></code></pre></div>
+<p>这份配置的价值不在字段名，而在三件事被写成运行时判定：工具白名单、人审触发、证据绑定。模板能给你字段结构，给不了这三条的具体值（与<a href="ch17-enterprise-architecture.html" class="link-internal">第 17 章</a>、<a href="ch21-security-compliance.html" class="link-internal">第 21 章</a>直接对应）。</p>
+<h2 id="2311-失败模式四个被公开记录的反例">23.11 失败模式：四个被公开记录的反例<a class="anchor" href="#2311-失败模式四个被公开记录的反例" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>这一节只讲反例，因为反例才暴露“中间指标当最终指标”的共性。完整案例卡片（含来源、发布日期与证据分级）见<a href="appendix-e-case-library.html" class="link-internal">附录 E</a>。</p>
+<p><strong>Klarna：解决率冲高后的回撤。</strong> 2024-02-27 的厂商稿称 AI 助手首月 230 万次会话、相当于 700 名全职坐席。到 2026 年，公司承认自动化过度并重新引入人工，第三方复盘称 AI 当量约 850 名坐席（Forbes，2026-07-16，<a href="https://www.forbes.com/sites/bernardmarr/2026/07/16/how-klarnas-ai-agent-strategy-backfired-but-became-a-useful-lesson/" target="_blank" rel="noopener noreferrer">https://www.forbes.com/sites/bernardmarr/2026/07/16/how-klarnas-ai-agent-strategy-backfired-but-became-a-useful-lesson/</a> ，2026-11-25 访问）。教训：解决率不是最终指标。</p>
+<p><strong>Ford：把判断权交给自动化的代价。</strong> 2026-06，媒体报道 Ford 在质量检测上过度依赖 AI，返工后重招 350 名资深工程师（VTV 转述 TechCrunch，<a href="https://vtv.vn/ford-tuyen-lai-350-ky-su-ky-cuu-sau-han-che-cua-ai-100260629153259051.htm" target="_blank" rel="noopener noreferrer">https://vtv.vn/ford-tuyen-lai-350-ky-su-ky-cuu-sau-han-che-cua-ai-100260629153259051.htm</a> ；Bloomberg 2026-06-25，付费墙，2026-11-25 访问）。教训：高风险、可验证的环节适合“AI 筛查 + 人复核”。</p>
+<p><strong>Cognition Devin：基准与实测的差距。</strong> 发布时厂商称在 SWE-bench 上完整正确解决 13.86%；数月后第三方按 20 个真实任务测试只有 3 个成功（约 15%；<a href="https://www.tweaktown.com/news/102761/worlds-first-ai-software-engineer-fails-85-of-its-assigned-tasks/index.html" target="_blank" rel="noopener noreferrer">https://www.tweaktown.com/news/102761/worlds-first-ai-software-engineer-fails-85-of-its-assigned-tasks/index.html</a> ，2026-11-25 访问）。教训：基准只测“补丁能否通过测试”，不等于业务可用。</p>
+<p><strong>Commonwealth Bank：分流率不等于可减员。</strong> 2025-08，该行撤回基于机器人分流而裁减 45 个客服岗位的决定（<a href="https://www.bloomberg.com/news/articles/2025-08-21/commonwealth-bank-reverses-job-cuts-decision-over-ai-chatbots" target="_blank" rel="noopener noreferrer">https://www.bloomberg.com/news/articles/2025-08-21/commonwealth-bank-reverses-job-cuts-decision-over-ai-chatbots</a> ，2026-11-25 访问）。教训：分流率是过程指标，减员是组织动作。</p>
+<p>四个反例的共同结构：先用一个容易测量的中间指标证明成功，再用它做不可逆的组织或质量决策。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">四个反例都不是“模型不行”，而是“指标选错”。修复动作只有一条：把中间指标与最终指标配对，并规定中间指标不得单独用于组织决策。这条规则要写进<a href="ch24-scale-up.html" class="link-internal">第 24 章</a>的阶段门与<a href="ch22-platform-operations.html" class="link-internal">第 22 章</a>的上线检查清单。</span></div><div class="callout-body">
+</div></div>
+<h2 id="2312-管理者视角行业定制的钱该花在哪">23.12 管理者视角：行业定制的钱该花在哪<a class="anchor" href="#2312-管理者视角行业定制的钱该花在哪" aria-label="本节锚点" title="锚点">#</a></h2>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title"><strong>行业定制的预算，花在判定规则上，不要花在行业词表上</strong></span></div><div class="callout-body"><p>Harness 的循环、事件日志、沙箱、模型网关几乎原样复用（<a href="ch17-enterprise-architecture.html" class="link-internal">第 17 章</a>）；不能复用的是四样：数据模型与口径、工具写权限、人审判定、证据链。预算花在判定规则上，才会被审计与采购引用。
+报价与合同要问三件事：判定规则与抽检比例写没写死？厂商数字的“口径、样本、对照、测量者”给没给？模型更新能否版本冻结？</p>
+</div></div>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>行业差异不在模型，在六个旋钮；前三个决定上线后能不能用，后三个决定能不能上线。</li>
+<li>机制层几乎全部可复用，行业化的交付物是判定规则与证据链；写权限、人审、证据三列都要重写。</li>
+<li>医疗是“草稿—证据—审阅—签署—归档”的状态机；汽车要把三类场景分开，ISO 26262 不等于 Agent 安全。</li>
+<li>金融看模型风险管理；制造看 OT 写权限；客服看解决率定义；研发看沙箱与供应链。</li>
+<li>失败模式高度一致：把自动化率、分流率、基准分当成最终指标；修复动作是中间与最终指标配对。</li>
+</ul>
+<p><strong>决策规则清单</strong></p>
+<ul>
+<li>如果验收标准只有“准确率”而没有分母与切片 → 先定义再开发。</li>
+<li>如果工具写操作无法按四级分级 → 先不要接生产系统。</li>
+<li>如果人审只能证明“有人点过按钮” → 视为无人审。</li>
+<li>如果模型更新不能冻结或通知客户 → 医疗与汽车不要上线。</li>
+<li>如果供应商只给覆盖数量 → 要求补激活率、周活与任务完成率。</li>
+</ul>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>★ 用六个旋钮给“病历摘要”和“经销商预约”各写一页清单，并指出哪两个旋钮决定它们不能共用配置。</li>
+<li>★★ 某车企要求“全球一套 Harness、模型统一走总部网关”，给出三条架构约束与对应合规依据（工程视角，需法务复核）。</li>
+<li>★★★ 某客服厂商报价“每解决一次 0.99 美元”，自称解决率 76%。设计采购验收条款，至少四个可执行判定，并说明抽检方法。</li>
+<li>★★（动手）用 23.10 的配置结构为你的行业写一份 profile，并给出三条“无证据则拒绝”的运行时规则。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><a href="ch17-enterprise-architecture.html" class="link-internal">第 17 章</a>、<a href="ch21-security-compliance.html" class="link-internal">第 21 章</a>：部署形态与合规映射，本章两套架构变体是它们的行业特化。</li>
+<li><a href="ch18-evaluation-engineering.html" class="link-internal">第 18 章</a>：三层评估与证据分级，本章评估集按它的口径写分子分母。</li>
+<li><a href="ch15-enterprise-five-layers.html" class="link-internal">第 15 章</a>、<a href="ch16-open-source-map.html" class="link-internal">第 16 章</a>、<a href="ch22-platform-operations.html" class="link-internal">第 22 章</a>、<a href="ch24-scale-up.html" class="link-internal">第 24 章</a>：五层模型、开源选型、能力目录与阶段门，决定行业资产如何被复用。</li>
+<li>NEJM AI 环境记录随机试验（PMID 41625485）与 JAMA Network Open 门户草稿研究（PMID 38506805）：医疗最重要的两份第三方证据（2026-11-25 访问）。</li>
+<li>ENX TISAX（<a href="https://www.enx.com/tisax/" target="_blank" rel="noopener noreferrer">https://www.enx.com/tisax/</a> ）与 SR 26-2（<a href="https://www.federalreserve.gov/supervisionreg/srletters/sr2602.htm" target="_blank" rel="noopener noreferrer">https://www.federalreserve.gov/supervisionreg/srletters/sr2602.htm</a> ）：汽车与金融合规主线的官方入口（2026-11-25 访问）。</li>
+<li>DSH 官方文档 <code>docs/subsystems/approval.zh.md</code> 与 <code>docs/subsystems/sandbox.zh.md</code>：把“人审角色”与“写权限”落成机制的两篇。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch22-platform-operations.html"><span class="pager-label">上一章</span><span class="pager-title">平台化运营</span></a>
+<a class="pager-slot pager-next" href="ch24-scale-up.html"><span class="pager-label">下一章</span><span class="pager-title">从试点到规模化</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子一次模拟的跨行业评审">引子：一次模拟的跨行业评审</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#231-六个旋钮行业差异不在模型在约束">23.1 六个旋钮：行业差异不在模型，在约束</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#232-六行业能力矩阵定制强度一眼看清">23.2 六行业能力矩阵：定制强度一眼看清</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#233-医疗把可追溯做成架构">23.3 医疗：把“可追溯”做成架构</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#234-汽车把安全边界画在架构图上">23.4 汽车：把“安全边界”画在架构图上</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#235-金融让采纳率经得起模型风险管理">23.5 金融：让“采纳率”经得起模型风险管理</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#236-制造ot-的写权限是红线">23.6 制造：OT 的写权限是红线</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#237-客服解决率是被定义的指标">23.7 客服：解决率是被定义的指标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#238-软件研发沙箱-变更评审">23.8 软件研发：沙箱 + 变更评审</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#239-横向对照合规与评估集">23.9 横向对照：合规与评估集</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#2310-把行业约束写成配置而不是文档">23.10 把行业约束写成配置，而不是文档</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#2311-失败模式四个被公开记录的反例">23.11 失败模式：四个被公开记录的反例</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#2312-管理者视角行业定制的钱该花在哪">23.12 管理者视角：行业定制的钱该花在哪</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>
