@@ -1,0 +1,862 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 22 章 平台化运营 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 22 章 平台化运营 一家八千人的制造企业，从 2024 到 2026 年，二十个业务团队各自做了 Agent：模型 Key 一共 23 把，检索链路有三套，“合同审查”的提示词有五个版本在同时跑。上线平均要 11 周，其中 6 周在等架构与安全审批；每月模型账单 37 万元，没有一个业务部门认领。2026 年夏天一次提示词注入事故之后，安全部要求“所有 Agent 上线前由平台组签字”，平台组随即变成全公司唯一的审批人，排队一度到 9 周。技术没有变差，变差的是运营方式：没有人把“让第二个团队更快上线”当成一件产品来做。本章回答一个问题：怎么把 Agent 能力做成内部产品，让第 21 个团队两周上线，而不是重新踩一遍前 20 个团队的坑。 本章学习目标 能用三条判据区分“平台”与“项目”，并判断一个内部团队该不该变成平台团队。 能画出平台能力分层与 Golden Path（黄金路径），说出每一步的交付物、门禁与责任人。 能写出平台章程要点、能力目录条目字段、配额申请单字段与 20 项上线检查清单。 能在 CoE、联邦、混合三种组织模式之间做选择，并落成一张可执行的 RACI 表。 能用采用度指标、showback（成本回显）与单位成本趋势向管理层证明平台价值，而不是只报“完成了多少需求”。 引子：一个真实的问题 引子里这家企业是构造案例，数字用于说明结构性矛盾，不是真实企业统计；结构取自本章后面引用的公开资料与本书调研。 第 21 个团队要做一个“租赁合同摘要”Agent。他们的处境很典型：想接检索，发现公司有三套 RAG，不知道该用哪套、哪套有维护人；想调模型，被要求走平台组开 Key，而平台组的队列里排着 14 个需求；想上线，安全部给了一份三年前的“AI 应用检查表”，其中七项与 Agent 无关，真正相关的工具越权与数据外泄却没人问；上线三个月后出了错，复盘">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第五篇　落地：企业 Harness 实战</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item is-current"><a href="ch22-platform-operations.html" aria-current="page"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 22 章</span>
+<span class="doc-part">第五篇　落地：企业 Harness 实战</span>
+<span class="doc-reading">约 39 分钟 · 16,170 字</span></div>
+<div class="doc-body">
+<h1 id="第-22-章-平台化运营">第 22 章　平台化运营<a class="anchor" href="#第-22-章-平台化运营" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>一家八千人的制造企业，从 2024 到 2026 年，二十个业务团队各自做了 Agent：模型 Key 一共 23 把，检索链路有三套，“合同审查”的提示词有五个版本在同时跑。上线平均要 11 周，其中 6 周在等架构与安全审批；每月模型账单 37 万元，没有一个业务部门认领。2026 年夏天一次提示词注入事故之后，安全部要求“所有 Agent 上线前由平台组签字”，平台组随即变成全公司唯一的审批人，排队一度到 9 周。技术没有变差，变差的是运营方式：没有人把“让第二个团队更快上线”当成一件产品来做。本章回答一个问题：怎么把 Agent 能力做成内部产品，让第 21 个团队两周上线，而不是重新踩一遍前 20 个团队的坑。</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能用三条判据区分“平台”与“项目”，并判断一个内部团队该不该变成平台团队。</li>
+<li>能画出平台能力分层与 Golden Path（黄金路径），说出每一步的交付物、门禁与责任人。</li>
+<li>能写出平台章程要点、能力目录条目字段、配额申请单字段与 20 项上线检查清单。</li>
+<li>能在 CoE、联邦、混合三种组织模式之间做选择，并落成一张可执行的 RACI 表。</li>
+<li>能用采用度指标、showback（成本回显）与单位成本趋势向管理层证明平台价值，而不是只报“完成了多少需求”。</li>
+</ul>
+<h2 id="引子一个真实的问题">引子：一个真实的问题<a class="anchor" href="#引子一个真实的问题" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>引子里这家企业是构造案例，数字用于说明结构性矛盾，不是真实企业统计；结构取自本章后面引用的公开资料与本书调研。</p>
+<p>第 21 个团队要做一个“租赁合同摘要”Agent。他们的处境很典型：想接检索，发现公司有三套 RAG，不知道该用哪套、哪套有维护人；想调模型，被要求走平台组开 Key，而平台组的队列里排着 14 个需求；想上线，安全部给了一份三年前的“AI 应用检查表”，其中七项与 Agent 无关，真正相关的工具越权与数据外泄却没人问；上线三个月后出了错，复盘时发现这个场景没有评估集、没有 owner、没有留痕，唯一能证明它“跑过”的是财务账单上一行没人认领的支出。</p>
+<p>这不是技术问题。模型、网关、沙箱、观测，这家企业都有；缺的是把已有能力组织成“可被第二个团队复用”的产品：没有一条从 0 到上线的标准路径，没有一个说清楚“有什么、谁能用、谁维护”的目录，没有自助配额，没有分级支持，也没有任何采用度指标。平台组每天在救火与特批之间切换，越忙，越没有时间做产品；越没有产品，下一个团队越要特批。这一章要拆的，就是把这个循环倒过来。</p>
+<h2 id="221-平台与项目差别在有没有内部客户">22.1 平台与项目：差别在“有没有内部客户”<a class="anchor" href="#221-平台与项目差别在有没有内部客户" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>平台与项目的差别，不在预算科目，而在有没有内部客户。项目交付给一个业务方，验收即结束；平台交付给一群团队，验收在第二个团队复用之后才开始。CNCF 平台白皮书把平台定义为“按用户需求定义和呈现的一组集成能力”，并强调它应是“最薄的一层合理抽象”：实现尽量交给云厂商或基础设施团队，平台团队主要负责接口与体验。Bottcher 在 2018 年那篇被反复引用的文章里说得更直接：数字平台是“自助 API、工具、服务、知识与支持的底座，被组织成一个有吸引力的内部产品”；平台不能只靠行政命令存在，它必须比团队自建更省事。</p>
+<p>三个判据可以快速分辨。第一，有没有内部客户名单与 SLA——坏了谁赔、恢复标准、响应时限。第二，有没有长期存在的产品团队——需求来自用户访谈与使用数据，而不是上级派单。第三，有没有可计量的复用——同一套模板或目录资产被 N 个团队使用，且 N 在增长。三条里缺两条，基本可以把“平台”改回“项目组”。</p>
+<p>为什么项目制做不出平台？Bottcher 用“backlog 耦合”解释：当一个产品团队的大量需求都要在另一个团队的 backlog 里排队时，交付速度会被共享团队的优先级吞掉。他引用澳大利亚一家电信公司的内部研究：数百个任务中，需要等待另一个团队排期的任务，实际耗时是无需等待任务的 10–12 倍。翻译到 Agent 场景就是：等平台开 Key、等安全审工具、等数据开库，每一等都是耦合点。平台化的目标，是把“跨团队排队”变成“自助动作”。</p>
+<p>平台能力该分几层，才既复用又不臃肿？图 22-1 是本书整理的分层：使用者、体验、标准、能力、治理、底座。要点有三条。其一，平台团队对体验、标准、治理三层负全责，能力层以集成封装为主，底座层尽量采购。其二，Golden Path（标准层）是平台的产品形态，不是文档附件；没有标准路径，能力层再全也只是零件仓库。其三，治理层（目录、配额、计量、审计、审批策略）必须自动化，否则治理会退化成人工审批，而人工审批会吞掉平台的全部产能。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer"><span class="arch-label">使用者</span><div class="arch-items"><span>业务团队</span><span>场景 Owner</span><span>个人构建者</span></div></div>
+      <div class="arch-layer"><span class="arch-label">体验</span><div class="arch-items"><span>门户</span><span>脚手架</span><span>文档</span><span>CLI / SDK</span></div></div>
+      <div class="arch-layer arch-hl"><span class="arch-label"><span>标准<br>Golden Path</span></span><div class="arch-items"><span>模板仓库</span><span>CI/CD</span><span>评估门禁</span><span>上线清单</span></div></div>
+      <div class="arch-layer"><span class="arch-label">能力</span><div class="arch-items"><span>模型路由</span><span>工具 / MCP 网关</span><span>知识库</span><span>记忆</span><span>沙箱执行</span></div></div>
+      <div class="arch-layer"><span class="arch-label">治理</span><div class="arch-items"><span>能力目录</span><span>配额</span><span>计量与 showback</span><span>审计</span><span>审批策略</span></div></div>
+      <div class="arch-layer"><span class="arch-label">底座</span><div class="arch-items"><span>云 / 机房</span><span>SSO / SCIM</span><span>密钥</span><span>网络出口</span></div></div>
+    </div>
+  </div>
+  <figcaption>图 22-1　平台只做“最薄的一层”：平台团队对体验、标准与治理负责，能力层以集成为主，底座层尽量采购（来源：CNCF Platforms White Paper 的“最薄合理层”与平台团队职责定义，<a href="https://tag-app-delivery.cncf.io/whitepapers/platforms/%EF%BC%9B%E5%88%86%E5%B1%82%E4%B8%BA%E6%9C%AC%E4%B9%A6%E6%95%B4%E7%90%86%EF%BC%89" target="_blank" rel="noopener noreferrer">https://tag-app-delivery.cncf.io/whitepapers/platforms/；分层为本书整理）</a></figcaption>
+</figure>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title"><strong>Spotify / 开发者门户 / 平台产品化 / 2020-03</strong></span></div><div class="callout-body"><p>Spotify 工程博客说，Backstage 要解决的是“一次部署要同时懂 Terraform、云 CLI、CI、Prometheus、Kubernetes 与 Docker”的问题：用一个界面看清资源、创建资源、接入工具。2020 年 3 月开源。
+口径与局限：这是 LLM 之前的开发者平台，解决的是部署与工具入口，不涉及 Agent 的评估、审批与 token 计费。把它当作“平台要产品化”的证据可以，当作 Agent 平台的模板则不够。
+来源：<a href="https://engineering.atspotify.com/2020/03/what-the-heck-is-backstage-anyway/" target="_blank" rel="noopener noreferrer">https://engineering.atspotify.com/2020/03/what-the-heck-is-backstage-anyway/</a> （访问日期 2026-11-25）</p>
+</div></div>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：平台产品经理（A）｜内部客户名单、平台 SLA 草案、平台与项目边界说明｜三个月后能用“内部客户数、SLA 达成率、复用次数”回答“平台服务了谁”。</p>
+<h2 id="222-组织模式coe联邦与混合">22.2 组织模式：CoE、联邦与混合<a class="anchor" href="#222-组织模式coe联邦与混合" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>组织模式没有唯一正确答案，只有与规模、治理成熟度匹配的选择。</p>
+<p><strong>CoE（集中式卓越中心）</strong>：一个中央团队同时持有标准、平台与部分交付能力。优点是标准统一、起步快；缺点是所有请求汇入一个队列。微软的 AI CoE 指南建议：早期用集中式整合专业能力，随着采用成熟，CoE 应从“把关者（gatekeeper）”转为“顾问（advisory）”；前提是治理已嵌入平台运营，信号是“审批变慢、专家成为知识瓶颈、产品团队与 CoE 频繁争论优先级”——这正是平台变成审批衙门的早期症状（见 22.11）。</p>
+<p><strong>联邦式</strong>：中央只保留少数强制项（身份、模型网关、审计、数据分级），各业务单元自建团队与 champion，标准靠评审与共享资产扩散。优点是贴近业务、扩展快；缺点是重复建设与标准漂移。</p>
+<p><strong>混合式</strong>：中央平台团队负责 Golden Path、能力目录、配额与支持；业务单元保留场景 owner 与 champion；CoE 以顾问角色存在，负责架构评审、标准维护与培训。对 10–30 个团队、50 个左右场景，这是默认答案——不是“混合最好”，而是这个规模下集中式会成瓶颈、纯联邦会失去复用。图 22-2 把三者的适用条件与主要风险放在一起。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="cards cards-3">
+      <div class="card">
+        <span class="card-kicker">01</span>
+        <h4>CoE 集中式</h4>
+        <p>中央团队握有标准、平台与交付。标准统一、起步快，但所有请求汇入一个队列。</p>
+        <span class="card-tag">适用：≤ 5 个团队 / 风险：瓶颈与审批衙门</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">02</span>
+        <h4>联邦式</h4>
+        <p>中央只管身份、网关、审计、数据分级等强制项，各业务单元自建团队与 champion。</p>
+        <span class="card-tag">适用：多事业部、工程管理成熟 / 风险：重复建设与标准漂移</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">03</span>
+        <h4>混合式</h4>
+        <p>中央平台做 Golden Path 与治理，业务侧保留场景 owner，CoE 转为顾问与评审。</p>
+        <span class="card-tag">适用：10–30 个团队 / 风险：责任边界需章程写清</span>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 22-2　三种组织模式的适用条件与主要风险：模式随规模与治理成熟度切换，不是价值观选择（来源：Microsoft Cloud Adoption Framework“Establish an AI Center of Excellence”与“Organizational readiness for AI agents”，2026-11；归纳为本书整理）</figcaption>
+</figure>
+<p>平台团队最小配置，按 20 个团队、50 个场景估算：平台产品经理 1 人（路线图、内部客户、SLA）；平台架构 1 人（接口与标准、例外评审）；平台工程 4–6 人（网关、运行时、目录、模板、配额）；安全工程 1 人（可由安全部派驻，负责审批矩阵与红队）；数据与知识工程 1–2 人（语义层、知识库接入）；技术写作 0.5 人（文档与教程）。on-call 由平台工程轮值。合计 8–12 人。CNCF 白皮书提醒：平台团队最容易犯的错是把基础设施实现也揽进来；能买就买，把人力留给接口、体验与治理。</p>
+<p>跨角色决策权用表 22-1 固定。RACI 的价值不在字母，而在“每行只有一个 A”——没有唯一负责人，跨团队的事会在两次会议之间蒸发。</p>
+<p><strong>表 22-1　平台运营 RACI（R 执行 / A 最终负责 / C 咨询 / I 知情）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>活动</th>
+<th>平台团队</th>
+<th>业务团队</th>
+<th>安全与合规</th>
+<th>财务</th>
+<th>架构评审</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>平台章程与年度路线图</td>
+<td>R</td>
+<td>C</td>
+<td>C</td>
+<td>C</td>
+<td>A</td>
+</tr>
+<tr>
+<td>能力目录条目注册与退役</td>
+<td>R/A</td>
+<td>C</td>
+<td>C</td>
+<td>I</td>
+<td>I</td>
+</tr>
+<tr>
+<td>Golden Path 模板维护</td>
+<td>R/A</td>
+<td>C</td>
+<td>C</td>
+<td>I</td>
+<td>I</td>
+</tr>
+<tr>
+<td>配额默认值与调整</td>
+<td>R</td>
+<td>C</td>
+<td>I</td>
+<td>A</td>
+<td>I</td>
+</tr>
+<tr>
+<td>上线审批（20 项检查清单）</td>
+<td>C</td>
+<td>R/A</td>
+<td>C（高风险场景可否决）</td>
+<td>I</td>
+<td>I</td>
+</tr>
+<tr>
+<td>生产事故响应</td>
+<td>R（平台侧）</td>
+<td>A（业务侧）</td>
+<td>C</td>
+<td>I</td>
+<td>I</td>
+</tr>
+<tr>
+<td>破坏性变更公告与迁移</td>
+<td>R</td>
+<td>C</td>
+<td>I</td>
+<td>I</td>
+<td>A</td>
+</tr>
+<tr>
+<td>采用度与 showback 对账</td>
+<td>R</td>
+<td>C</td>
+<td>I</td>
+<td>A</td>
+<td>I</td>
+</tr>
+</tbody></table></div>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：CTO 或数字化负责人（A）｜组织模式决定书、平台团队编制表、RACI 矩阵｜每季度检查一次：跨团队请求的中位等待时间是否下降、例外审批数量是否下降。</p>
+<h2 id="223-平台章程把谁说了算写下来">22.3 平台章程：把“谁说了算”写下来<a class="anchor" href="#223-平台章程把谁说了算写下来" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>章程不是价值观宣言，它只回答四件事：谁决定、谁付钱、什么算例外、坏了怎么办。没有章程的平台，遇到第一个特殊需求就会用“特批”解决；特批多了，Golden Path 就名存实亡。</p>
+<p><strong>模板 A：平台章程的十个要点</strong></p>
+<ol>
+<li><strong>使命与不做清单</strong>：一句话说清平台为什么存在，另列“明确不做”的三到五项（例如不做业务场景交付、不做数据仓库建设），避免平台被当成万能外包队。</li>
+<li><strong>内部客户与分级</strong>：列出首批客户团队、他们的场景与优先级；明确哪些团队是“战略客户”（共建 Golden Path），哪些是“标准客户”（自助）。</li>
+<li><strong>服务目录与 SLA</strong>：每条平台能力给可用性、P95 延迟、支持时段；SLA 不达标时的补偿方式是“优先修复 + 复盘”，不要承诺金钱赔付。</li>
+<li><strong>决策权</strong>：谁批新能力、谁批例外、谁有权叫停上线；例外必须有到期日与补偿控制，默认 90 天失效。</li>
+<li><strong>资金模型</strong>：中央预算覆盖平台团队与共享基础设施，业务侧按 showback 承担自己场景的模型与工具消耗（见 22.7）。</li>
+<li><strong>版本与弃用政策</strong>：目录条目遵循 SemVer；破坏性变更提前公告，给出双版本并行窗口与迁移脚本。</li>
+<li><strong>安全与合规责任</strong>：数据分级、工具授权、审计留存由谁签字；平台提供守卫与证据，业务对场景后果负责。</li>
+<li><strong>支持与升级路径</strong>：L0 自助、L1 平台值班、L2 平台专家、L3 供应商，各自的响应时限与交付物（见 22.8）。</li>
+<li><strong>度量与对账节奏</strong>：采用度、单位成本、事故率按月看，按季对账；指标定义与数据来源写在章程附录，不允许临时改口径。</li>
+<li><strong>退出与退役</strong>：能力下线、场景退役、供应商退出的条件与数据回收方式；所有条目必须有 owner，owner 离职即触发重新指派。</li>
+</ol>
+<p>章程由 CTO、平台负责人、安全负责人、财务代表共同签署，一年一版；每个季度只评审“例外清单”与“指标口径变更”，不重开全文，否则章程会变成每年重写一遍的 PPT。</p>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：平台产品经理（R）、CTO（A）｜平台章程 v1.0 + 例外清单 + 指标口径附录｜新场景 100% 引用当前版本章程；例外全部带到期日，季度到期清零率 ≥ 80%。</p>
+<h2 id="224-golden-path从-0-到上线的标准路径">22.4 Golden Path：从 0 到上线的标准路径<a class="anchor" href="#224-golden-path从-0-到上线的标准路径" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>Golden Path 不是“最佳实践文档”，而是一条铺好的路：模板仓库、默认策略、可运行的流水线与验收门禁。CNCF 白皮书把它定义为一套“可复用的供应链流程，加上初始项目模板与文档”的组合。Bottcher 转述 Netflix 的说法更形象：中央工具是“铺好的路（paved road）”，团队可以不走路，但自建方案的全部维护成本由自己承担。这句话说明了两件事：第一，标准路径必须是可选的；第二，不选它要有代价——不是惩罚，而是维护成本自然显现。</p>
+<p>图 22-3 是 Golden Path 的六个步骤。每一步都有交付物与门禁，缺一步就不是“路径”，只是“建议”。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">1</span><strong>立项卡</strong><small>场景、用户、数据分级、预算、验收指标</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">2</span><strong>模板仓库</strong><small>脚手架 + 默认策略 + 观测接线</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">3</span><strong>能力接入</strong><small>模型路由、工具、知识库、沙箱</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">4</span><strong>评估门禁</strong><small>≥ 30 条评估集 + 回归对比</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">5</span><strong>上线审批</strong><small>20 项检查清单，按风险分级签</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">6</span><strong>运营交接</strong><small>SLO、runbook、showback、值班表</small></div>
+    </div>
+  </div>
+  <figcaption>图 22-3　Golden Path 六步：前两步决定“像不像样”，中间两步决定“敢不敢上”，最后两步决定“挂了怎么办”（来源：CNCF Platforms White Paper 对 golden path 的定义与本书企业调研整理）</figcaption>
+</figure>
+<p>模板仓库至少包含七样东西：可直接运行的脚手架；模型与工具网关的接线（Key 不进仓库，用工作负载身份换短时凭证）；默认策略（数据分级、工具白名单、审批矩阵）；评估集骨架（30 条起，含正常、边界、失败）；CI 流水线（跑评估、出对比报告、失败即阻断合并）；部署清单（IaC，一键起隔离环境）；运维交接包（SLO、告警、runbook、showback 标签）。七样齐了，新团队第一天就是“跑通”，而不是“配环境”。</p>
+<p>Golden Path 的成败用一个指标衡量：<strong>从创建仓库到生产上线的中位天数</strong>，同时看 P50 与 P90——P90 才反映“最难场景”是否被覆盖。如果 P90 长期不动，说明复杂场景仍在走特批，这正是 22.11 的第一个失败模式。</p>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：平台工程（R）、平台产品经理（A）｜模板仓库 v1 + 六步门禁 + 上手指南｜新场景上线中位天数 ≤ 10 天、P90 ≤ 20 天，Golden Path 采纳率 ≥ 70%。</p>
+<h2 id="225-模板-b上线检查清单20-项">22.5 模板 B：上线检查清单（20 项）<a class="anchor" href="#225-模板-b上线检查清单20-项" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>检查清单不是增加审批，而是把“该问的问题”一次问完。下面 20 项按四组排列，每项都要求可核验的证据，而不是一句“已确认”。</p>
+<p><strong>一、业务与范围</strong></p>
+<ol>
+<li>场景卡由业务 owner 签字：目标、非目标、用户、使用频次。</li>
+<li>成功指标与基线值已定义：任务成功率、时长、单位任务成本上限。</li>
+<li>明确不做的动作与不碰的数据，已写进系统提示词与工具白名单。</li>
+<li>业务 owner 与 on-call owner 落到具体人，并各有备份。</li>
+<li>预算与配额已批：月度 token 上限、并发上限、超限策略。</li>
+</ol>
+<p><strong>二、数据与安全</strong></p>
+<ol start="6">
+<li>数据分级（公开 / 内部 / 敏感 / 受限）与来源清单、保留期齐全。</li>
+<li>工具清单与权限矩阵完整，高风险动作（写库、付款、发信）有审批。</li>
+<li>沙箱与网络出口策略已配置，并做过一次越权与路径穿越测试。</li>
+<li>红队用例不少于 10 条（直接注入、间接注入、越权、外泄），全部通过。</li>
+<li>审计事件可导出（谁、何时、依据什么策略、做了什么决定），留存期满足合规要求。</li>
+</ol>
+<p><strong>三、质量与评估</strong></p>
+<ol start="11">
+<li>评估集不少于 30 条，覆盖正常、边界、失败三类。</li>
+<li>最近一次回归通过，且与基线版本对比无显著退化。</li>
+<li>灰度期人工接管率与失败分类有数据。</li>
+<li>模型或提示词变更会触发重新评估（CI 门禁，而非人工自觉）。</li>
+<li>灰度方案（按租户或按比例）与回滚开关已就绪。</li>
+</ol>
+<p><strong>四、运营与成本</strong></p>
+<ol start="16">
+<li>SLO 与告警已接入值班：P95 延迟、任务成功率、成本偏差。</li>
+<li>runbook 覆盖常见故障、降级方案与紧急停用，且经过一次演练。</li>
+<li>单位成功任务成本可计算，并低于业务设定的上限。</li>
+<li>能力目录条目已注册：owner、版本、SLA、文档链接齐全。</li>
+<li>支持等级与升级路径已确认（L0–L3），交付物已归档。</li>
+</ol>
+<p>这 20 项不是 20 个签字。按风险分级：低风险由业务 owner + 平台自动校验（第 6、8、11、14、16、19 项自动化）；中风险加平台工程师复核；高风险（对外承诺、资金动作、敏感数据）才进安全评审。微软的 Agent 运营标准也强调：控制强度应与错误行为的后果成正比，而不是对所有 Agent 一视同仁。</p>
+<p>这份清单与<a href="ch14-build-your-own.html" class="link-internal">第 14 章</a> §14.9 的“上线前检查清单（20 项）”是两份<strong>用途不同</strong>的清单：本章用于平台侧对多团队场景的<strong>流程审批</strong>与风险分级签字，第 14 章用于单场景上线前的<strong>工程证据</strong>自检（见第 14 章 §14.9）。先拿第 14 章的工程证据，再走本章的平台审批，两份清单不互相替代。</p>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：平台产品经理（A）、平台工程（R）｜20 项检查清单模板 + 自动化校验脚本｜上线后 30 天内因“清单漏项”导致的返工为 0；清单平均完成时间 ≤ 2 个工作日。</p>
+<h2 id="226-能力目录六类资产的注册版本与退役">22.6 能力目录：六类资产的注册、版本与退役<a class="anchor" href="#226-能力目录六类资产的注册版本与退役" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>能力目录回答三个问题：有什么、谁能用、谁维护。没有目录，复用只能靠口口相传；口口相传的复用率，与平台团队的座位距离成正比。</p>
+<p>平台至少要把六类资产登记进目录：模型（端点与路由档位）、工具（MCP 服务器与工具定义）、Skill（技能包与提示词模板）、知识库（数据集、索引、语义模型版本）、评估集（题库与基线）、Golden Path 模板。每类资产的字段可以裁剪，但表 22-2 里的十三项是底线；缺 owner 或缺版本的条目，一律视为“不存在”。这六类资产与<a href="ch15-enterprise-five-layers.html" class="link-internal">第 15 章</a>的五层模型是同一套能力的两种切法：目录按资产类型管生命周期，五层按“解决什么问题”分层。</p>
+<p><strong>表 22-2　能力目录条目字段（模板 C）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>说明</th>
+<th>谁填</th>
+<th>校验规则</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>id</td>
+<td>全局唯一，按“类型.命名空间/名称”命名</td>
+<td>条目 owner</td>
+<td>目录 CI 查重</td>
+</tr>
+<tr>
+<td>type</td>
+<td>model / tool / mcp / skill / knowledge / eval / template</td>
+<td>条目 owner</td>
+<td>枚举校验</td>
+</tr>
+<tr>
+<td>version</td>
+<td>SemVer，主版本变化视为破坏性变更</td>
+<td>条目 owner</td>
+<td>与 Git 标签一致</td>
+</tr>
+<tr>
+<td>owner</td>
+<td>团队、责任人、备份人</td>
+<td>平台产品经理复核</td>
+<td>人必须存在于组织目录</td>
+</tr>
+<tr>
+<td>on-call / support</td>
+<td>值班组与支持等级（L0–L3）</td>
+<td>平台产品经理</td>
+<td>与支持台账一致</td>
+</tr>
+<tr>
+<td>state</td>
+<td>实验 / 可用 / 弃用 / 退役</td>
+<td>条目 owner</td>
+<td>退役必须有日期与迁移说明</td>
+</tr>
+<tr>
+<td>good_for / not_for</td>
+<td>适用与不适用场景</td>
+<td>条目 owner</td>
+<td>上线审批时必查</td>
+</tr>
+<tr>
+<td>data</td>
+<td>数据分级、来源、保留期</td>
+<td>安全与合规</td>
+<td>分级必须在白名单内</td>
+</tr>
+<tr>
+<td>depends_on</td>
+<td>依赖的模型、工具、数据版本</td>
+<td>条目 owner</td>
+<td>依赖必须存在且未退役</td>
+</tr>
+<tr>
+<td>sla</td>
+<td>可用性、P95 延迟、限流</td>
+<td>平台工程</td>
+<td>与监控实际配置一致</td>
+</tr>
+<tr>
+<td>metering</td>
+<td>计量单位与单价</td>
+<td>财务 + 平台</td>
+<td>有对应账单科目</td>
+</tr>
+<tr>
+<td>eval</td>
+<td>评估集与基线通过率</td>
+<td>平台工程</td>
+<td>近 90 天有运行记录</td>
+</tr>
+<tr>
+<td>docs / deprecation</td>
+<td>文档链接、弃用公告与退役日期</td>
+<td>条目 owner</td>
+<td>链接可达性每日扫描</td>
+</tr>
+</tbody></table></div>
+<p>目录必须“即代码”。条目以 YAML 存在 Git 里，CI 做 schema 校验、owner 存在性校验、版本一致性校验与 stale 检查；超过 30 天没有 owner 更新的条目自动打上 stale 标记，超过 90 天未使用则由平台产品经理发起退役流程。这样做的代价是目录维护有成本，收益是团队可以像查依赖一样查能力，而不是在群里问“谁能给我开个库”。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="catalog/entries/contract-summary.yaml">catalog/entries/contract-summary.yaml</span><span class="code-lang">yaml</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-yaml"><span class="hljs-comment"># 示意：字段与校验规则见表 22-2</span>
+<span class="hljs-attr">id:</span> <span class="hljs-string">skill.finance/contract-summary</span>
+<span class="hljs-attr">type:</span> <span class="hljs-string">skill</span>
+<span class="hljs-attr">version:</span> <span class="hljs-number">2.3</span><span class="hljs-number">.0</span>
+<span class="hljs-attr">owner:</span>
+  <span class="hljs-attr">team:</span> <span class="hljs-string">finance-platform</span>
+  <span class="hljs-attr">person:</span> <span class="hljs-string">zhang.li</span>
+  <span class="hljs-attr">backup:</span> <span class="hljs-string">wang.min</span>
+<span class="hljs-attr">support:</span> <span class="hljs-string">L2</span>
+<span class="hljs-attr">state:</span> <span class="hljs-string">available</span>
+<span class="hljs-attr">scope:</span>
+  <span class="hljs-attr">good_for:</span> [<span class="hljs-string">&quot;租赁合同摘要&quot;</span>, <span class="hljs-string">&quot;条款抽取&quot;</span>]
+  <span class="hljs-attr">not_for:</span> [<span class="hljs-string">&quot;诉讼意见&quot;</span>, <span class="hljs-string">&quot;对外报价&quot;</span>]
+<span class="hljs-attr">data:</span>
+  <span class="hljs-attr">classification:</span> <span class="hljs-string">internal</span>
+  <span class="hljs-attr">sources:</span> [<span class="hljs-string">&quot;s3://contracts/2024-2026&quot;</span>, <span class="hljs-string">&quot;catalog:knowledge/finance-contract-schema@1.4.0&quot;</span>]
+<span class="hljs-attr">depends_on:</span>
+  <span class="hljs-bullet">-</span> <span class="hljs-string">model.gateway/chat-large@2026-09</span>
+  <span class="hljs-bullet">-</span> <span class="hljs-string">mcp.erp/readonly@1.2.1</span>
+<span class="hljs-attr">sla:</span>
+  <span class="hljs-attr">availability:</span> <span class="hljs-number">99.5</span>
+  <span class="hljs-attr">p95_latency_ms:</span> <span class="hljs-number">8000</span>
+<span class="hljs-attr">metering:</span>
+  <span class="hljs-attr">unit:</span> <span class="hljs-string">successful_task</span>
+  <span class="hljs-attr">price_cny:</span> <span class="hljs-number">0.42</span>
+<span class="hljs-attr">eval:</span>
+  <span class="hljs-attr">suite:</span> <span class="hljs-string">eval.finance/contract-summary</span>
+  <span class="hljs-attr">baseline_success:</span> <span class="hljs-number">0.91</span>
+<span class="hljs-attr">docs:</span> <span class="hljs-string">https://wiki.internal/platform/contract-summary</span>
+<span class="hljs-attr">deprecation:</span>
+  <span class="hljs-attr">announced:</span> <span class="hljs-literal">null</span>
+  <span class="hljs-attr">retire_after:</span> <span class="hljs-literal">null</span></code></pre></div>
+<p>版本上有一条硬规则：<strong>主版本升级 = 破坏性变更</strong>，必须走 22.10 的公告与迁移流程；次版本可自助，补丁自动跟随。目录条目还要区分“谁维护实现”与“谁维护接口”：如知识库索引由数据团队维护实现，目录条目、SLA 与文档由平台团队维护，避免“实现方改了接口，消费方不知情”。</p>
+<p>一个可参考的做法来自 Uber：据 The Pragmatic Engineer 的报道（2026-03，二手、部分付费），Uber 84% 的开发者使用 Agentic 工具、11% 的 PR 由 Agent 提交，AI 成本自 2024 年上涨 6 倍；据 ZenML LLMOps 数据库整理，其内部技能市场从 2024 年 10 月的 2 个技能，五个月增长到 500 多个，采用“精选市集 + 实验沙箱”两级治理。这正对应目录里的 state 字段：实验区不承诺 SLA，精选区才进 Golden Path。局限：数字均来自二手整理，未经 Uber 官方逐项确认；两级治理很吃评审人力，团队少于 10 个时不必照搬。</p>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：平台产品经理（A）、平台工程（R）｜目录 schema、CI 校验流水线、月度盘点报告｜目录条目 owner 覆盖率 100%、stale 条目占比 &lt; 10%、新场景直接复用目录资产的比例 ≥ 50%。</p>
+<h2 id="227-配额与-showback把预算变成可自助申请的额度">22.7 配额与 showback：把预算变成可自助申请的额度<a class="anchor" href="#227-配额与-showback把预算变成可自助申请的额度" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>配额不是限制，而是让团队不必为了“省着用”互相打听。第一原则：<strong>默认额度自动给，超过默认才申请</strong>。把申请变成常态，配额系统就退化成第二套审批流。</p>
+<p>建议分三层配额。租户层：一个业务单元一个预算信封（月度金额 + 并发上限），财务与平台共定。场景层：每个场景一个月度 token 与并发上限，来自检查清单第 5 项。个人层：单用户日限额，防止脚本跑飞，平台给默认值、团队可调不可取消。三层之外还要有熔断与降级：80% 预警、100% 降级到小模型或排队、120% 拒绝并通知 owner；这些规则在<a href="ch19-cost-performance.html" class="link-internal">第 19 章</a>的预算护栏里有完整实现。</p>
+<p>配额申请单（模板 D）只填必要字段，其余由系统带出。表 22-3 是字段清单，审批人只看“关注点”一列。</p>
+<p><strong>表 22-3　配额申请单字段（模板 D）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>示例</th>
+<th>必填</th>
+<th>审批关注点</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>申请人与业务 owner</td>
+<td>张立 / 财务共享中心</td>
+<td>是</td>
+<td>是否同一人签字，避免自批</td>
+</tr>
+<tr>
+<td>场景与目录条目</td>
+<td>合同摘要 / skill.finance/<a href="mailto:contract-summary@2.3.0">contract-summary@2.3.0</a></td>
+<td>是</td>
+<td>条目是否已注册且非实验态</td>
+</tr>
+<tr>
+<td>预计用量</td>
+<td>3,000 次/月，峰值 40 并发</td>
+<td>是</td>
+<td>是否有基线或试点数据支撑</td>
+</tr>
+<tr>
+<td>模型档位与路由策略</td>
+<td>chat-large 为主，超限降级 chat-small</td>
+<td>是</td>
+<td>是否与单位成本上限冲突</td>
+</tr>
+<tr>
+<td>月度预算上限</td>
+<td>60,000 元</td>
+<td>是</td>
+<td>是否落在租户信封内</td>
+</tr>
+<tr>
+<td>数据分级与工具清单</td>
+<td>内部 / ERP 只读、对象存储读</td>
+<td>是</td>
+<td>是否触发高风险评审</td>
+</tr>
+<tr>
+<td>SLA 要求</td>
+<td>99.5%，P95 ≤ 8s</td>
+<td>是</td>
+<td>平台现有能力能否满足</td>
+</tr>
+<tr>
+<td>超限策略</td>
+<td>80% 告警、100% 降级、120% 拒绝</td>
+<td>是</td>
+<td>业务能否接受降级</td>
+</tr>
+<tr>
+<td>生效期与到期日</td>
+<td>2026-12-01 至 2027-05-31</td>
+<td>是</td>
+<td>到期是否自动回收</td>
+</tr>
+<tr>
+<td>审批人与例外依据</td>
+<td>平台产品经理；无例外</td>
+<td>是</td>
+<td>例外是否进例外清单</td>
+</tr>
+</tbody></table></div>
+<p>有了配额，才有 showback 的可能。showback 把成本“回显”给消费方，不直接扣预算；chargeback 则把成本真正记到业务单元账上。微软的 AI 组织就绪指南给了实用判据：业务单元只需“看见”成本时用 showback；消费成本必须影响业务单元预算时用 chargeback；共享平台由中央出资、业务专属 Agent 由业务出资，是多数组织的组合方式。本书建议：<strong>先做 12 个月 showback，账目对得上之后，再挑一两个业务单元试点 chargeback</strong>。跳过 showback 直接 chargeback，最常见的结局是财务与业务为“这行账单是谁的”吵三个月，然后平台被要求“先别计费了”。</p>
+<p>showback 账单至少要能按“租户 / 场景 / 能力 / 成本科目”切开，并回答三个问题：哪个场景单位成本在涨、哪个团队预算消耗异常、哪笔支出无法归属。无法归属比例本身是治理指标，建议压到 5% 以下。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="scripts/showback.mjs">scripts/showback.mjs</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-comment">// 示意：输入为模型网关与运行时导出的事件流（一行一个 JSON），省略了鉴权与持久化</span>
+<span class="hljs-comment">// 运行：node showback.mjs usage-2026-11.ndjson</span>
+<span class="hljs-keyword">import</span> { readFileSync } <span class="hljs-keyword">from</span> <span class="hljs-string">&quot;node:fs&quot;</span>;
+
+<span class="hljs-keyword">const</span> <span class="hljs-variable constant_">PRICES</span> = { <span class="hljs-string">&quot;chat-large&quot;</span>: [<span class="hljs-number">0.008</span>, <span class="hljs-number">0.024</span>], <span class="hljs-string">&quot;chat-small&quot;</span>: [<span class="hljs-number">0.001</span>, <span class="hljs-number">0.003</span>] };
+<span class="hljs-keyword">const</span> <span class="hljs-variable constant_">BUDGET</span> = <span class="hljs-keyword">new</span> <span class="hljs-title class_">Map</span>([[<span class="hljs-string">&quot;finance&quot;</span>, <span class="hljs-number">60000</span>], [<span class="hljs-string">&quot;supply-chain&quot;</span>, <span class="hljs-number">40000</span>]]);
+
+<span class="hljs-keyword">const</span> events = <span class="hljs-title function_">readFileSync</span>(process.<span class="hljs-property">argv</span>[<span class="hljs-number">2</span>], <span class="hljs-string">&quot;utf8&quot;</span>).<span class="hljs-title function_">trim</span>().<span class="hljs-title function_">split</span>(<span class="hljs-regexp">/\r?\n/</span>).<span class="hljs-title function_">map</span>(<span class="hljs-title class_">JSON</span>.<span class="hljs-property">parse</span>);
+
+<span class="hljs-comment">// 第一遍：按 租户/场景 归集，场景行用于解释“哪个场景在涨”</span>
+<span class="hljs-keyword">const</span> byScenario = <span class="hljs-keyword">new</span> <span class="hljs-title class_">Map</span>();
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> e <span class="hljs-keyword">of</span> events) {
+  <span class="hljs-keyword">if</span> (e.<span class="hljs-property">kind</span> !== <span class="hljs-string">&quot;model.usage&quot;</span>) <span class="hljs-keyword">continue</span>;
+  <span class="hljs-keyword">const</span> key = e.<span class="hljs-property">tenant</span> + <span class="hljs-string">&quot;/&quot;</span> + e.<span class="hljs-property">scenario</span>;
+  <span class="hljs-keyword">const</span> price = <span class="hljs-variable constant_">PRICES</span>[e.<span class="hljs-property">model</span>] || [<span class="hljs-number">0</span>, <span class="hljs-number">0</span>];
+  <span class="hljs-keyword">const</span> cost = (e.<span class="hljs-property">inputTokens</span> / <span class="hljs-number">1000</span>) * price[<span class="hljs-number">0</span>] + (e.<span class="hljs-property">outputTokens</span> / <span class="hljs-number">1000</span>) * price[<span class="hljs-number">1</span>];
+  <span class="hljs-keyword">const</span> row = byScenario.<span class="hljs-title function_">get</span>(key) || { <span class="hljs-attr">tenant</span>: e.<span class="hljs-property">tenant</span>, <span class="hljs-attr">scenario</span>: e.<span class="hljs-property">scenario</span>, <span class="hljs-attr">cost</span>: <span class="hljs-number">0</span>, <span class="hljs-attr">ok</span>: <span class="hljs-number">0</span>, <span class="hljs-attr">all</span>: <span class="hljs-number">0</span> };
+  row.<span class="hljs-property">cost</span> += cost;
+  row.<span class="hljs-property">all</span> += <span class="hljs-number">1</span>;
+  row.<span class="hljs-property">ok</span> += e.<span class="hljs-property">outcome</span> === <span class="hljs-string">&quot;success&quot;</span> ? <span class="hljs-number">1</span> : <span class="hljs-number">0</span>;
+  byScenario.<span class="hljs-title function_">set</span>(key, row);
+}
+
+<span class="hljs-comment">// 第二遍：先按租户汇总。预算发给的是租户，预算消耗率必须用租户合计做分子：</span>
+<span class="hljs-comment">// 拿单个场景行除租户预算，一个租户多个场景时每行都不到 80%，永远不会触发告警</span>
+<span class="hljs-keyword">const</span> byTenant = <span class="hljs-keyword">new</span> <span class="hljs-title class_">Map</span>();
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> r <span class="hljs-keyword">of</span> byScenario.<span class="hljs-title function_">values</span>()) {
+  <span class="hljs-keyword">const</span> t = byTenant.<span class="hljs-title function_">get</span>(r.<span class="hljs-property">tenant</span>) || { <span class="hljs-attr">cost</span>: <span class="hljs-number">0</span> };
+  t.<span class="hljs-property">cost</span> += r.<span class="hljs-property">cost</span>;
+  byTenant.<span class="hljs-title function_">set</span>(r.<span class="hljs-property">tenant</span>, t);
+}
+<span class="hljs-variable language_">console</span>.<span class="hljs-title function_">log</span>(<span class="hljs-string">&quot;租户,租户月成本,租户预算,预算消耗率,告警&quot;</span>);
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> [tenant, t] <span class="hljs-keyword">of</span> [...byTenant].<span class="hljs-title function_">sort</span>(<span class="hljs-function">(<span class="hljs-params">a, b</span>) =&gt;</span> b[<span class="hljs-number">1</span>].<span class="hljs-property">cost</span> - a[<span class="hljs-number">1</span>].<span class="hljs-property">cost</span>)) {
+  <span class="hljs-keyword">const</span> budget = <span class="hljs-variable constant_">BUDGET</span>.<span class="hljs-title function_">get</span>(tenant) || <span class="hljs-number">0</span>;
+  <span class="hljs-keyword">const</span> util = budget ? t.<span class="hljs-property">cost</span> / budget : <span class="hljs-title class_">Infinity</span>;
+  <span class="hljs-variable language_">console</span>.<span class="hljs-title function_">log</span>([tenant, t.<span class="hljs-property">cost</span>.<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">2</span>), budget, (util * <span class="hljs-number">100</span>).<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">1</span>) + <span class="hljs-string">&quot;%&quot;</span>, util &gt; <span class="hljs-number">0.8</span> ? <span class="hljs-string">&quot;ALERT&quot;</span> : <span class="hljs-string">&quot;&quot;</span>].<span class="hljs-title function_">join</span>(<span class="hljs-string">&quot;,&quot;</span>));
+}
+
+<span class="hljs-comment">// 场景明细：只用于归因，不重复计算预算消耗率</span>
+<span class="hljs-variable language_">console</span>.<span class="hljs-title function_">log</span>(<span class="hljs-string">&quot;&quot;</span>);
+<span class="hljs-variable language_">console</span>.<span class="hljs-title function_">log</span>(<span class="hljs-string">&quot;租户,场景,场景月成本,成功任务数,单位成功任务成本&quot;</span>);
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> r <span class="hljs-keyword">of</span> [...byScenario.<span class="hljs-title function_">values</span>()].<span class="hljs-title function_">sort</span>(<span class="hljs-function">(<span class="hljs-params">a, b</span>) =&gt;</span> b.<span class="hljs-property">cost</span> - a.<span class="hljs-property">cost</span>)) {
+  <span class="hljs-keyword">const</span> costPerSuccess = r.<span class="hljs-property">ok</span> ? r.<span class="hljs-property">cost</span> / r.<span class="hljs-property">ok</span> : <span class="hljs-title class_">Infinity</span>;
+  <span class="hljs-variable language_">console</span>.<span class="hljs-title function_">log</span>([r.<span class="hljs-property">tenant</span>, r.<span class="hljs-property">scenario</span>, r.<span class="hljs-property">cost</span>.<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">2</span>), r.<span class="hljs-property">ok</span>, costPerSuccess.<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">2</span>)].<span class="hljs-title function_">join</span>(<span class="hljs-string">&quot;,&quot;</span>));
+}</code></pre></div>
+<p>这段脚本只说清两件事。第一，showback 的计算口径必须写死在一段可评审的代码里，而不是每月由某个人在表格里手工乘一遍：口径写在代码里，才有版本、有 diff、有审计。第二，<strong>聚合粒度必须与预算口径一致</strong>——预算发给租户，预算消耗率就先按租户汇总再判断，场景行只做归因；否则一个租户多个场景时，每行都不足 80%，租户合计已经超预算也不会告警（这正是“口径写在代码里”要找出的那类 bug）。</p>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：财务（A）、平台团队（R）｜配额策略、申请单、showback 月报｜账单可归属比例 ≥ 95%、预算超限次数逐季下降、单位成功任务成本月度可见。</p>
+<h2 id="228-支持分级自助值班专家供应商">22.8 支持分级：自助、值班、专家、供应商<a class="anchor" href="#228-支持分级自助值班专家供应商" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>支持不是“有事找平台”，而是一条分级路径：把平台的稀缺人力留给只有平台能解决的问题。图 22-4 的四层结构，每层都写清触发条件、响应时限与交付物。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow flow-vert">
+      <div class="flow-step"><span class="flow-num">L0</span><strong>自助</strong><small>文档、Golden Path、状态页、内部频道；目标是 80% 的问题在 5 分钟内自己解决</small></div>
+      <div class="flow-arrow" aria-hidden="true">↓</div>
+      <div class="flow-step"><span class="flow-num">L1</span><strong>平台值班</strong><small>平台级故障、配额异常、接入失败；S1 15 分钟响应，S2 1 小时</small></div>
+      <div class="flow-arrow" aria-hidden="true">↓</div>
+      <div class="flow-step"><span class="flow-num">L2</span><strong>平台工程专家</strong><small>缺陷定位、性能问题、目录与模板缺陷；2 个工作日内给出根因或绕行方案</small></div>
+      <div class="flow-arrow" aria-hidden="true">↓</div>
+      <div class="flow-step"><span class="flow-num">L3</span><strong>供应商</strong><small>模型、云、MCP 供应商侧问题；平台准备证据包后升级，跟踪到闭环</small></div>
+    </div>
+  </div>
+  <figcaption>图 22-4　支持分级不是层级越多越好，而是每一层都有明确的“不接什么”（来源：本书整理；严重级按业务后果而非仅可用性定义，参考 Microsoft CAF 的 Agent 事故响应标准，2026-11）</figcaption>
+</figure>
+<p>严重级要按业务后果定义，而不是只按可用性。微软的 Agent 运营标准明确指出：Agent 事故与停机不同，一个“健康”的 Agent 仍可能做出有害动作；事故分级应反映 Agent 动作的后果，并且要预先指定谁有权停用、谁有权批准恢复。落到企业里，可以这样分：S1 是全平台不可用或出现跨租户越权；S2 是单租户不可用、或某类高风险动作未按策略拦截；S3 是单场景质量显著下降或成本异常；S4 是咨询与改进建议。本章的 S1–S4 是<strong>支持工单/事件</strong>级别，<a href="ch20-reliability-ops.html" class="link-internal">第 20 章</a>的 SEV1–SEV4 是<strong>事故</strong>级别，两者一一对应（S1↔SEV1、S2↔SEV2、S3↔SEV3、S4↔SEV4）：平台内部用 SEV 记事故、用 S 记工单。S1/S2 进入第 20 章的事故流程，S3/S4 走普通工单。</p>
+<p>工单必须带证据包，否则平台只能从头问一遍：轨迹 ID（Trace ID）、请求 ID、租户与场景、时间窗、最近一次变更（版本、模型、提示词）、已尝试的绕行方案。平台侧要敢于划边界：业务逻辑错误、提示词设计问题、数据质量问题不归平台修，但平台要提供定位工具与模板。边界写进章程第 8 条，比事后争论有效。</p>
+<p>支持分级还有个常被忽略的产出：<strong>工单是产品需求的上游</strong>。每月把工单按“重复问题 / 文档缺失 / 平台缺陷 / 业务问题”分类；前两类合计占比应成为 Golden Path 与文档的改进项，长期高于 40% 说明自助层没建起来。</p>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：平台工程负责人（A）、值班经理（R）｜支持分级定义、严重级标准、工单模板、证据包清单｜S1 响应 ≤ 15 分钟、S2 ≤ 1 小时；L0/L1 解决占比 ≥ 80%；重复工单占比逐季下降。</p>
+<h2 id="229-采用度指标看板只放能改变决策的数字">22.9 采用度指标：看板只放能改变决策的数字<a class="anchor" href="#229-采用度指标看板只放能改变决策的数字" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>平台最常见的汇报是“本期完成 12 个需求、新增 8 个能力”。这些数字回答不了管理层真正关心的问题：平台有没有被用起来、复用有没有发生、上线有没有变快、成本有没有失控。</p>
+<p>表 22-4 是本书建议的指标字典，图 22-5 是它在看板上的样子。它与 CNCF 平台白皮书给出的三类度量（用户满意度与生产力、组织效率、产品与功能交付）以及 DORA 的交付指标可以对齐：平台侧看采用与效率，业务侧看交付与稳定。</p>
+<p><strong>表 22-4　采用度指标字典（建议目标为示例，按企业阶段调整）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>定义</th>
+<th>数据来源</th>
+<th>建议目标</th>
+<th>常见反作弊</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>活跃团队</td>
+<td>近 30 天有生产流量的团队数 / 应接入团队数</td>
+<td>网关计量</td>
+<td>≥ 80%</td>
+<td>只看“开通账号”会虚高</td>
+</tr>
+<tr>
+<td>复用率</td>
+<td>使用 Golden Path 或目录资产上线的新场景占比</td>
+<td>目录 + 部署记录</td>
+<td>≥ 70%</td>
+<td>强制迁移会污染分子</td>
+</tr>
+<tr>
+<td>上线周期</td>
+<td>从创建仓库到生产上线的中位天数（另看 P90）</td>
+<td>CI/CD</td>
+<td>P50 ≤ 10 天</td>
+<td>只算 Demo 不算生产</td>
+</tr>
+<tr>
+<td>自助率</td>
+<td>无需平台人工介入即解决的请求占比</td>
+<td>工单系统</td>
+<td>≥ 80%</td>
+<td>把咨询单也算成解决</td>
+</tr>
+<tr>
+<td>变更失败率</td>
+<td>引发回滚或紧急修复的上线占比</td>
+<td>发布系统</td>
+<td>&lt; 10%</td>
+<td>隐藏回滚会失真</td>
+</tr>
+<tr>
+<td>单位任务成本</td>
+<td>每成功任务的模型 + 工具 + 基础设施成本（<strong>不含人工</strong>；含人工返工的 CPS 见<a href="ch19-cost-performance.html" class="link-internal">第 19 章 19.8 节</a>，两者不可直接比较）</td>
+<td>showback</td>
+<td>逐季下降</td>
+<td>牺牲成功率换低成本；漏算人工外采</td>
+</tr>
+<tr>
+<td>事故率</td>
+<td>每百个生产场景的 S1/S2 事故数</td>
+<td>事故台账</td>
+<td>逐季下降</td>
+<td>降级不报会漏计</td>
+</tr>
+</tbody></table></div>
+<p>指标之外，还要明确“不看的数字”：培训报名人数、目录条目总数、平台功能数、PR 数量。这些是活动量而非结果量；放进看板，团队就会去优化活动量。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="kpis">
+      <div class="kpi"><b>18 / 20</b><span>近 30 天有生产流量的团队</span></div>
+      <div class="kpi"><b>9 天</b><span>新场景上线周期（中位）</span></div>
+      <div class="kpi"><b>72%</b><span>复用率：用 Golden Path 或目录资产上线</span></div>
+      <div class="kpi"><b>85%</b><span>自助率：无需平台人工介入</span></div>
+    </div>
+    <svg viewBox="0 0 640 250" role="img" aria-label="采用度看板：四项指标当前值与表 22-4 建议目标对比，数值为演示用">
+      <g font-size="12" fill="var(--ink)">
+        <text x="10" y="16" fill="var(--muted)">实心为当前值，虚线为表 22-4 的建议目标（演示数据）</text>
+        <text x="10" y="52">活跃团队占比</text>
+        <rect x="170" y="40" width="340" height="14" rx="4" fill="var(--paper-2)" stroke="var(--line)"/>
+        <rect x="170" y="40" width="306" height="14" rx="4" fill="var(--accent)"/>
+        <line x1="442" y1="36" x2="442" y2="58" stroke="var(--accent-2)" stroke-width="2" stroke-dasharray="3 3"/>
+        <text x="520" y="52" fill="var(--muted)">90 / 80</text>
+
+        <text x="10" y="96">复用率</text>
+        <rect x="170" y="84" width="340" height="14" rx="4" fill="var(--paper-2)" stroke="var(--line)"/>
+        <rect x="170" y="84" width="245" height="14" rx="4" fill="var(--accent)"/>
+        <line x1="408" y1="80" x2="408" y2="102" stroke="var(--accent-2)" stroke-width="2" stroke-dasharray="3 3"/>
+        <text x="520" y="96" fill="var(--muted)">72 / 70</text>
+
+        <text x="10" y="140">自助率</text>
+        <rect x="170" y="128" width="340" height="14" rx="4" fill="var(--paper-2)" stroke="var(--line)"/>
+        <rect x="170" y="128" width="289" height="14" rx="4" fill="var(--accent)"/>
+        <line x1="442" y1="124" x2="442" y2="146" stroke="var(--accent-2)" stroke-width="2" stroke-dasharray="3 3"/>
+        <text x="520" y="140" fill="var(--muted)">85 / 80</text>
+
+        <text x="10" y="184">变更失败率（越低越好）</text>
+        <rect x="170" y="172" width="340" height="14" rx="4" fill="var(--paper-2)" stroke="var(--line)"/>
+        <rect x="170" y="172" width="20.4" height="14" rx="4" fill="var(--accent)"/>
+        <line x1="204" y1="168" x2="204" y2="190" stroke="var(--accent-2)" stroke-width="2" stroke-dasharray="3 3"/>
+        <text x="520" y="184" fill="var(--muted)">6 / ≤10（上限）</text>
+
+        <text x="10" y="222" fill="var(--muted)">变更失败率越低越好（实心条越短越接近目标 ≤10%）；其余三项虚线为下限目标。</text>
+      </g>
+    </svg>
+  </div>
+  <figcaption>图 22-5　采用度看板示意：条为当前值、虚线为表 22-4 的建议目标（活跃团队 ≥80%、复用率 ≥70%、自助率 ≥80%、变更失败率 &lt;10%）；变更失败率越低越好，其余越高越好；指标口径必须写进章程附录，数值为演示用、不对应任何真实企业（来源：指标分类参考 CNCF Platforms White Paper 与 DORA 交付指标（2024 起为五项，官方指南页路径仍为 four-keys），<a href="https://dora.dev/guides/dora-metrics-four-keys/%EF%BC%9B%E7%9B%AE%E6%A0%87%E5%80%BC%E8%A7%81%E8%A1%A8" target="_blank" rel="noopener noreferrer">https://dora.dev/guides/dora-metrics-four-keys/；目标值见表</a> 22-4）</figcaption>
+</figure>
+<p>看板上的每个数字都要有“负责人 + 数据来源 + 变更记录”。DORA 提醒过两个坑：把指标当目标会诱发作弊（Goodhart 定律）；跨团队混合指标会失真——DORA 明确说这些指标适合按单个应用或服务看，不建议混算成一个公司级数字。平台侧的正确做法是：看板用于发现异常与发起讨论，不用于排名；一排名，数字就开始骗人。</p>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">最能暴露平台健康状况的指标，往往不是采用率，而是“例外率”：走特批的场景占比、超配额申请占比、跨团队等待时间。采用率可以通过强制迁移刷上去，例外率刷不掉。</span></div><div class="callout-body">
+</div></div>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：平台产品经理（A）、数据工程（R）｜指标字典、月度看板、季度复盘报告｜看板连续三个月有数据、指标口径变更有记录、每个异常数字都能定位到 owner。</p>
+<h2 id="2210-变更管理与培训让升级不再是事故">22.10 变更管理与培训：让升级不再是事故<a class="anchor" href="#2210-变更管理与培训让升级不再是事故" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>平台一旦被 20 个团队依赖，任何变更都是“多方变更”。管理不善的升级，比不升级更贵。</p>
+<p>先把变更分三类。<strong>平台组件升级</strong>（网关、运行时、观测）：向后兼容，按周发布，有回滚开关。<strong>目录条目版本升级</strong>：遵循 <a href="https://semver.org/" target="_blank" rel="noopener noreferrer">SemVer</a>，主版本是破坏性变更、次版本可自助、补丁自动跟随。<strong>破坏性变更</strong>：鉴权方式、配额单位、默认模型、工具 schema、审批策略的任何改变，必须走公告与迁移流程。SemVer 的规则很朴素：主版本变化意味着不兼容的接口变化；它的价值不在编号本身，而在给了消费方一个可编程的判断依据。</p>
+<p>破坏性变更的流程建议固定为：提前 30 天公告（涉及配额单位与计费的提前 60 天）→ 双版本并行 → 提供迁移脚本与检查清单 → 弃用标记进目录 → 到期下线。再叠加一条“变更冻结窗”：业务高峰、财务结账、大促期间只允许修复性变更。微软的 Agent 运营标准也要求：模型替换、指令更新、权限扩大这类会实质改变行为的变更，必须按影响程度重新评估，而不是每次全量重测。</p>
+<p>培训要分层。第一层全员意识：数据分级、审批边界、什么能问、什么不能贴。第二层建设者：Golden Path 实操、评估集编写、配额与 showback 解读，用工作坊形式带真实场景进来。第三层认证评审人：能独立签署上线检查清单、能判断失败是模型问题还是工具问题；认证以“交付物 + 评审记录”为依据，不搞考试。微软还建议：用黑客松与工作坊让员工练习“找场景”和“做人审”；建建设者社区（内部频道、双周答疑），让经验在团队间流动，而不只从平台流向业务。</p>
+<p>培训的验收指标不是“培训了多少人”，而是“培训后 30 天内，Golden Path 使用率与检查清单一次通过率是否上升”。如果培训后指标不动，问题通常不在讲师，而在 Golden Path 本身不好用。</p>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：平台产品经理（A）、技术写作与 DevRel（R）｜变更日历、弃用公告模板、三层培训大纲、认证标准｜破坏性变更 100% 有公告与迁移脚本；认证评审人覆盖每个业务单元至少 1 人；培训后 30 天指标有提升。</p>
+<h2 id="2211-失败模式审批衙门目录失修配额拍脑袋">22.11 失败模式：审批衙门、目录失修、配额拍脑袋<a class="anchor" href="#2211-失败模式审批衙门目录失修配额拍脑袋" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>平台化运营有三个高频失败模式，它们的共同点是：出发点是“控风险”，结果是“没人用”。</p>
+<p><strong>失败模式一：平台变成审批衙门。</strong> 症状是上线周期越来越长、例外越来越多、业务开始偷偷买外部 SaaS（影子 AI）。机制不复杂：平台把“把关”当成主要价值，每个变更都要签字，产能被审批吃满，做产品的时间被挤掉，Golden Path 越来越差，团队更不愿走标准路径。修复动作有三条：把能自动化的检查从审批里拿出来（清单第 6、8、11、14、16、19 项）；给例外一条有到期日的通道，并统计例外率；定期在季度会上看“跨团队等待时间”和“自助率”，而不是“审了多少单”。微软 CoE 指南那三条转型信号，正是这个失败模式的早期预警。</p>
+<p><strong>失败模式二：能力目录失修。</strong> 症状是目录里的条目版本对不上、文档链接 404、owner 已经离职、团队绕过目录自己建。机制是：目录被当成“上线时填一次的表单”，而不是“持续维护的产品”。修复动作：目录即代码 + CI 校验 + stale 标记 + 季度盘点 + 把“新场景复用目录资产的比例”作为平台团队自己的 KPI。反直觉的是：目录条目不是越多越好；条目数涨而复用率不动，说明目录在变成仓库，而不是市场。</p>
+<p><strong>失败模式三：配额拍脑袋。</strong> 症状是月底账单突然翻倍、团队偷偷多开 Key、预算会变成“谁嗓门大谁多拿”。机制是配额按人头或按历史平均值分配，既没有基线也没有预测。修复动作：先做 3 个月 showback 拿真实分布；用“试点用量 × 增长系数”做初始配额；把超限策略（降级、排队、拒绝）写进申请单；每季度按实际消耗调一次，记录公开。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">这三个失败模式会互相强化：审批越多，目录越没人维护；目录越差，团队越绕开标准；绕开的团队越多，配额与成本越失控；成本越失控，审批又越多。打断循环的支点通常不是加人，而是把“例外率、复用率、自助率”三个数字放到台面上，按季度对账。</span></div><div class="callout-body">
+</div></div>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：平台负责人（A）｜季度失败模式复盘、改进项清单｜例外率、stale 条目占比、超配额申请占比三项连续两个季度下降。</p>
+<h2 id="2212-管理者视角平台是一笔杠杆不是一笔开销">22.12 管理者视角：平台是一笔杠杆，不是一笔开销<a class="anchor" href="#2212-管理者视角平台是一笔杠杆不是一笔开销" aria-label="本节锚点" title="锚点">#</a></h2>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title"><strong>给平台算账，要算三笔，而不是一笔</strong></span></div><div class="callout-body"><p>第一笔是平台成本：8–12 人的团队、共享基础设施、支持与培训，按年计。第二笔是复用收益：如果 Golden Path 把新场景上线周期从 11 周压到 2 周，20 个团队每年少排的等待时间就是可折算的产能；如果能力目录让 60% 的新场景不再自建检索与评测，省下的是重复建设的工程人力。第三笔是风险成本：没有配额与 showback 时，成本失控是必然；没有审计与审批矩阵时，一次数据外泄的代价远超平台全年预算。
+建议用“上线周期、复用率、单位任务成本、事故率”四项做季度对账，不要用“完成了多少需求”考核平台团队：用需求数考核会变外包队，单用采用率考核会变审批衙门；四项一起看，才有机会把平台做成杠杆。</p>
+</div></div>
+<p>平台预算可按“人头 60%–70%、基础设施 20%–30%、支持与培训 10%”估算；这不是行业统计，而是本书的编排建议：平台的主要成本是人，这也解释了为什么编制必须写进章程——没有编制承诺的平台，第一年做完 Golden Path，第二年就被抽人去救业务项目。</p>
+<p>管理者常问：平台团队要不要背业务指标？建议“背间接指标，不背直接指标”。平台对上线周期、复用率、自助率、单位成本、事故率负责；收入、转化、满意度由业务 owner 负责。连接点是场景 owner 制：每个生产场景必须有业务 owner 与 on-call owner，平台提供能力与证据，业务承担后果。这条边界写不清，平台就会在出事后被要求“保证 AI 不出错”，而这在工程上是不可能承诺的。</p>
+<p><strong>谁负责 ｜ 交付物 ｜ 验收指标</strong>：CFO 或数字化负责人（A）、平台负责人（R）｜平台年度预算与 ROI 测算、季度对账报告｜四项指标季度可对账；平台预算占企业 AI 总预算的比例稳定在合理区间，且单位任务成本逐季下降。</p>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>平台与项目的分界是“有没有内部客户”：有客户名单、SLA、长期产品团队与可计量复用，才叫平台；否则只是公共项目组。项目制做不出平台的根因是 backlog 耦合——跨团队排队的任务耗时可达无需等待任务的 10–12 倍（Bottcher 转引的电信内部研究）。</li>
+<li>组织模式随规模切换：早期用 CoE 统一标准，成熟后转向顾问式；10–30 个团队默认混合式，前提是章程写清决策权。平台团队最小配置约 8–12 人，能买的尽量买，人力留给接口与体验。</li>
+<li>能力目录要“即代码”：schema 校验、owner 制、SemVer、stale 标记、季度退役；没有 owner 的条目视为不存在。</li>
+<li>配额的第一原则是默认额度自动给、超默认才申请；先做 12 个月 showback，账目对得上再试点 chargeback。</li>
+<li>支持分级按业务后果定义严重级，工单必须带证据包；重复工单与文档缺失是 Golden Path 的改进输入。</li>
+<li>采用度看板只放能改变决策的指标，例外率往往比采用率更能暴露问题；指标不用于排名。</li>
+<li>三个高频失败模式——审批衙门、目录失修、配额拍脑袋——会互相强化，打断循环的支点是公开例外率、复用率与自助率。</li>
+</ul>
+<p><strong>决策规则清单</strong></p>
+<ul>
+<li>如果新场景上线周期 P90 连续两个季度不降 → 先查 Golden Path 覆盖与例外流程，不要先加人。</li>
+<li>如果业务开始偷偷采购外部 AI 工具 → 先查审批时长与配额体验，这通常是影子 AI 的信号。</li>
+<li>如果目录条目增长但复用率不动 → 停止新增条目，先做盘点与退役。</li>
+<li>如果账单无法归属到业务 → 先补计量标签与 showback，暂缓 chargeback。</li>
+<li>如果平台团队被要求为业务错误背书 → 回到章程，把场景 owner 制写进上线检查清单。</li>
+<li>如果管理层要考核平台 → 用上线周期、复用率、单位成本、事故率四项，别用需求数或单一采用率。</li>
+</ul>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>★ 用三条判据判断：你所在组织的“AI 平台”目前更像平台还是项目？请各举一个证据。</li>
+<li>★★ 某企业 12 个团队、30 个场景，安全部要求所有 Agent 上线前平台签字，上线周期从 3 周变成 9 周。请给出三条改造动作，并说明每条动作对应本章哪个失败模式。</li>
+<li>★★★ Golden Path 的采纳率是 85%，但 P90 上线周期仍是 30 天。请列出三种可能原因，并设计一个区分它们的度量。</li>
+<li>★★（动手）用模板 A、B、C、D 中任意两个，为你的团队写出一页可直接使用的文档：平台章程要点、一个能力目录条目、一张配额申请单，或一份 20 项上线检查清单。要求每项都有负责人。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><a href="https://tag-app-delivery.cncf.io/whitepapers/platforms/" target="_blank" rel="noopener noreferrer">CNCF Platforms White Paper</a>：平台、平台团队与 golden path 的权威定义，本章多处引用；读“Attributes of platforms”与“How to measure the success of platforms”两节即可。</li>
+<li><a href="https://tag-app-delivery.cncf.io/whitepapers/platform-eng-maturity-model/" target="_blank" rel="noopener noreferrer">CNCF Platform Engineering Maturity Model</a>：五个方面（投资、采用、接口、运营、度量）× 四个等级的成熟度模型，适合做平台自评；注意它的提醒：更高等级意味着更高投入，不是越高越好。</li>
+<li><a href="https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ai-agents/organization-people-readiness-plan" target="_blank" rel="noopener noreferrer">Microsoft CAF：Organizational readiness for AI agents</a>、<a href="https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ai/center-of-excellence" target="_blank" rel="noopener noreferrer">Establish an AI Center of Excellence</a>、<a href="https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ai-agents/operational-standards" target="_blank" rel="noopener noreferrer">Operational standards for AI agents</a>：运营模式、CoE 转型信号、showback/chargeback 判据，以及发布、变更、退役、监控、事故分级与成本标准；厂商自述，需结合自身情况裁剪。</li>
+<li><a href="https://martinfowler.com/articles/talk-about-platforms.html" target="_blank" rel="noopener noreferrer">Evan Bottcher：What I Talk About When I Talk About Platforms</a>（2018-03-05）：backlog 耦合、平台即内部产品、“铺好的路”，是本章论证主线的来源。</li>
+<li><a href="https://newsletter.pragmaticengineer.com/p/how-uber-uses-ai-for-development" target="_blank" rel="noopener noreferrer">The Pragmatic Engineer：How Uber uses AI for development</a>（2026-03）：Uber 内部 AI 平台的采用数据与成本压力；二手报道、部分付费，引用需标注口径。</li>
+<li><a href="ch17-enterprise-architecture.html" class="link-internal">第 17 章</a>、<a href="ch18-evaluation-engineering.html" class="link-internal">第 18 章</a>、<a href="ch20-reliability-ops.html" class="link-internal">第 20 章</a>、<a href="ch21-security-compliance.html" class="link-internal">第 21 章</a>、<a href="ch24-scale-up.html" class="link-internal">第 24 章</a>：本章的上下游——平台建在什么架构上、评估门禁怎么设、值班怎么接、安全怎么审，以及从试点到规模化的阶段门怎么过。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch21-security-compliance.html"><span class="pager-label">上一章</span><span class="pager-title">安全、合规与红队</span></a>
+<a class="pager-slot pager-next" href="ch23-industry-patterns.html"><span class="pager-label">下一章</span><span class="pager-title">行业落地模式</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子一个真实的问题">引子：一个真实的问题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#221-平台与项目差别在有没有内部客户">22.1 平台与项目：差别在“有没有内部客户”</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#222-组织模式coe联邦与混合">22.2 组织模式：CoE、联邦与混合</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#223-平台章程把谁说了算写下来">22.3 平台章程：把“谁说了算”写下来</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#224-golden-path从-0-到上线的标准路径">22.4 Golden Path：从 0 到上线的标准路径</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#225-模板-b上线检查清单20-项">22.5 模板 B：上线检查清单（20 项）</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#226-能力目录六类资产的注册版本与退役">22.6 能力目录：六类资产的注册、版本与退役</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#227-配额与-showback把预算变成可自助申请的额度">22.7 配额与 showback：把预算变成可自助申请的额度</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#228-支持分级自助值班专家供应商">22.8 支持分级：自助、值班、专家、供应商</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#229-采用度指标看板只放能改变决策的数字">22.9 采用度指标：看板只放能改变决策的数字</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#2210-变更管理与培训让升级不再是事故">22.10 变更管理与培训：让升级不再是事故</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#2211-失败模式审批衙门目录失修配额拍脑袋">22.11 失败模式：审批衙门、目录失修、配额拍脑袋</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#2212-管理者视角平台是一笔杠杆不是一笔开销">22.12 管理者视角：平台是一笔杠杆，不是一笔开销</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

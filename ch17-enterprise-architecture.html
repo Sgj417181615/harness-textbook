@@ -1,0 +1,1271 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 17 章 企业参考架构与部署形态 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 17 章 企业参考架构与部署形态 一家三千人的医疗器械公司，安全委员会问了一个看似简单的问题：我们的 Agent 到底跑在哪？工程团队拿出三张图：市场部用的是 SaaS 办公助手，客服中心跑在公司云账号里，研究院的系统因为要接未公开的临床数据，装在了机房。三张图都对，却拼不到一起——身份有三套，日志在三个地方，审计时没人说得清一份客户联系人清单被谁读过。技术上每套都“能跑”，企业层面却回答不了：这条数据链的边界在哪，出了事谁举证。本章回答三件事：Harness 放进企业网络后长什么样，四种形态各自牺牲什么、换到什么，怎样画出一张画得出又管得住的参考架构。 本章学习目标 能说出四种部署形态在身份、模型、运行时、工具、数据五个位置上的差异，并为给定条件选出形态。 能画出七平面参考架构，指出每个平面的关键接口、可替换组件与首要故障域。 能标出用户请求、工具调用、审计导出三条数据流上的跨信任边界点，并给出管控措施。 能写出模型网关路由与配额、沙箱网络策略、审计事件 schema 三份可评审的配置。 能判断哪些责任可以外包、哪些必须留下，并用 TCO 结构向管理层解释形态选择。 引子：一张画不出边界的架构图 下面这个场景由多家企业访谈拼接而成，数字用于说明结构性矛盾，不对应具体公司。 一家 3,200 人的医疗器械公司，三个事业部各做了一个 Agent：市场部买了 SaaS 客服助手，坐席用企业账号单点登录，客户联系人清单随问题发给模型；客服中心自建工单摘要 Agent，跑在公司云账号的 Kubernetes 里，模型走公网 API；研究院做注册资料审阅，因为要接未公开的临床数据，系统装在机房，模型是院内 GPU 上的开源权重。 三套系统都通过了上线评审。第二年外部审计抽到一次客户数据访问，发现四个问题：同一名员工在三个系统里有三个账号，离职流程只覆盖一套；客服中心的模型调用日志">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第五篇　落地：企业 Harness 实战</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item is-current"><a href="ch17-enterprise-architecture.html" aria-current="page"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 17 章</span>
+<span class="doc-part">第五篇　落地：企业 Harness 实战</span>
+<span class="doc-reading">约 41 分钟 · 17,326 字</span></div>
+<div class="doc-body">
+<h1 id="第-17-章-企业参考架构与部署形态">第 17 章　企业参考架构与部署形态<a class="anchor" href="#第-17-章-企业参考架构与部署形态" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>一家三千人的医疗器械公司，安全委员会问了一个看似简单的问题：我们的 Agent 到底跑在哪？工程团队拿出三张图：市场部用的是 SaaS 办公助手，客服中心跑在公司云账号里，研究院的系统因为要接未公开的临床数据，装在了机房。三张图都对，却拼不到一起——身份有三套，日志在三个地方，审计时没人说得清一份客户联系人清单被谁读过。技术上每套都“能跑”，企业层面却回答不了：这条数据链的边界在哪，出了事谁举证。本章回答三件事：Harness 放进企业网络后长什么样，四种形态各自牺牲什么、换到什么，怎样画出一张画得出又管得住的参考架构。</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能说出四种部署形态在身份、模型、运行时、工具、数据五个位置上的差异，并为给定条件选出形态。</li>
+<li>能画出七平面参考架构，指出每个平面的关键接口、可替换组件与首要故障域。</li>
+<li>能标出用户请求、工具调用、审计导出三条数据流上的跨信任边界点，并给出管控措施。</li>
+<li>能写出模型网关路由与配额、沙箱网络策略、审计事件 schema 三份可评审的配置。</li>
+<li>能判断哪些责任可以外包、哪些必须留下，并用 TCO 结构向管理层解释形态选择。</li>
+</ul>
+<h2 id="引子一张画不出边界的架构图">引子：一张画不出边界的架构图<a class="anchor" href="#引子一张画不出边界的架构图" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>下面这个场景由多家企业访谈拼接而成，数字用于说明结构性矛盾，不对应具体公司。</p>
+<p>一家 3,200 人的医疗器械公司，三个事业部各做了一个 Agent：市场部买了 SaaS 客服助手，坐席用企业账号单点登录，客户联系人清单随问题发给模型；客服中心自建工单摘要 Agent，跑在公司云账号的 Kubernetes 里，模型走公网 API；研究院做注册资料审阅，因为要接未公开的临床数据，系统装在机房，模型是院内 GPU 上的开源权重。</p>
+<p>三套系统都通过了上线评审。第二年外部审计抽到一次客户数据访问，发现四个问题：同一名员工在三个系统里有三个账号，离职流程只覆盖一套；客服中心的模型调用日志留在供应商控制台，导出要开工单，最后只拿到最近 7 天；研究院的日志记录了“谁登录”，没记录“谁让 Agent 读了哪份文件”；市场部合同写着“子处理者变更需通知”，一年没人收到通知。</p>
+<p>四个问题没有一个是模型能力问题，全是边界与责任问题：数据在哪、身份谁签发、日志归谁、升级谁决定。</p>
+<h2 id="171-五个位置问题形态差异到底是什么">17.1 五个位置问题：形态差异到底是什么<a class="anchor" href="#171-五个位置问题形态差异到底是什么" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>选形态时，最没用的问题是“哪个先进”，最有用的是一张五格表：身份、模型、运行时、工具、数据分别在哪。填完五个位置，四种形态的差别只剩三个轴：数据离企业边界多远、谁承担运维与事故责任、升级由谁控制。有四个判断决定后面所有取舍。</p>
+<p><strong>“企业的形态”是伪问题。</strong> 超过五百人的企业几乎不会只用一种形态：办公助手在 SaaS、客服在云账号、临床与研发数据在机房（经验判断）。要决策的是“每个场景的形态”，以及多个形态能否收敛到同一套身份、审计与治理。</p>
+<p><strong>迁移方向不对称。</strong> SaaS 走向私有化是加控制点，反向几乎不可能，因为审计要求与合同条款已经固定了责任。第一次选形态要按三年后的合规要求选。</p>
+<p><strong>形态决定升级节奏。</strong> 供应商灰度只能选通道；镜像版本化要自己排发布列车；气隙的升级以季度计。选形态，等于选“自己的模型能力落后公网多久”。</p>
+<p><strong>成本大头不在账单上。</strong> 身份集成、日志取证、网络出口、跨区流量、平台值班在任何形态里都存在，只是分别折进了实施费与人力。只看月账单，结论一定是 SaaS 最便宜，而这个结论通常是错的。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 660 398" role="img" aria-label="四种部署形态在数据位置与运维责任两个维度上的位置">
+      <text x="330" y="16" text-anchor="middle" font-size="12" fill="var(--muted)">运维与事故责任更多由供应商承担</text>
+      <text x="330" y="392" text-anchor="middle" font-size="12" fill="var(--muted)">运维与事故责任更多由企业承担</text>
+      <line x1="70" y1="190" x2="600" y2="190" stroke="var(--line)" stroke-width="1.5"/>
+      <line x1="335" y1="32" x2="335" y2="348" stroke="var(--line)" stroke-width="1.5"/>
+      <text x="596" y="182" text-anchor="end" font-size="11" fill="var(--muted)">数据离企业边界更远 →</text>
+      <text x="76" y="182" font-size="11" fill="var(--muted)">← 数据留在企业内</text>
+      <rect x="352" y="46" width="240" height="122" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="364" y="68" font-size="13" font-weight="600" fill="var(--ink)">SaaS 多租户</text>
+      <text x="364" y="90" font-size="12" fill="var(--ink)">数据：供应商云，可能多区域</text>
+      <text x="364" y="110" font-size="12" fill="var(--ink)">运维：供应商</text>
+      <text x="364" y="130" font-size="12" fill="var(--muted)">换取周级上线；隔离与取证靠合同</text>
+      <text x="364" y="150" font-size="12" fill="var(--muted)">升级只能选通道与窗口</text>
+      <rect x="352" y="212" width="240" height="122" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="364" y="234" font-size="13" font-weight="600" fill="var(--ink)">单租户 VPC</text>
+      <text x="364" y="256" font-size="12" fill="var(--ink)">数据：企业云账号与区域</text>
+      <text x="364" y="276" font-size="12" fill="var(--ink)">运维：共担，应用归供应商</text>
+      <text x="364" y="296" font-size="12" fill="var(--muted)">换取网络隔离与区域驻留</text>
+      <text x="364" y="316" font-size="12" fill="var(--muted)">代价是网络与平台人力自付</text>
+      <rect x="72" y="212" width="240" height="122" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="84" y="234" font-size="13" font-weight="600" fill="var(--ink)">私有化（客户机房）</text>
+      <text x="84" y="256" font-size="12" fill="var(--ink)">数据：客户机房，不出内网</text>
+      <text x="84" y="276" font-size="12" fill="var(--ink)">运维：客户全责</text>
+      <text x="84" y="296" font-size="12" fill="var(--muted)">换取数据不出门；GPU 常闲置</text>
+      <text x="84" y="316" font-size="12" fill="var(--muted)">升级按季度发布列车</text>
+      <rect x="72" y="46" width="240" height="122" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="84" y="68" font-size="13" font-weight="600" fill="var(--ink)">托管私有云（驻场或远程运维）</text>
+      <text x="84" y="90" font-size="12" fill="var(--ink)">数据：企业内；运维：合同外包</text>
+      <text x="84" y="110" font-size="12" fill="var(--muted)">适用：有数据边界但缺运维能力</text>
+      <text x="84" y="130" font-size="12" fill="var(--muted)">风险：边界写在合同里，不在网络里</text>
+      <text x="76" y="364" font-size="12" fill="var(--accent)">完全离线（气隙）压在左下角再往下一格：无外网，唯一通道是介质与审批</text>
+    </svg>
+  </div>
+  <figcaption>图 17-1　四种部署形态不是四个产品档次，而是“数据在哪”与“谁扛事故”的四种组合；左上角的托管私有云是被忽略的第五种组合（来源：本书整理，形态定义见 17.2–17.5）</figcaption>
+</figure>
+<p>图 17-1 的左上角常被忽略：托管私有云——数据在企业内、运维外包，边界写在合同里而不在网络策略里。它是很多医院与大企业的真实选择。</p>
+<p>结论：顺序是先定数据分级与驻留，再定运维责任，最后才谈预算。反过来做，几乎一定会在审计或扩容时返工。</p>
+<h2 id="172-saas-多租户用确定性换速度">17.2 SaaS 多租户：用确定性换速度<a class="anchor" href="#172-saas-多租户用确定性换速度" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>适用条件。</strong> 员工数百到数千、数据以内部公开与一般业务为主、没有受监管数据必须落地的要求、希望两周内看到价值。通用办公助手、客服草稿、内部知识问答是典型；只要会碰到 PHI、未公开财报、源代码或证件号码，就不该把 SaaS 当默认选项。</p>
+<p><strong>组件与数据流。</strong> 企业侧只剩企业 IdP、DLP 代理与客户端；供应商侧承担边缘网关、模型网关、运行时、沙箱、存储与轨迹（Trace）。路径是：浏览器 → 供应商边缘 → 断言校验 → 模型网关 → 模型 → 工具或沙箱 → 租户存储；三个跨边界点是 IdP 断言、企业数据入云、SaaS 到模型子处理者的推理流量。</p>
+<p><strong>信任边界。</strong> 企业委托出去四件事：租户隔离、子处理者管理、备份与删除、大部分取证能力；第四件最容易被低估。共享模型池还是“第四方风险”——数据会经过不在合同里的模型供应商。上线前至少拿到子处理者清单、变更通知条款、日志导出与留存说明。</p>
+<p><strong>运维与升级。</strong> 供应商负责运行时与升级，企业负责数据分类、身份配置、DLP 与用量治理，业务方对结果负责（见表 17-2）。升级由供应商灰度推进，企业通常只能选通道与窗口，多数 SaaS 不提供版本 pin；提示词与工具 schema 的破坏性变更，常在某个周末到达。</p>
+<p><strong>成本与失败。</strong> 低资本支出、高运营支出，按席位、token、日志与出口计费；隐性成本在身份集成、数据出口、审计取证三处。典型失败是受监管数据进了共享租户、子处理者链不清导致违约、出事后拿不到完整日志、请求被路由到未获批区域。</p>
+<p>结论：SaaS 买的是确定的交付速度，代价是确定的取证上限。用它承担受监管场景，等于把合规责任交给一份没读过的合同。</p>
+<h2 id="173-单租户-vpc把数据面搬进自己的云账号">17.3 单租户 VPC：把数据面搬进自己的云账号<a class="anchor" href="#173-单租户-vpc把数据面搬进自己的云账号" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>适用条件。</strong> 中大型企业，需要网络隔离与区域驻留，能接受“供应商管应用、企业管云账号”的分工；前提是已有云基础设施团队能管私网、对等连接、密钥与日志。金融、医疗与跨国企业的内部系统大多落在这个形态。</p>
+<p><strong>组件与数据流。</strong> 骨架是企业云账号与私网：PrivateLink 或 Private Endpoint、VPC 对等，必要时加专线。上面依次是企业 IdP、模型网关、跑在 Kubernetes 上的运行时、microVM 沙箱、对象存储与向量库、云 KMS、集中日志。数据流是办公网 → 私网入口 → 运行时 → 模型端点 → 工具 → 存储；两条外部边界是企业 VPC 到供应商控制面（许可、遥测、计费）与企业 VPC 到模型供应商（推理流量）。</p>
+<p><strong>信任边界。</strong> 云账号边界比 SaaS 清晰，但要守住一条原则：供应商控制面只接触元数据与许可，不接触数据面。这条原则在架构图上容易写、在实现里容易破——很多产品默认把轨迹与诊断日志上传到供应商侧。</p>
+<p><strong>运维与升级。</strong> 企业负责网络、身份、数据与安全组，供应商负责应用与升级，事件响应共担，必须有联合 runbook，否则事故现场会出现两边都在等对方排查。升级走镜像或 Helm chart 的版本化，按窗口审批；回滚依赖私有镜像仓库保留上一版。</p>
+<p><strong>成本与失败。</strong> 基础设施自付加软件许可，平台人力约 0.5–2 个全职当量（经验值，随团队差异大）；最常被低估的是网络——NAT、专线、跨区流量在长连接与流式响应下会被放大。典型失败是私网端点没覆盖全部模型 API、多租户没配 NetworkPolicy、日志导不进 SIEM。</p>
+<p>结论：VPC 是“责任可以切开”的形态，切得开不开，取决于用配置证明边界，而不是用架构图声明边界。</p>
+<h2 id="174-私有化数据不出机房运维不外包">17.4 私有化：数据不出机房，运维不外包<a class="anchor" href="#174-私有化数据不出机房运维不外包" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>适用条件。</strong> 数据不得出机房，但允许联网做许可校验与补丁更新。金融核心、医院院内、车企研发网、大型制造产线是典型；交付方式通常是“软件订阅加年度支持”，而不是买断。</p>
+<p><strong>组件与数据流。</strong> 机房的 Kubernetes 与存储、GPU 推理集群（vLLM、TensorRT-LLM 这类框架）、模型网关、企业 IdP（多为 AD 或 LDAP）、KMS 或 HSM、备份与灾备、堡垒机与审计。数据流分四区：办公网 → DMZ → 应用区 → 模型 GPU 区 → 存储区，运维流量一律经堡垒机；三个跨边界点是应用区到模型区、运维通道到生产、供应商远程支持通道。</p>
+<p><strong>信任边界。</strong> 物理与网络边界由客户负责，这是私有化最确定的部分；最不确定的是供应商交付物。要求 SBOM、镜像签名与漏洞通告，是最该坚持的三项；远程支持必须临时授权、全程录屏、事后回收，否则“私有化”只是把数据搬进机房、把访问权留在外面。</p>
+<p><strong>运维与升级。</strong> 客户负责基础设施、值班、安全与备份；供应商负责缺陷修复与兼容性说明，共享漏洞通告。升级是镜像仓库同步加离线包，按季度或半年的发布列车推进，按机房灰度，保留上一版回滚介质。节奏定下后要管好业务预期——管不好，业务方一定会绕过平台自己接公网模型。</p>
+<p><strong>成本与失败。</strong> GPU 与存储的资本支出最大，利用率常低于三成，人力通常 3–8 个全职当量（经验值）；优化空间在推理批处理与量化、按场景分配配额、把非敏感场景挪回 SaaS 或 VPC。典型失败是按峰值采购 GPU 导致闲置、版本漂移让 token 计数与 tool calling 格式对不上、向量库与审计日志没纳入备份。</p>
+<p>结论：私有化买的不是“更安全”，而是“数据不出门”这一条确定性；代价是把运维、升级与容量规划全部内化。</p>
+<h2 id="175-完全离线唯一通道是介质">17.5 完全离线：唯一通道是介质<a class="anchor" href="#175-完全离线唯一通道是介质" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>适用条件。</strong> 军工、涉密、关键基础设施，部分车企的试验场与产线。硬条件是无互联网、无外部 DNS、无远程运维，更新只能靠人工介质；任何“其实可以连一下”的例外，都会让这个形态退化成私有化加一堆不受控的旁路。</p>
+<p><strong>组件与数据流。</strong> 气隙 Kubernetes、本地模型权重与推理框架、本地镜像仓库、离线包与签名校验、离线许可、本地 IdP、本地全量轨迹、离线评测集。数据流只有一条：介质从导入区进来，经杀毒、SBOM 比对、签名验证进入内网仓库，再分发到生产。所以最重要的“接口”不是 API，而是导入流程。</p>
+<p><strong>信任边界。</strong> 边界就是介质与审批。网络攻击面变小、供应链攻击面变大：一个被污染的安装包，在这里没有外部情报能帮你发现。SLSA 这类完整性框架与签名哈希清单，重要性高于网络防护设备。公开资料中有这类交付的产品化尝试，如 NVIDIA AI Enterprise 的离线交付（厂商文档，访问日期 2026-11-25；厂商自述，未独立验证）。</p>
+<p><strong>运维与升级。</strong> 客户承担全部运维责任，供应商只能交付经签名的离线包与人工支持，无法远程排障，平均修复时间显著变长。升级按季度或半年推进，升级前必须在隔离环境回放评测集；回滚依赖介质保留，所以“上一版介质存哪”必须写进 runbook。</p>
+<p><strong>成本与失败。</strong> 四种形态里最高：GPU、人力、冗余叠加，加上“生态版本落后公网一到两个季度”的机会成本。典型失败是依赖漏洞无法及时修补、业务方用手机热点或双网卡绕过、介质带入恶意软件、许可过期导致整批停机。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">气隙不是安全结论，而是交付约束。它把风险从“外部攻击”转移到“内部介质与供应链”，同时把能力更新变成以季度计的事。把“我们要气隙”当安全口号的项目，最后大多会在“业务要联网”和“安全要离线”之间反复拉扯；正确做法是先算清升级代价与替代路径。</span></div><div class="callout-body">
+</div></div>
+<h2 id="176-四形态对照与部署决策矩阵">17.6 四形态对照与部署决策矩阵<a class="anchor" href="#176-四形态对照与部署决策矩阵" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>表 17-1 的十二行里，真正决定选型的是前四行：数据位置、身份、模型、日志；后八行是结果，不是原因。</p>
+<p><strong>表 17-1　四种部署形态对照（同一场景在四种形态下的结构性差异）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>SaaS 多租户</th>
+<th>单租户 VPC</th>
+<th>私有化（客户机房）</th>
+<th>完全离线（气隙）</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>数据位置</td>
+<td>供应商云，可能多区域</td>
+<td>企业云账号与指定区域</td>
+<td>客户机房内网</td>
+<td>客户内网，无外网</td>
+</tr>
+<tr>
+<td>身份</td>
+<td>企业 IdP 联邦（OIDC/SAML）</td>
+<td>企业 IdP，VPC 内校验</td>
+<td>AD/LDAP 或本地 IdP</td>
+<td>本地 IdP，离线账号库</td>
+</tr>
+<tr>
+<td>模型</td>
+<td>供应商托管，共享模型池</td>
+<td>供应商模型 API 或自建</td>
+<td>自建 GPU 推理</td>
+<td>本地权重，离线升级</td>
+</tr>
+<tr>
+<td>日志与取证</td>
+<td>供应商侧，按合同导出</td>
+<td>自托管或双写</td>
+<td>全量自托管</td>
+<td>全量自托管，靠介质导出</td>
+</tr>
+<tr>
+<td>信任边界</td>
+<td>租户隔离靠供应商</td>
+<td>云账号 + 私网 + 安全组</td>
+<td>机房 + 网络分区</td>
+<td>物理 + 介质</td>
+</tr>
+<tr>
+<td>运维主责</td>
+<td>供应商</td>
+<td>共担</td>
+<td>客户</td>
+<td>客户全责</td>
+</tr>
+<tr>
+<td>升级控制</td>
+<td>供应商灰度，选通道</td>
+<td>镜像版本化，审批窗口</td>
+<td>发布列车，季度或半年</td>
+<td>介质，季度或半年</td>
+</tr>
+<tr>
+<td>弹性</td>
+<td>最好</td>
+<td>好</td>
+<td>受 GPU 容量限制</td>
+<td>无</td>
+</tr>
+<tr>
+<td>上线周期（量级）</td>
+<td>周</td>
+<td>月</td>
+<td>季</td>
+<td>半年以上</td>
+</tr>
+<tr>
+<td>单位成本曲线</td>
+<td>低起步、高增长</td>
+<td>中</td>
+<td>高固定</td>
+<td>最高</td>
+</tr>
+<tr>
+<td>首发团队</td>
+<td>业务 + IT</td>
+<td>平台工程 + 安全</td>
+<td>基础设施 + 平台工程</td>
+<td>基础设施 + 保密专员</td>
+</tr>
+<tr>
+<td>最适合</td>
+<td>通用办公、客服草稿</td>
+<td>中大型、受监管内部系统</td>
+<td>金融核心、医院、研发</td>
+<td>涉密、军工、关键设施</td>
+</tr>
+</tbody></table></div>
+<p>表 17-1 只说明差异在哪，不说明责任归谁。责任的迁移规律单独用 RACI 看更清楚：注意最后两行的 A 永远是客户。</p>
+<p><strong>表 17-2　运维责任随形态迁移（每格两个字母：第一个是 R 即执行方，第二个是 A 即最终负责方；S 为供应商，C 为客户）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>活动</th>
+<th>SaaS 多租户</th>
+<th>单租户 VPC</th>
+<th>私有化</th>
+<th>完全离线</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>身份联邦与账号生命周期</td>
+<td>S / C</td>
+<td>S / C</td>
+<td>C / C</td>
+<td>C / C</td>
+</tr>
+<tr>
+<td>私网、出口与网络策略</td>
+<td>S / C</td>
+<td>C / C</td>
+<td>C / C</td>
+<td>C / C</td>
+</tr>
+<tr>
+<td>运行时部署与版本升级</td>
+<td>S / S</td>
+<td>S / S</td>
+<td>C / C</td>
+<td>C / C</td>
+</tr>
+<tr>
+<td>模型能力与推理可用性</td>
+<td>S / S</td>
+<td>S / C</td>
+<td>C / C</td>
+<td>C / C</td>
+</tr>
+<tr>
+<td>数据存储、备份与恢复</td>
+<td>S / S</td>
+<td>C / C</td>
+<td>C / C</td>
+<td>C / C</td>
+</tr>
+<tr>
+<td>审计日志留存与导出</td>
+<td>S / C</td>
+<td>S / C</td>
+<td>C / C</td>
+<td>C / C</td>
+</tr>
+<tr>
+<td>事故响应与对外沟通</td>
+<td>S / C</td>
+<td>S / C</td>
+<td>C / C</td>
+<td>C / C</td>
+</tr>
+<tr>
+<td><strong>数据分级与保留策略</strong></td>
+<td><strong>C / C</strong></td>
+<td><strong>C / C</strong></td>
+<td><strong>C / C</strong></td>
+<td><strong>C / C</strong></td>
+</tr>
+<tr>
+<td><strong>场景验收与业务后果</strong></td>
+<td><strong>C / C</strong></td>
+<td><strong>C / C</strong></td>
+<td><strong>C / C</strong></td>
+<td><strong>C / C</strong></td>
+</tr>
+</tbody></table></div>
+<p>最后两行说明：无论选哪种形态，数据分级与保留策略、场景验收与业务后果这两项无法外包；写进合同也不会生效，因为它们需要企业内部的知识与授权。其余都可外包，判断标准只有一条：出问题时，谁离证据最近。</p>
+<p>表 17-3 的用法不是查表得答案，而是排除明显不合适的形态，再比较剩下两个的代价。</p>
+<p><strong>表 17-3　部署决策矩阵：合规等级 × 数据敏感度 × 团队规模 × 预算</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>情形</th>
+<th>合规等级</th>
+<th>数据敏感度</th>
+<th>团队规模</th>
+<th>预算</th>
+<th>建议形态</th>
+<th>理由与首个动作</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>通用办公助手、客服草稿</td>
+<td>低（无行业监管）</td>
+<td>公开或内部</td>
+<td>&lt; 50 人</td>
+<td>低</td>
+<td><span class="badge badge-ok">SaaS 多租户</span></td>
+<td>最快验证价值；先签子处理者清单与日志导出条款</td>
+</tr>
+<tr>
+<td>内部知识问答、工单摘要</td>
+<td>中（SOC 2 范围内）</td>
+<td>内部 + 客户 PII</td>
+<td>50–500 人</td>
+<td>中</td>
+<td><span class="badge badge-ok">单租户 VPC</span></td>
+<td>区域驻留与隔离可控；先补私网端点覆盖清单</td>
+</tr>
+<tr>
+<td>临床摘要、事前授权</td>
+<td>高（HIPAA / MDR 边界）</td>
+<td>PHI</td>
+<td>200–2000 人</td>
+<td>中高</td>
+<td><span class="badge badge-ok">私有化或区域化 VPC</span></td>
+<td>PHI 不出受控边界；先签 BAA/DPA，再落审计留痕</td>
+</tr>
+<tr>
+<td>金融核心、合规审查</td>
+<td>高（等保三级 / 模型风险）</td>
+<td>受监管</td>
+<td>500 人以上</td>
+<td>高</td>
+<td><span class="badge badge-ok">私有化 + 单租户混合</span></td>
+<td>数据不出机房，控制面可托管；先定审计留存与 SIEM 对接</td>
+</tr>
+<tr>
+<td>车企全球研发</td>
+<td>高（TISAX / GDPR / 数据出境）</td>
+<td>研发机密 + 个人数据</td>
+<td>1000 人以上</td>
+<td>高</td>
+<td><span class="badge badge-ok">区域化 VPC 组合</span></td>
+<td>按区域驻留，跨境走评估；先做区域标签与流量归属</td>
+</tr>
+<tr>
+<td>涉密、军工、关键设施</td>
+<td>最高</td>
+<td>涉密</td>
+<td>不限</td>
+<td>最高</td>
+<td><span class="badge badge-ok">完全离线</span></td>
+<td>无外网前提；先算清升级代价与离线评测集</td>
+</tr>
+<tr>
+<td>数据非敏感但缺运维人力</td>
+<td>低</td>
+<td>内部</td>
+<td>&lt; 50 人</td>
+<td>中</td>
+<td><span class="badge">托管私有云</span></td>
+<td>数据在内、运维外包；先确认合同里的边界与取证权</td>
+</tr>
+</tbody></table></div>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">1</span><strong>数据能否出边界</strong><small>先问数据，再问能力</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">2</span><strong>能否联网</strong><small>不能则气隙；能则私有化</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">3</span><strong>要隔离与驻留</strong><small>不要则 SaaS；要则 VPC</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">4</span><strong>有无运维能力</strong><small>无则托管私有云</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">5</span><strong>预算与顺序</strong><small>只改变实现顺序，不改变边界</small></div>
+    </div>
+  </div>
+  <figcaption>图 17-2　部署形态的决策路径：前三问都是“边界”问题，预算放在最后；缺运维能力不等于该选 SaaS（来源：本书整理，条件取自 17.2–17.5）</figcaption>
+</figure>
+<p>图 17-2 把表 17-3 压成决策路径。两个细节：其一，预算不在前三问，因为预算只能改变实现顺序，不能改变数据边界；其二，“缺运维能力”不是选 SaaS 的理由，而是选托管私有云的理由。</p>
+<p>最后是混合形态的收敛规则，这是本章最重要的建议：<strong>默认 SaaS、敏感场景 VPC、受监管场景私有化、涉密场景离线，但四种形态必须收敛到同一套身份、同一套审计、同一套治理平面。</strong> 做法是身份只认企业 IdP、审计用同一套 schema 与留存策略、策略以代码下发、成本全部打租户与场景标签。不收敛的后果，就是引子里那四个问题。</p>
+<p>结论：形态是场景级决策，治理是平台级决策；把两者混在一起讨论，会议永远不会结束。</p>
+<h2 id="177-七个平面一张图与七段职责">17.7 七个平面：一张图与七段职责<a class="anchor" href="#177-七个平面一张图与七段职责" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><a href="ch15-enterprise-five-layers.html" class="link-internal">第 15 章</a>的五层模型回答“企业 AI 解决什么问题”，七平面回答工程问题：谁运维、故障在哪、接口是什么。平面划分的硬标准是：<strong>一个平面必须能被单独替换、单独值班、单独定 SLO。</strong> 图 17-3 中前五个平面构成数据面，后两个是横切面；图中按七个平面逐层画出，与表 17-4 的七行一一对应，各平面的职责与接口见该表。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer"><span class="arch-label">接入与身份</span><div class="arch-items"><span>企业 IdP</span><span>SSO / SAML</span><span>SCIM 生命周期</span><span>入口网关</span><span>租户映射</span></div></div>
+      <div class="arch-layer"><span class="arch-label">模型网关</span><div class="arch-items"><span>路由与故障转移</span><span>配额与限流</span><span>脱敏与审核</span><span>缓存</span><span>用量归集</span></div></div>
+      <div class="arch-layer arch-hl"><span class="arch-label">Harness 运行时</span><div class="arch-items"><span>会话与循环</span><span>上下文组装</span><span>子代理</span><span>审批闸门</span><span>事件日志</span></div></div>
+      <div class="arch-layer"><span class="arch-label">工具与执行</span><div class="arch-items"><span>MCP 网关</span><span>沙箱</span><span>出口控制</span><span>短期凭证</span><span>幂等与去重</span></div></div>
+      <div class="arch-layer"><span class="arch-label">数据与知识</span><div class="arch-items"><span>对象存储</span><span>轨迹与成本 OLAP</span><span>向量与图</span><span>语义层</span><span>驻留标签</span></div></div>
+      <div class="arch-layer"><span class="arch-label">观测与评估</span><div class="arch-items"><span>轨迹与指标</span><span>评估与回归门禁</span><span>红队</span><span>SLO 与告警</span><span>分层采样</span></div></div>
+      <div class="arch-layer"><span class="arch-label">治理与运营</span><div class="arch-items"><span>策略即代码</span><span>审批流</span><span>能力注册</span><span>配额与计费</span><span>审计与导出</span></div></div>
+    </div>
+  </div>
+  <figcaption>图 17-3　七平面参考架构：自上而下依次是五个数据面（平面一至五）与两个横切面（平面六 观测与评估、平面七 治理与运营）；上五层决定“能做什么”，下两层决定“出了事能不能说明白”（来源：本书整理；平面编号与表 17-4 的七行一一对应，组件示例见表 17-5）</figcaption>
+</figure>
+<p><strong>表 17-4　七个平面的职责、关键接口与首要故障域</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>平面</th>
+<th>职责（一句话）</th>
+<th>关键接口</th>
+<th>首要故障域</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>一、接入与身份</td>
+<td>统一入口、单点登录、账号生命周期、租户映射、限流与准入</td>
+<td>OIDC/OAuth 2.0、SAML 2.0、SCIM 2.0、mTLS、授权查询</td>
+<td>IdP 故障导致全站不可登录；SCIM 延迟让离职账号仍能调工具</td>
+</tr>
+<tr>
+<td>二、模型网关</td>
+<td>统一模型 API、路由与故障转移、配额、成本归集、脱敏、审计</td>
+<td>OpenAI 兼容 chat/responses、Messages、SSE、usage 回传</td>
+<td>单点；记账错误导致成本失控；上游 API 变更导致流式解析失败</td>
+</tr>
+<tr>
+<td>三、Harness 运行时</td>
+<td>会话与循环、上下文组装、工具调度、子代理、审批、事件日志</td>
+<td>会话事件流（SSE/WS）、JSONL 或 CloudEvents、MCP client、tool calling</td>
+<td>状态存储损坏导致长任务无法续跑；多副本下事件乱序</td>
+</tr>
+<tr>
+<td>四、工具与执行</td>
+<td>工具注册与校验、沙箱执行、出口控制、凭证注入、幂等</td>
+<td>MCP、OpenAPI/JSON Schema、NetworkPolicy/Cilium、SPIFFE</td>
+<td>沙箱逃逸；出口失守导致外泄；凭证泄漏进模型上下文</td>
+</tr>
+<tr>
+<td>五、数据与知识</td>
+<td>原始数据与事件、轨迹与成本 OLAP、向量与图、语义口径、驻留</td>
+<td>S3 API、SQL、PG wire、Cypher/GQL、语义层 API、Iceberg/Delta</td>
+<td>跨租户检索串数据；索引漂移；驻留区域配错</td>
+</tr>
+<tr>
+<td>六、观测与评估</td>
+<td>轨迹、指标、成本、评估集与回归门禁、红队、SLO 与告警</td>
+<td>OTel OTLP 与 GenAI 语义约定、评估集 API、CI 钩子</td>
+<td>全量采样成本爆炸；PII 进轨迹；评估集泄漏导致指标虚高</td>
+</tr>
+<tr>
+<td>七、治理与运营</td>
+<td>策略即代码、审批流、能力注册、配额与计费、审计导出、供应商管理</td>
+<td>OPA bundle API、OCSF/CloudEvents、SIEM 导出、成本 API</td>
+<td>策略漂移；审批成为瓶颈；审计缺口无法举证</td>
+</tr>
+</tbody></table></div>
+<h3 id="平面一-接入与身份">平面一　接入与身份<a class="anchor" href="#平面一-接入与身份" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>职责。</strong> 统一入口、单点登录、账号生命周期与租户映射，是所有流量的必经之处。<strong>接口与组件。</strong> OIDC/SAML 做认证、SCIM 2.0 做供给、SPIFFE 做机器身份；开源 Keycloak、Authentik、OpenFGA，商业 Okta、Entra ID、Ping Identity。<strong>故障域。</strong> IdP 故障全站不可登录；SCIM 延迟让离职账号还能调工具。<strong>最小 → 生产。</strong> OIDC 加网关校验 → SSO + SCIM + 租户隔离 + step-up。身份是唯一不该每场景自建的平面。</p>
+<h3 id="平面二-模型网关">平面二　模型网关<a class="anchor" href="#平面二-模型网关" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>职责。</strong> 统一模型 API、路由、配额、成本归集、脱敏与调用审计。<strong>接口与组件。</strong> OpenAI 兼容的 chat/completions 与 responses 加 SSE 与 usage 回传；开源 LiteLLM、New API、APISIX，商业 Portkey、Kong AI Gateway、Cloudflare AI Gateway，自托管推理用 vLLM 或 TensorRT-LLM。<strong>故障域。</strong> 网关是单点；记账写错导致成本失控且月底才发现；上游 API 变更让流式解析失败。<strong>最小 → 生产。</strong> SDK 直连加密钥轮换 → 多供应商、两级配额、审计与区域标签。没有网关就没有 showback 与区域归属。</p>
+<h3 id="平面三-harness-运行时">平面三　Harness 运行时<a class="anchor" href="#平面三-harness-运行时" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>职责。</strong> 会话与循环、上下文组装、工具调度、子代理、审批闸门与崩溃恢复。<strong>接口与组件。</strong> 会话事件流、事件日志（JSONL 或 CloudEvents）、MCP client 与 tool calling；开源 DSH、LangGraph、Dify，长事务用 Temporal，商业 Bedrock Agents、Foundry Agent Service。<strong>故障域。</strong> 状态存储是最大单点；崩溃后无法续跑会表现为“用户重试、成本翻倍”。<strong>最小 → 生产。</strong> 单进程加 SQLite → 事件溯源、队列与断点续跑（见<a href="ch06-session-loop.html" class="link-internal">第 6 章</a>、<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>）。</p>
+<h3 id="平面四-工具与执行">平面四　工具与执行<a class="anchor" href="#平面四-工具与执行" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>职责。</strong> 工具注册与校验、沙箱执行、出口控制、凭证注入、审批与幂等；它是唯一真正碰到生产数据的平面。<strong>接口与组件。</strong> MCP 或 OpenAPI/JSON Schema、OCI 镜像、NetworkPolicy 或 Cilium；开源 E2B、Firecracker、gVisor、Kata，商业 Modal、Daytona、Cloudflare Sandboxes，策略闸门用 OPA 或 Cedar。<strong>故障域。</strong> 沙箱逃逸、出口失守外泄、工具凭证泄漏进模型上下文。<strong>最小 → 生产。</strong> 子进程加路径白名单 → microVM 级隔离、出口白名单与短期凭证。</p>
+<h3 id="平面五-数据与知识">平面五　数据与知识<a class="anchor" href="#平面五-数据与知识" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>职责。</strong> 文档与事件存储、轨迹与成本 OLAP、向量与图检索、语义口径、驻留；它同时是事实来源与取证来源。<strong>接口与组件。</strong> S3 API、SQL、Cypher/GQL、语义层 API；开源 MinIO、ClickHouse、pgvector、Neo4j、WrenAI，商业对应 S3、Snowflake、Pinecone。<strong>故障域。</strong> 跨租户检索串数据、索引漂移、驻留配错——都是静默失败：系统不报错，答案错了。<strong>最小 → 生产。</strong> Postgres 加 pgvector → 行级权限、客户管理密钥与驻留标签。</p>
+<h3 id="平面六-观测与评估">平面六　观测与评估<a class="anchor" href="#平面六-观测与评估" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>职责。</strong> 轨迹、指标、成本、评估集与回归门禁、SLO；它平时不产生业务价值，出事时决定能不能举证。<strong>接口与组件。</strong> OTel 的 OTLP 与 GenAI 语义约定；开源 Langfuse、Phoenix、Promptfoo，商业 LangSmith、Braintrust、Datadog（方法论见<a href="ch18-evaluation-engineering.html" class="link-internal">第 18 章</a>，SLO 见<a href="ch20-reliability-ops.html" class="link-internal">第 20 章</a>）。<strong>故障域。</strong> 全量采样让观测成本超过推理成本；PII 进轨迹让观测系统变成泄漏源。<strong>最小 → 生产。</strong> 结构化日志加脚本评估 → OTel Collector 与分层采样。</p>
+<h3 id="平面七-治理与运营">平面七　治理与运营<a class="anchor" href="#平面七-治理与运营" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>职责。</strong> 策略即代码、审批流、能力注册、配额与计费、审计导出；产出是证据，不是审批。<strong>接口与组件。</strong> OPA bundle API 或 Cedar、OCSF 或 CloudEvents、SIEM 导出；开源 OPA、Cedar、OpenCost，商业 watsonx.governance 与 Vanta（组织设计见<a href="ch22-platform-operations.html" class="link-internal">第 22 章</a>）。<strong>故障域。</strong> 策略漂移、审批成瓶颈、审计缺口无法举证——都会在第一次外部审计时集中暴露。<strong>最小 → 生产。</strong> 审批单加日志 → 策略即代码与证据自动采集。</p>
+<p><strong>表 17-5　七个平面的可替换组件与演进路径（链接为官方文档，访问日期 2026-11-25；厂商能力会变，选型前复核）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>平面</th>
+<th>开源组件</th>
+<th>商业组件</th>
+<th>最小实现 → 生产实现</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>接入与身份</td>
+<td><a href="https://www.keycloak.org/documentation" target="_blank" rel="noopener noreferrer">Keycloak</a>、<a href="https://docs.goauthentik.io/" target="_blank" rel="noopener noreferrer">Authentik</a>、<a href="https://openfga.dev/docs" target="_blank" rel="noopener noreferrer">OpenFGA</a></td>
+<td><a href="https://developer.okta.com/docs/" target="_blank" rel="noopener noreferrer">Okta</a>、<a href="https://learn.microsoft.com/en-us/entra/identity/" target="_blank" rel="noopener noreferrer">Microsoft Entra ID</a>、<a href="https://docs.pingidentity.com/" target="_blank" rel="noopener noreferrer">Ping Identity</a></td>
+<td>OIDC 登录 + 网关校验 → SSO + SCIM + 租户隔离 + step-up + 工作负载身份</td>
+</tr>
+<tr>
+<td>模型网关</td>
+<td><a href="https://docs.litellm.ai/" target="_blank" rel="noopener noreferrer">LiteLLM</a>、<a href="https://github.com/QuantumNous/new-api" target="_blank" rel="noopener noreferrer">New API</a>、<a href="https://apisix.apache.org/" target="_blank" rel="noopener noreferrer">Apache APISIX</a></td>
+<td><a href="https://portkey.ai/docs/" target="_blank" rel="noopener noreferrer">Portkey</a>、<a href="https://developer.konghq.com/ai-gateway/" target="_blank" rel="noopener noreferrer">Kong AI Gateway</a>、<a href="https://developers.cloudflare.com/ai-gateway/" target="_blank" rel="noopener noreferrer">Cloudflare AI Gateway</a>、<a href="https://learn.microsoft.com/en-us/azure/api-management/genai-gateway-capabilities" target="_blank" rel="noopener noreferrer">Azure APIM</a></td>
+<td>SDK 直连 + 密钥轮换 → 多供应商 + 两级配额 + 审计 + 缓存 + 降级</td>
+</tr>
+<tr>
+<td>Harness 运行时</td>
+<td><a href="https://deepseek-harness.github.io/deepseek-harness/" target="_blank" rel="noopener noreferrer">DeepSeek Harness</a>、<a href="https://docs.langchain.com/oss/python/langgraph/overview" target="_blank" rel="noopener noreferrer">LangGraph</a>、<a href="https://docs.dify.ai/en/introduction" target="_blank" rel="noopener noreferrer">Dify</a>、<a href="https://docs.temporal.io/" target="_blank" rel="noopener noreferrer">Temporal</a></td>
+<td><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/agents.html" target="_blank" rel="noopener noreferrer">Amazon Bedrock Agents</a>、<a href="https://learn.microsoft.com/en-us/azure/ai-foundry/agents/overview" target="_blank" rel="noopener noreferrer">Microsoft Foundry Agent Service</a></td>
+<td>单进程 + SQLite → 事件溯源 + 队列 + 多副本 + 断点续跑 + 审批状态机</td>
+</tr>
+<tr>
+<td>工具与执行</td>
+<td><a href="https://docs.e2b.dev/" target="_blank" rel="noopener noreferrer">E2B</a>、<a href="https://github.com/firecracker-microvm/firecracker" target="_blank" rel="noopener noreferrer">Firecracker</a>、<a href="https://gvisor.dev/docs/" target="_blank" rel="noopener noreferrer">gVisor</a>、<a href="https://katacontainers.io/" target="_blank" rel="noopener noreferrer">Kata</a>、<a href="https://github.com/modelcontextprotocol/modelcontextprotocol" target="_blank" rel="noopener noreferrer">MCP</a></td>
+<td><a href="https://modal.com/docs" target="_blank" rel="noopener noreferrer">Modal</a>、<a href="https://www.daytona.io/docs/en/" target="_blank" rel="noopener noreferrer">Daytona</a>、<a href="https://developers.cloudflare.com/sandbox/" target="_blank" rel="noopener noreferrer">Cloudflare Sandboxes</a>、<a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/code-interpreter-tool.html" target="_blank" rel="noopener noreferrer">Bedrock AgentCore</a></td>
+<td>子进程 + 路径白名单 → microVM/gVisor + 出口白名单 + 短期凭证 + 分级审批</td>
+</tr>
+<tr>
+<td>数据与知识</td>
+<td><a href="https://www.min.io/" target="_blank" rel="noopener noreferrer">MinIO</a>、<a href="https://clickhouse.com/docs" target="_blank" rel="noopener noreferrer">ClickHouse</a>、<a href="https://github.com/pgvector/pgvector" target="_blank" rel="noopener noreferrer">pgvector</a>、<a href="https://neo4j.com/docs/" target="_blank" rel="noopener noreferrer">Neo4j</a>、<a href="https://github.com/Canner/WrenAI" target="_blank" rel="noopener noreferrer">WrenAI</a></td>
+<td><a href="https://docs.aws.amazon.com/s3/" target="_blank" rel="noopener noreferrer">Amazon S3</a>、<a href="https://docs.snowflake.com/" target="_blank" rel="noopener noreferrer">Snowflake</a>、<a href="https://docs.pinecone.io/" target="_blank" rel="noopener noreferrer">Pinecone</a></td>
+<td>Postgres + pgvector + S3 → 分层存储 + 行级权限 + 加密 + 血缘 + 驻留标签</td>
+</tr>
+<tr>
+<td>观测与评估</td>
+<td><a href="https://langfuse.com/docs" target="_blank" rel="noopener noreferrer">Langfuse</a>、<a href="https://arize.com/docs/phoenix" target="_blank" rel="noopener noreferrer">Arize Phoenix</a>、<a href="https://www.promptfoo.dev/docs/" target="_blank" rel="noopener noreferrer">Promptfoo</a>、<a href="https://opentelemetry.io/docs/" target="_blank" rel="noopener noreferrer">OpenTelemetry</a></td>
+<td><a href="https://docs.langchain.com/langsmith/" target="_blank" rel="noopener noreferrer">LangSmith</a>、<a href="https://docs.braintrust.dev/" target="_blank" rel="noopener noreferrer">Braintrust</a>、<a href="https://docs.datadoghq.com/llm_observability/" target="_blank" rel="noopener noreferrer">Datadog LLM Observability</a></td>
+<td>结构化日志 + 脚本评估 → OTel Collector + 分层采样 + 评估门禁 + 成本看板</td>
+</tr>
+<tr>
+<td>治理与运营</td>
+<td><a href="https://www.openpolicyagent.org/docs/" target="_blank" rel="noopener noreferrer">OPA</a>、<a href="https://docs.cedarpolicy.com/" target="_blank" rel="noopener noreferrer">Cedar</a>、<a href="https://opencost.io/docs/" target="_blank" rel="noopener noreferrer">OpenCost</a></td>
+<td><a href="https://www.ibm.com/products/watsonx-governance" target="_blank" rel="noopener noreferrer">IBM watsonx.governance</a>、<a href="https://docs.vanta.com/" target="_blank" rel="noopener noreferrer">Vanta</a>、<a href="https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html" target="_blank" rel="noopener noreferrer">AWS Organizations SCP</a></td>
+<td>审批单 + 日志 → 策略即代码 + 证据自动采集 + 季度复核 + 按租户计费</td>
+</tr>
+</tbody></table></div>
+<p>七个平面读完，有一个取舍：<strong>平面齐全不等于每个都自建。</strong> 中型企业自建模型网关与运行时、采购沙箱与观测，是合理组合；反过来通常说明对隔离强度过于乐观。判断依据是：自建的平面必须是你的业务差异所在。</p>
+<h2 id="178-三条端到端数据流跨边界的点在哪">17.8 三条端到端数据流：跨边界的点在哪<a class="anchor" href="#178-三条端到端数据流跨边界的点在哪" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>架构图上的边界是静态的，事故发生在数据流动的那一瞬间。图 17-4 画出三条必须走通的流，它们用同一个轨迹 ID 串起来，这是取证与回放的前提。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 640 350" role="img" aria-label="三条端到端数据流：用户请求、工具调用、审计导出，编号为跨信任边界点">
+      <defs>
+        <marker id="a17d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <text x="8" y="20" font-size="11" fill="var(--muted)">①–⑥ 为图中跨信任边界点（⑦–⑨ 为图外补充，全九个详见表 17-6）；三条流共用同一个轨迹 ID</text>
+      <text x="8" y="76" font-size="12" fill="var(--ink)">用户请求</text>
+      <rect x="68" y="56" width="118" height="42" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="127" y="74" text-anchor="middle" font-size="11" fill="var(--ink)">浏览器 / IM</text>
+      <text x="127" y="90" text-anchor="middle" font-size="11" fill="var(--muted)">企业内</text>
+      <rect x="210" y="56" width="118" height="42" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="269" y="74" text-anchor="middle" font-size="11" fill="var(--ink)">入口网关</text>
+      <text x="269" y="90" text-anchor="middle" font-size="11" fill="var(--muted)">断言校验</text>
+      <rect x="352" y="56" width="118" height="42" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="411" y="74" text-anchor="middle" font-size="11" fill="var(--ink)">模型网关</text>
+      <text x="411" y="90" text-anchor="middle" font-size="11" fill="var(--muted)">路由 · 配额 · 脱敏</text>
+      <rect x="494" y="56" width="118" height="42" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="553" y="74" text-anchor="middle" font-size="11" fill="var(--ink)">模型端点</text>
+      <text x="553" y="90" text-anchor="middle" font-size="11" fill="var(--muted)">供应商或自建 GPU</text>
+      <line x1="186" y1="77" x2="206" y2="77" stroke="var(--muted)" marker-end="url(#a17d)"/>
+      <line x1="328" y1="77" x2="348" y2="77" stroke="var(--muted)" marker-end="url(#a17d)"/>
+      <line x1="470" y1="77" x2="490" y2="77" stroke="var(--muted)" marker-end="url(#a17d)"/>
+      <circle cx="338" cy="77" r="9" fill="var(--paper)" stroke="var(--accent)"/>
+      <text x="338" y="81" text-anchor="middle" font-size="11" fill="var(--accent)">①</text>
+      <circle cx="480" cy="77" r="9" fill="var(--paper)" stroke="var(--accent)"/>
+      <text x="480" y="81" text-anchor="middle" font-size="11" fill="var(--accent)">②</text>
+
+      <text x="8" y="172" font-size="12" fill="var(--ink)">工具调用</text>
+      <rect x="68" y="150" width="118" height="42" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="127" y="168" text-anchor="middle" font-size="11" fill="var(--ink)">工具提议</text>
+      <text x="127" y="184" text-anchor="middle" font-size="11" fill="var(--muted)">tool_call</text>
+      <rect x="210" y="150" width="118" height="42" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="269" y="168" text-anchor="middle" font-size="11" fill="var(--ink)">策略闸门</text>
+      <text x="269" y="184" text-anchor="middle" font-size="11" fill="var(--muted)">校验 · 审批 · 换凭证</text>
+      <rect x="352" y="150" width="118" height="42" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="411" y="168" text-anchor="middle" font-size="11" fill="var(--ink)">沙箱执行</text>
+      <text x="411" y="184" text-anchor="middle" font-size="11" fill="var(--muted)">microVM / 镜像</text>
+      <rect x="494" y="150" width="118" height="42" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="553" y="168" text-anchor="middle" font-size="11" fill="var(--ink)">目标系统</text>
+      <text x="553" y="184" text-anchor="middle" font-size="11" fill="var(--muted)">企业 API 或公网</text>
+      <line x1="186" y1="171" x2="206" y2="171" stroke="var(--muted)" marker-end="url(#a17d)"/>
+      <line x1="328" y1="171" x2="348" y2="171" stroke="var(--muted)" marker-end="url(#a17d)"/>
+      <line x1="470" y1="171" x2="490" y2="171" stroke="var(--muted)" marker-end="url(#a17d)"/>
+      <circle cx="338" cy="171" r="9" fill="var(--paper)" stroke="var(--accent)"/>
+      <text x="338" y="175" text-anchor="middle" font-size="11" fill="var(--accent)">③</text>
+      <circle cx="480" cy="171" r="9" fill="var(--paper)" stroke="var(--accent)"/>
+      <text x="480" y="175" text-anchor="middle" font-size="11" fill="var(--accent)">④</text>
+
+      <text x="8" y="268" font-size="12" fill="var(--ink)">审计导出</text>
+      <rect x="68" y="246" width="118" height="42" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="127" y="264" text-anchor="middle" font-size="11" fill="var(--ink)">事件日志</text>
+      <text x="127" y="280" text-anchor="middle" font-size="11" fill="var(--muted)">JSONL / CloudEvents</text>
+      <rect x="210" y="246" width="118" height="42" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="269" y="264" text-anchor="middle" font-size="11" fill="var(--ink)">审计库</text>
+      <text x="269" y="280" text-anchor="middle" font-size="11" fill="var(--muted)">WORM · 哈希链</text>
+      <rect x="352" y="246" width="118" height="42" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="411" y="264" text-anchor="middle" font-size="11" fill="var(--ink)">SIEM / 报表</text>
+      <text x="411" y="280" text-anchor="middle" font-size="11" fill="var(--muted)">企业安全运营</text>
+      <rect x="494" y="246" width="118" height="42" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="553" y="264" text-anchor="middle" font-size="11" fill="var(--ink)">介质导出</text>
+      <text x="553" y="280" text-anchor="middle" font-size="11" fill="var(--muted)">气隙形态专用</text>
+      <line x1="186" y1="267" x2="206" y2="267" stroke="var(--muted)" marker-end="url(#a17d)"/>
+      <line x1="328" y1="267" x2="348" y2="267" stroke="var(--muted)" marker-end="url(#a17d)"/>
+      <line x1="470" y1="267" x2="490" y2="267" stroke="var(--muted)" marker-end="url(#a17d)"/>
+      <circle cx="338" cy="267" r="9" fill="var(--paper)" stroke="var(--accent)"/>
+      <text x="338" y="271" text-anchor="middle" font-size="11" fill="var(--accent)">⑤</text>
+      <circle cx="480" cy="267" r="9" fill="var(--paper)" stroke="var(--accent)"/>
+      <text x="480" y="271" text-anchor="middle" font-size="11" fill="var(--accent)">⑥</text>
+
+      <line x1="340" y1="110" x2="340" y2="238" stroke="var(--line)" stroke-dasharray="5 6"/>
+      <line x1="482" y1="110" x2="482" y2="238" stroke="var(--line)" stroke-dasharray="5 6"/>
+      <text x="344" y="320" font-size="11" fill="var(--muted)">左虚线：信任边界 A（企业 ↔ 平台）</text>
+      <text x="344" y="338" font-size="11" fill="var(--muted)">右虚线：信任边界 B（平台 ↔ 外部系统）</text>
+    </svg>
+  </div>
+  <figcaption>图 17-4　三条端到端数据流：用户请求“出边界”、工具调用“回企业”、审计证据“向外导出”，三条流在两条边界上交汇（来源：本书整理；跨界点清单见表 17-6）</figcaption>
+</figure>
+<h3 id="一次用户请求从断言到推理">一次用户请求：从断言到推理<a class="anchor" href="#一次用户请求从断言到推理" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>路径是：客户端 → 入口网关校验断言并解析租户 → 运行时组装上下文 → 模型网关选端点 → 模型返回。跨边界点两个：①企业入口到平台的断言传递，②平台到模型端点的推理流量。①靠签名、受众（aud）校验与短时令牌；②靠区域与供应商标签、脱敏与合同禁止训练。别漏了遥测与许可这条控制面流量。</p>
+<h3 id="一次工具调用从提议到落地">一次工具调用：从提议到落地<a class="anchor" href="#一次工具调用从提议到落地" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>路径是：模型提议 tool_call → 闸门做 schema、权限、审批与凭证换发 → 沙箱执行 → 目标系统返回。跨边界点两个：③闸门到沙箱的执行边界，④沙箱到目标系统的出站。③的关键是凭证换发：长期密钥留在网关，按工具换发短期凭证，凭证不进上下文；④的关键是出口白名单与受控 DNS。注意方向：用户请求“出企业”，工具调用常常“回企业”，所以策略要按工具实例配置。</p>
+<h3 id="一次审计导出从事件到证据">一次审计导出：从事件到证据<a class="anchor" href="#一次审计导出从事件到证据" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>路径是：各平面产生事件 → 事件总线归集 → 审计库以 WORM 留存并做哈希链 → 导出到 SIEM 或合规报表。跨界点两个：⑤平台到企业 SIEM，⑥平台到气隙介质。⑤靠字段最小化与 PII 脱敏，保留 who、what、when、policy、decision、evidence 六类字段，参数正文换成哈希加摘要；⑥靠签名、哈希清单与导入双人核验。</p>
+<p><strong>表 17-6　九个跨信任边界点与管控措施（①–⑥ 见图 17-4，⑦–⑨ 为图外补充边界）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>编号</th>
+<th>所在流</th>
+<th>跨边界点</th>
+<th>管控措施</th>
+<th>失效后果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>①</td>
+<td>用户请求</td>
+<td>企业入口 → 平台</td>
+<td>断言签名、受众校验、时效、短时令牌、租户路由</td>
+<td>令牌重放，跨租户访问</td>
+</tr>
+<tr>
+<td>②</td>
+<td>用户请求</td>
+<td>平台 → 模型端点</td>
+<td>区域与供应商标签、内容脱敏、合同禁止训练</td>
+<td>推理流量出境或进入未获批区域</td>
+</tr>
+<tr>
+<td>③</td>
+<td>工具调用</td>
+<td>闸门 → 沙箱</td>
+<td>工具级短期凭证、只读镜像、最小权限</td>
+<td>长期密钥进入模型上下文</td>
+</tr>
+<tr>
+<td>④</td>
+<td>工具调用</td>
+<td>沙箱 → 目标系统</td>
+<td>默认拒绝出口、域名白名单、受控 DNS、元数据留存</td>
+<td>数据外泄、内网横向移动</td>
+</tr>
+<tr>
+<td>⑤</td>
+<td>审计导出</td>
+<td>平台 → 企业 SIEM</td>
+<td>字段最小化、PII 脱敏、WORM、哈希链、留存矩阵</td>
+<td>审计缺口，无法举证</td>
+</tr>
+<tr>
+<td>⑥</td>
+<td>审计导出</td>
+<td>平台 → 气隙介质</td>
+<td>签名、哈希清单、导入审批、双人核验</td>
+<td>介质篡改或带毒</td>
+</tr>
+<tr>
+<td>⑦</td>
+<td>控制面</td>
+<td>平台 → 供应商控制面</td>
+<td>只允许元数据与许可；关闭或自托管遥测</td>
+<td>数据面数据外流</td>
+</tr>
+<tr>
+<td>⑧</td>
+<td>供应链接入</td>
+<td>第三方 MCP 或插件 → 工具平面</td>
+<td>SBOM、许可证审查、准入清单、退出方案</td>
+<td>恶意工具、供应链攻击</td>
+</tr>
+<tr>
+<td>⑨</td>
+<td>运维</td>
+<td>运维通道 → 生产</td>
+<td>堡垒机、临时授权、全程录屏、事后回收</td>
+<td>越权运维不可追溯</td>
+</tr>
+</tbody></table></div>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">九个跨界点里，真正靠“买一个安全产品”解决的不超过三个，其余都靠配置与流程。企业架构讨论最容易滑向“再上一套设备”，而这张表说明：管控点大多落在网关、网络策略、凭证换发和日志 schema 上——它们都不贵，但都需要有人负责。</span></div><div class="callout-body">
+</div></div>
+<h2 id="179-配置考古三份能评审的配置">17.9 配置考古：三份能评审的配置<a class="anchor" href="#179-配置考古三份能评审的配置" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>三份配置分别对应模型网关、工具执行与治理审计，三种形态都要落地。它们都标注“示意”，落地时字段名按选型改写，但<strong>字段的语义不要改</strong>——改语义就等于放弃可审计性。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="config/model-gateway.yaml">config/model-gateway.yaml</span><span class="code-lang">yaml</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-yaml"><span class="hljs-comment"># 示意：厂商中立的模型网关配置，字段名为本书建议，落地时映射到具体产品</span>
+<span class="hljs-attr">gateway:</span>
+  <span class="hljs-attr">listen:</span> <span class="hljs-string">&quot;0.0.0.0:8443&quot;</span>
+  <span class="hljs-attr">tls:</span> <span class="hljs-string">required</span>
+  <span class="hljs-attr">auth:</span>
+    <span class="hljs-attr">mode:</span> <span class="hljs-string">workload-identity</span>          <span class="hljs-comment"># 工作负载身份，不用静态 API Key</span>
+    <span class="hljs-attr">tenant_header:</span> <span class="hljs-string">&quot;x-tenant-id&quot;</span>     <span class="hljs-comment"># 由入口网关注入并签名，客户端不可自填</span>
+
+<span class="hljs-attr">model_routes:</span>
+  <span class="hljs-bullet">-</span> <span class="hljs-attr">name:</span> <span class="hljs-string">chat-large</span>
+    <span class="hljs-attr">match:</span> { <span class="hljs-attr">task_class:</span> <span class="hljs-string">reasoning</span> }
+    <span class="hljs-attr">primary:</span>
+      <span class="hljs-attr">provider:</span> <span class="hljs-string">vendor-a</span>
+      <span class="hljs-attr">model:</span> <span class="hljs-string">large-2026-11</span>
+      <span class="hljs-attr">region:</span> <span class="hljs-string">ap-east-1</span>
+      <span class="hljs-attr">residency:</span> <span class="hljs-string">cn</span>                  <span class="hljs-comment"># 区域标签：审计与路由都要用它</span>
+    <span class="hljs-attr">fallback:</span>
+      <span class="hljs-bullet">-</span> <span class="hljs-attr">provider:</span> <span class="hljs-string">self-hosted</span>
+        <span class="hljs-attr">endpoint:</span> <span class="hljs-string">&quot;https://inference.internal/v1&quot;</span>
+        <span class="hljs-attr">region:</span> <span class="hljs-string">dc-shanghai</span>
+    <span class="hljs-attr">on_failure:</span> <span class="hljs-string">failover_then_queue</span>  <span class="hljs-comment"># 故障转移后排队，不做无限重试</span>
+    <span class="hljs-attr">max_retries:</span> <span class="hljs-number">2</span>
+    <span class="hljs-attr">timeout_ms:</span> <span class="hljs-number">30000</span>
+  <span class="hljs-bullet">-</span> <span class="hljs-attr">name:</span> <span class="hljs-string">chat-small</span>
+    <span class="hljs-attr">match:</span> { <span class="hljs-attr">task_class:</span> <span class="hljs-string">summary</span> }
+    <span class="hljs-attr">primary:</span> { <span class="hljs-attr">provider:</span> <span class="hljs-string">vendor-a</span>, <span class="hljs-attr">model:</span> <span class="hljs-string">small-2026-11</span>, <span class="hljs-attr">region:</span> <span class="hljs-string">ap-east-1</span> }
+    <span class="hljs-attr">on_failure:</span> <span class="hljs-string">queue</span>
+
+<span class="hljs-attr">quotas:</span>
+  <span class="hljs-attr">tenant_default:</span>
+    <span class="hljs-attr">monthly_tokens:</span> <span class="hljs-number">20000000</span>
+    <span class="hljs-attr">requests_per_minute:</span> <span class="hljs-number">600</span>
+  <span class="hljs-attr">scenarios:</span>
+    <span class="hljs-bullet">-</span> <span class="hljs-attr">id:</span> <span class="hljs-string">finance/contract-summary</span>
+      <span class="hljs-attr">monthly_tokens:</span> <span class="hljs-number">3000000</span>
+      <span class="hljs-attr">thresholds:</span> { <span class="hljs-attr">warn:</span> <span class="hljs-number">0.8</span>, <span class="hljs-attr">degrade:</span> <span class="hljs-number">1.0</span>, <span class="hljs-attr">reject:</span> <span class="hljs-number">1.2</span> }  <span class="hljs-comment"># 80% 告警 / 100% 降级 / 120% 拒绝</span>
+      <span class="hljs-attr">on_degrade:</span> { <span class="hljs-attr">route_to:</span> <span class="hljs-string">chat-small</span> }
+
+<span class="hljs-attr">guardrails:</span>
+  <span class="hljs-attr">redaction:</span>
+    <span class="hljs-attr">inbound:</span> [<span class="hljs-string">id_card</span>, <span class="hljs-string">phone</span>, <span class="hljs-string">bank_account</span>]   <span class="hljs-comment"># 入口脱敏，进模型前完成</span>
+    <span class="hljs-attr">outbound:</span> [<span class="hljs-string">phi_marker</span>, <span class="hljs-string">secret_pattern</span>]    <span class="hljs-comment"># 出口复核，防模型复述</span>
+    <span class="hljs-attr">mask:</span> <span class="hljs-string">hash_prefix</span>
+  <span class="hljs-attr">content_review:</span>
+    <span class="hljs-attr">block_on:</span> [<span class="hljs-string">credential_dump</span>, <span class="hljs-string">malware_url</span>]
+
+<span class="hljs-attr">audit:</span>
+  <span class="hljs-attr">emit:</span> <span class="hljs-string">every_request</span>
+  <span class="hljs-attr">fields:</span> [<span class="hljs-string">tenant</span>, <span class="hljs-string">scenario</span>, <span class="hljs-string">user</span>, <span class="hljs-string">route</span>, <span class="hljs-string">model</span>, <span class="hljs-string">input_tokens</span>, <span class="hljs-string">output_tokens</span>, <span class="hljs-string">cost</span>, <span class="hljs-string">decision</span>]
+  <span class="hljs-attr">sink:</span> <span class="hljs-string">&quot;otlp://audit-collector:4317&quot;</span>
+
+<span class="hljs-attr">cache:</span>
+  <span class="hljs-attr">prefix_cache:</span> <span class="hljs-string">enabled</span>
+  <span class="hljs-attr">semantic_cache:</span> <span class="hljs-string">disabled</span>            <span class="hljs-comment"># 医疗与金融场景默认关闭，避免跨用户串答案</span>
+
+<span class="hljs-attr">labels:</span>
+  <span class="hljs-attr">enforce:</span> [<span class="hljs-string">tenant</span>, <span class="hljs-string">scenario</span>, <span class="hljs-string">data_class</span>, <span class="hljs-string">region</span>]   <span class="hljs-comment"># 缺标签的请求直接拒绝</span></code></pre></div>
+<p>三个细节最值得看：其一，<code>on_failure</code> 不是“无限重试”而是“转移后排队”，重试放大是 Agent 网关最常见的成本事故；其二，配额阈值用 80/100/120 三档，对应告警、降级、拒绝，与<a href="ch19-cost-performance.html" class="link-internal">第 19 章</a>的预算护栏一致；其三，<code>labels.enforce</code> 缺标签即拒绝——标签不是建议，是计费与驻留的前提。</p>
+<p>第二份是沙箱网络策略，它让“边界”从架构图变成内核里的一条规则。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="config/sandbox-network-policy.yaml">config/sandbox-network-policy.yaml</span><span class="code-lang">yaml</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-yaml"><span class="hljs-comment"># 示意：沙箱命名空间默认拒绝出站，再按工具分类最小放行；假设集群启用了 Cilium 做 FQDN 过滤</span>
+<span class="hljs-attr">apiVersion:</span> <span class="hljs-string">networking.k8s.io/v1</span>
+<span class="hljs-attr">kind:</span> <span class="hljs-string">NetworkPolicy</span>
+<span class="hljs-attr">metadata:</span>
+  <span class="hljs-attr">name:</span> <span class="hljs-string">sandbox-default-deny-egress</span>
+  <span class="hljs-attr">namespace:</span> <span class="hljs-string">agent-sandbox</span>
+<span class="hljs-attr">spec:</span>
+  <span class="hljs-attr">podSelector:</span> {}
+  <span class="hljs-attr">policyTypes:</span> [<span class="hljs-string">&quot;Egress&quot;</span>]
+  <span class="hljs-attr">egress:</span> []                     <span class="hljs-comment"># 空规则即默认拒绝：不写规则就是不放行</span>
+<span class="hljs-meta">---</span>
+<span class="hljs-attr">apiVersion:</span> <span class="hljs-string">networking.k8s.io/v1</span>
+<span class="hljs-attr">kind:</span> <span class="hljs-string">NetworkPolicy</span>
+<span class="hljs-attr">metadata:</span>
+  <span class="hljs-attr">name:</span> <span class="hljs-string">sandbox-allow-gateway-and-dns</span>
+  <span class="hljs-attr">namespace:</span> <span class="hljs-string">agent-sandbox</span>
+<span class="hljs-attr">spec:</span>
+  <span class="hljs-attr">podSelector:</span>
+    <span class="hljs-attr">matchLabels:</span> { <span class="hljs-attr">sandbox:</span> <span class="hljs-string">agent</span> }
+  <span class="hljs-attr">policyTypes:</span> [<span class="hljs-string">&quot;Egress&quot;</span>]
+  <span class="hljs-attr">egress:</span>
+    <span class="hljs-bullet">-</span> <span class="hljs-attr">to:</span>
+        <span class="hljs-bullet">-</span> <span class="hljs-attr">namespaceSelector:</span>
+            <span class="hljs-attr">matchLabels:</span> { <span class="hljs-attr">plane:</span> <span class="hljs-string">model-gateway</span> }
+      <span class="hljs-attr">ports:</span>
+        <span class="hljs-bullet">-</span> { <span class="hljs-attr">protocol:</span> <span class="hljs-string">TCP</span>, <span class="hljs-attr">port:</span> <span class="hljs-number">8443</span> }
+    <span class="hljs-bullet">-</span> <span class="hljs-attr">to:</span>
+        <span class="hljs-bullet">-</span> <span class="hljs-attr">namespaceSelector:</span>
+            <span class="hljs-attr">matchLabels:</span> { <span class="hljs-attr">plane:</span> <span class="hljs-string">dns</span> }
+      <span class="hljs-attr">ports:</span>
+        <span class="hljs-bullet">-</span> { <span class="hljs-attr">protocol:</span> <span class="hljs-string">UDP</span>, <span class="hljs-attr">port:</span> <span class="hljs-number">53</span> }
+<span class="hljs-meta">---</span>
+<span class="hljs-attr">apiVersion:</span> <span class="hljs-string">cilium.io/v2</span>
+<span class="hljs-attr">kind:</span> <span class="hljs-string">CiliumNetworkPolicy</span>
+<span class="hljs-attr">metadata:</span>
+  <span class="hljs-attr">name:</span> <span class="hljs-string">sandbox-web-search-fqdn</span>
+  <span class="hljs-attr">namespace:</span> <span class="hljs-string">agent-sandbox</span>
+<span class="hljs-attr">spec:</span>
+  <span class="hljs-attr">endpointSelector:</span>
+    <span class="hljs-attr">matchLabels:</span> { <span class="hljs-attr">sandbox:</span> <span class="hljs-string">agent</span>, <span class="hljs-attr">tool-class:</span> <span class="hljs-string">web-search</span> }
+  <span class="hljs-attr">egress:</span>
+    <span class="hljs-bullet">-</span> <span class="hljs-attr">toFQDNs:</span>
+        <span class="hljs-bullet">-</span> <span class="hljs-attr">matchPattern:</span> <span class="hljs-string">&quot;*.search-provider.example&quot;</span>   <span class="hljs-comment"># 按工具放行域名，不放行泛域名</span>
+      <span class="hljs-attr">toPorts:</span>
+        <span class="hljs-bullet">-</span> <span class="hljs-attr">ports:</span>
+            <span class="hljs-bullet">-</span> { <span class="hljs-attr">port:</span> <span class="hljs-string">&quot;443&quot;</span>, <span class="hljs-attr">protocol:</span> <span class="hljs-string">TCP</span> }
+    <span class="hljs-comment"># 不写 toEntities: world：写了就等于放开全部公网</span></code></pre></div>
+<p>这份策略证明三件事：默认拒绝、按工具分类、按域名而非网段放行。它还顺带解决一个审计问题：策略版本进 Git、关联变更单，“当时为什么允许这个出口”就有答案。但策略只是必要条件——如果沙箱所在节点能访问内网，或 DNS 走的是不受控解析器，白名单会被绕过。</p>
+<p>第三份是审计事件 schema，它决定事故后你能还原到什么程度。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="schemas/audit-event.schema.json">schemas/audit-event.schema.json</span><span class="code-lang">json</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-json"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;specversion&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;1.0&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;evt_01J8Z3K9QF&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;/planes/tools/sandbox&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;type&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;tool.call.decided&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;subject&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;tenant=finance;scenario=contract-summary&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;time&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;2026-11-25T05:12:33.481Z&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;datacontenttype&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;application/json&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;data&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;trace_id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;4f1c9a7e2b&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;turn_id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;turn_018&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;who&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+      <span class="hljs-attr">&quot;user_id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;u_10231&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;tenant_id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;finance&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;workload_id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;spiffe://corp/ns/agent-sandbox/sa/runner&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;on_behalf_of&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;u_10231&quot;</span>
+    <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;what&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+      <span class="hljs-attr">&quot;tool&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;mcp.erp/readonly&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;tool_version&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;1.2.1&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;args_digest&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;sha256:9f2a...&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;args_summary&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;invoices?period=2026-10&amp;limit=20&quot;</span>
+    <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;when&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;started_at&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;2026-11-25T05:12:33.481Z&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;duration_ms&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">842</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;policy&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+      <span class="hljs-attr">&quot;bundle_version&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;policy-2026.11.3&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;rule_id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;tools/readonly-allow&quot;</span>
+    <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;decision&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;allow&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;approval&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;evidence&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+      <span class="hljs-attr">&quot;model&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;chat-large@2026-11-01&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;prompt_digest&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;sha256:7d31...&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;result_digest&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;sha256:2ac8...&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;sandbox_image&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;registry.internal/sandbox@sha256:5e0f...&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;network_policy_rev&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;np-2026.11.2&quot;</span>
+    <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;hash_prev&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;sha256:6b7e...&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;hash_self&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;sha256:1c4d...&quot;</span>
+  <span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>六类字段各回答一个问题：who 回答“谁”、what 回答“做了什么”、when 回答“何时”、policy 回答“依据哪条策略”、decision 回答“结论是什么”（取值与 <code>lab/lib/audit.mjs</code> 的 <code>AUDIT_DECISIONS</code> 一致：allow / deny / approval_required / approval_granted / approval_rejected / info）、evidence 回答“凭什么复核”；<code>approval</code> 只是 decision 为审批类结论时的补充记录，不能替代 decision。这套字段与<a href="ch21-security-compliance.html" class="link-internal">第 21 章</a> 21.5 节的六要素一致。<code>hash_prev</code> 与 <code>hash_self</code> 构成哈希链，配合 WORM 存储可以证明日志未被篡改；格式可参考 OCSF 与 CloudEvents。留存期不是技术参数：网络安全法与等级保护相关标准对网络日志有留存要求（工程口径下通常按不少于六个月设计），具体年限必须由法务与测评机构确定——本书只做工程映射，不构成法律意见。</p>
+<p>三份配置的共同点，是把“架构决策”变成“可评审的文本”：能进 Git、能 diff、能被审计问“为什么这么配”。这比架构图更能证明边界存在。</p>
+<h2 id="1710-三套参考架构变体">17.10 三套参考架构变体<a class="anchor" href="#1710-三套参考架构变体" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><a href="ch16-open-source-map.html" class="link-internal">第 16 章</a>给过三套开源组合，解决“选哪些组件”；本节解决另一个问题：<strong>放在哪个形态、边界在哪、谁签字</strong>。同一个组合，放在 SaaS 和放在气隙环境里是完全不同的两套系统。三套变体对应单区域、单院内、多区域三种边界结构（图 17-5），行业细节见<a href="ch23-industry-patterns.html" class="link-internal">第 23 章</a>。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="cards cards-3">
+      <div class="card">
+        <span class="card-kicker">变体 1</span>
+        <h4>中型企业通用</h4>
+        <p>单租户 VPC 为主、SaaS 补充；单区域，先做成本归集与只读工具。</p>
+        <span class="card-tag">风险：网关单点、沙箱可摸内网</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">变体 2</span>
+        <h4>医疗合规</h4>
+        <p>院内私有化或区域 VPC；PHI 不出受控边界，EHR 写回必须审批。</p>
+        <span class="card-tag">风险：PHI 进无 BAA 模型</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">变体 3</span>
+        <h4>汽车全球研发</h4>
+        <p>区域化 VPC 组合加工厂侧离线；区域之间不设默认通路。</p>
+        <span class="card-tag">风险：流量越境、OT 未隔离</span>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 17-5　三套参考架构变体：差别不在组件，而在边界结构——单区域、单院内、多区域（来源：本书整理；行业场景与公开案例见第 23 章）</figcaption>
+</figure>
+<h3 id="变体一中型企业通用5005000-人">变体一：中型企业通用（500–5,000 人）<a class="anchor" href="#变体一中型企业通用5005000-人" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>定位与边界。</strong> 用最少自建换最快上线，先托管模型、不建 GPU；主形态是单租户 VPC，办公助手类留在 SaaS，但身份与审计必须收敛。节点链是：客户端 → 企业 IdP → API 网关 → 模型网关 → Kubernetes 上的运行时 → 工具层（MCP 网关、沙箱、审批）→ 数据层（对象存储、Postgres 与 pgvector、ClickHouse）→ 观测（Langfuse 与 OTel）→ 治理（OPA、成本看板）。两处边界：VPC 到模型供应商靠私网端点与区域标签；沙箱到内网默认不放行，确需访问的走工具代理与短期凭证。</p>
+<p><strong>取舍与失败。</strong> 单区域、轨迹采样 10%–20%、工具只读优先。典型失败是网关单点、沙箱能访问内网、成本没有归属。</p>
+<h3 id="变体二医疗合规医院医保器械厂商">变体二：医疗合规（医院、医保、器械厂商）<a class="anchor" href="#变体二医疗合规医院医保器械厂商" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>定位与边界。</strong> PHI（受保护健康信息）不出受控边界，临床内容必须人工复核；形态通常是院内私有化或区域化 VPC 加院内网关。节点链是：院内 IdP → DMZ 网关 → 运行时 → FHIR/EHR 适配层（只读为主，写回需审批）→ 模型层（带 BAA 的云模型或院内 vLLM）→ 数据层（加密对象存储、区域化 OLAP、脱敏向量库）→ 审计（每次 PHI 访问留痕，WORM）→ 评估（脱敏病例集，双人标注）。两处边界：EHR 与 Agent 之间守最小必要，能只读不写、能摘要不全文；云模型与院区之间有 BAA 才允许，且要能证明推理区域。</p>
+<p><strong>取舍与失败。</strong> 禁止跨租户检索；PHI 检测在出入口各做一次；临床输出标注“辅助建议，不替代临床判断”。典型失败是 PHI 进无 BAA 模型、评估集用真实病历未脱敏、审计只记会话不记 PHI 访问。HIPAA 技术保障（45 CFR 164.312）是主要工程依据；若输出进入器械决策路径，还会牵动 FDA 的 SaMD 或欧盟 MDR 的软件分类（Rule 11），必须由法务定边界（工程视角，不构成法律意见），映射见<a href="ch21-security-compliance.html" class="link-internal">第 21 章</a>。</p>
+<h3 id="变体三汽车全球研发oem-与-tier-1">变体三：汽车全球研发（OEM 与 Tier 1）<a class="anchor" href="#变体三汽车全球研发oem-与-tier-1" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>定位与边界。</strong> 研发知识、保修、经销商服务与产线质检共用一套平台，但按区域驻留与隔离；形态是区域化 VPC 组合，工厂与试验场再叠一层离线。节点链是多 IdP 联邦（EU、CN、US）→ 区域入口 → 区域模型网关（EU/US 用全球模型，中国区用本地合规模型）→ 区域运行时 → 工具层（PLM、ALM、保修只读为主；工厂侧独立 OT 区）→ 数据层（区域存储、OLAP、供应链图）→ 治理（TISAX 证据、SBOM、供应商准入）。三处边界：研发网与 OT 网只允许单向经审批的数据流；区域之间不设默认通路；供应商按准入清单管理。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 660 330" role="img" aria-label="汽车全球研发的区域化架构：三个区域各自闭环，工厂 OT 区单向隔离，治理平面全局">
+      <rect x="20" y="12" width="620" height="42" rx="8" fill="var(--paper-2)" stroke="var(--accent)"/>
+      <text x="330" y="30" text-anchor="middle" font-size="12" fill="var(--ink)">全局治理平面：能力目录 · 策略即代码 · TISAX 证据 · SBOM 与供应商准入</text>
+      <text x="330" y="46" text-anchor="middle" font-size="11" fill="var(--muted)">只同步元数据与策略，不同步业务数据</text>
+      <rect x="20" y="76" width="196" height="108" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="118" y="96" text-anchor="middle" font-size="12" fill="var(--ink)">EU 区域</text>
+      <text x="30" y="118" font-size="11" fill="var(--ink)">模型网关：全球模型</text>
+      <text x="30" y="136" font-size="11" fill="var(--ink)">运行时：区域 K8s</text>
+      <text x="30" y="154" font-size="11" fill="var(--ink)">研发知识不出 EU</text>
+      <text x="30" y="172" font-size="11" fill="var(--muted)">GDPR 与出境评估</text>
+      <rect x="232" y="76" width="196" height="108" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="330" y="96" text-anchor="middle" font-size="12" fill="var(--ink)">CN 区域</text>
+      <text x="242" y="118" font-size="11" fill="var(--ink)">模型网关：本地合规模型</text>
+      <text x="242" y="136" font-size="11" fill="var(--ink)">运行时：区域 K8s</text>
+      <text x="242" y="154" font-size="11" fill="var(--ink)">研发知识境内闭环</text>
+      <text x="242" y="172" font-size="11" fill="var(--muted)">出境走评估与标准合同</text>
+      <rect x="444" y="76" width="196" height="108" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="542" y="96" text-anchor="middle" font-size="12" fill="var(--ink)">US 区域</text>
+      <text x="454" y="118" font-size="11" fill="var(--ink)">模型网关：全球模型</text>
+      <text x="454" y="136" font-size="11" fill="var(--ink)">运行时：区域 K8s</text>
+      <text x="454" y="154" font-size="11" fill="var(--ink)">保修与经销商服务</text>
+      <text x="454" y="172" font-size="11" fill="var(--muted)">州级隐私法与合同约束</text>
+      <line x1="216" y1="130" x2="228" y2="130" stroke="var(--line)" stroke-dasharray="4 5"/>
+      <line x1="428" y1="130" x2="440" y2="130" stroke="var(--line)" stroke-dasharray="4 5"/>
+      <text x="222" y="202" text-anchor="middle" font-size="11" fill="var(--danger)">默认无通路</text>
+      <text x="434" y="202" text-anchor="middle" font-size="11" fill="var(--danger)">默认无通路</text>
+      <rect x="20" y="220" width="290" height="92" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="165" y="240" text-anchor="middle" font-size="12" fill="var(--ink)">工厂 / 试验场（OT 区）</text>
+      <text x="30" y="262" font-size="11" fill="var(--ink)">离线或近离线：介质 · 单向网关</text>
+      <text x="30" y="280" font-size="11" fill="var(--ink)">产线质检、设备知识、试验数据</text>
+      <text x="30" y="298" font-size="11" fill="var(--muted)">R155 / R156 与功能安全边界</text>
+      <rect x="340" y="220" width="300" height="92" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="490" y="240" text-anchor="middle" font-size="12" fill="var(--ink)">供应商与 Tier 1（外部）</text>
+      <text x="350" y="262" font-size="11" fill="var(--ink)">MCP / 插件准入：SBOM、许可证、退出</text>
+      <text x="350" y="280" font-size="11" fill="var(--ink)">只读对接，写操作走审批与对账</text>
+      <text x="350" y="298" font-size="11" fill="var(--muted)">供应链漏洞通告与隔离</text>
+      <line x1="312" y1="266" x2="336" y2="266" stroke="var(--danger)" stroke-dasharray="5 5"/>
+      <text x="324" y="258" text-anchor="middle" font-size="11" fill="var(--danger)">单向</text>
+    </svg>
+  </div>
+  <figcaption>图 17-6　汽车全球研发的区域化骨架：三个区域各自闭环、工厂 OT 区单向隔离、供应商侧准入收口，只有治理平面是全局的（来源：本书整理；TISAX、R155/R156 与 ISO/SAE 21434 的工程映射见第 21、23 章）</figcaption>
+</figure>
+<p>图 17-6 的关键不是“多区域”，而是“区域之间没有默认数据通路”——跨境一律走评估，不能“先传了再补”。三套变体逐项对照见表 17-7。</p>
+<p><strong>取舍与失败。</strong> 工厂与试验场接受能力滞后；R155/R156 对 Agent 是间接约束，它们管车辆网络安全与软件更新体系，不会把 Agent 写成认证对象。典型失败是中国区流量被路由到境外端点、OT 网与 IT 网没隔离、供应商 MCP 没有 SBOM 与退出方案。</p>
+<p><strong>表 17-7　三套变体对照：同一套七平面，不同的边界结构</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>中型企业通用</th>
+<th>医疗合规</th>
+<th>汽车全球研发</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>主形态</td>
+<td>单租户 VPC（SaaS 补充）</td>
+<td>院内私有化或区域化 VPC</td>
+<td>区域化 VPC 组合 + 工厂气隙</td>
+</tr>
+<tr>
+<td>区域结构</td>
+<td>单区域</td>
+<td>单院内或单区域</td>
+<td>多区域（EU / CN / US）</td>
+</tr>
+<tr>
+<td>新增的关键平面能力</td>
+<td>成本归集、能力目录</td>
+<td>审计留痕、PHI 脱敏、双人标注</td>
+<td>区域路由、OT 隔离、供应商准入</td>
+</tr>
+<tr>
+<td>不可妥协项</td>
+<td>沙箱不直连内网</td>
+<td>PHI 不出受控边界、临床必复核</td>
+<td>区域不设默认通路、OT 单向</td>
+</tr>
+<tr>
+<td>首要失败模式</td>
+<td>网关单点、成本无归属</td>
+<td>PHI 进无 BAA 模型</td>
+<td>流量越境、OT 未隔离</td>
+</tr>
+<tr>
+<td>上线节奏</td>
+<td>月级</td>
+<td>季级</td>
+<td>季级，按区域分批</td>
+</tr>
+</tbody></table></div>
+<p>三套变体的组件重合度很高，差异集中在“边界怎么切”与“证据怎么留”——这也是为什么企业级 Harness 的复用单位是平面，而不是行业模板。</p>
+<h2 id="1711-三种失败模式把形态当品牌把边界当文档">17.11 三种失败模式：把形态当品牌，把边界当文档<a class="anchor" href="#1711-三种失败模式把形态当品牌把边界当文档" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>企业架构的失败很少是“选错了产品”，多数是“选对了产品、用错了形态”，或者“画对了边界、没实现它”。</p>
+<p><strong>失败模式一：形态漂移。</strong> 试点用 SaaS 两周上线，于是直接影响生产：客户数据、合同文本、工单里的证件号码都进了同一个租户。症状是场景卡上的数据分级和实际数据对不上；机制是形态决策跟着“上次怎么做的”走。修复动作：场景卡强制填“数据分级 + 形态 + 依据”，每季度按实际流量抽样复核。</p>
+<p><strong>失败模式二：边界幻觉。</strong> 架构图画了 VPC、DMZ、沙箱，但私网端点没覆盖全部模型 API，一部分流量走公网 NAT；或者沙箱所在节点能访问内网，网络策略只挡了 Pod 层。修复动作：用出站日志证明边界，每季度做一次“删掉这条规则会怎样”的验证，把 NetworkPolicy 版本写进变更单。</p>
+<p><strong>失败模式三：平面缺位。</strong> 观测与评估、治理与运营被排到“二期”，结果两次事故都无法回答“谁在什么时候让 Agent 做了什么”；另一种变体是把七个平面当七个产品分别采购，集成成本超过许可费。修复动作：这两个横切面第一天就上最小实现，采购时按平面列集成责任。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">三种失败模式会互相促成：形态漂移让边界失去意义，边界失效让治理平面无事可做，治理缺位又让下一次决策没有依据。打断循环的支点不是“再上一套系统”，而是三件小事：场景卡强制填形态、网络策略进 Git、审计 schema 先定。</span></div><div class="callout-body">
+</div></div>
+<h2 id="1712-管理者视角tco-与责任划分">17.12 管理者视角：TCO 与责任划分<a class="anchor" href="#1712-管理者视角tco-与责任划分" aria-label="本节锚点" title="锚点">#</a></h2>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title"><strong>TCO 要按四块算，责任要按两列分</strong></span></div><div class="callout-body"><p>四块成本：许可或订阅、基础设施（模型调用或 GPU、存储、出口）、平台人力、集成与取证（身份、SIEM、审计、迁移）。后两块在采购比价表里通常不出现，却是形态之间真正的差距：VPC 的三年总成本里人力与网络常与基础设施同量级；私有化里 GPU 利用率是主导变量——利用率从 30% 降到 20%，单位任务成本就上升一半（算术关系，不是行业统计）；气隙还要加“能力滞后”的机会成本，它不在账单上，但会在业务方绕过平台时以另一种方式出现。
+责任按两列分：可外包的（基础设施运维、模型能力、工具实现、部分观测托管）与不可外包的（数据分级与保留、场景验收与业务后果、事故对外沟通、审计策略签字）。判断标准只有一条：出问题时谁离证据最近、谁有权限做决定。
+采购谈判时，六项条款比价格重要：子处理者清单与变更通知、日志导出与留存期、版本 pin 与回滚介质、区域驻留与跨境条款、漏洞通告时限、退出与数据回收。这六项谈不下来，再便宜的报价也是在为未来的事故预付账单。</p>
+</div></div>
+<p>把上面两列责任落成表，就是表 17-8。</p>
+<p><strong>表 17-8　责任划分：哪些能外包，哪些必须留在企业内</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>责任</th>
+<th>能否外包</th>
+<th>判断依据</th>
+<th>常见错误</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>基础设施与集群运维</td>
+<td>能</td>
+<td>与业务差异无关，规模效应明显</td>
+<td>自建 Kubernetes 却没人值班</td>
+</tr>
+<tr>
+<td>模型能力与推理可用性</td>
+<td>能（SaaS / VPC）</td>
+<td>供应商有更强迭代能力</td>
+<td>以为换了模型就等于换了 Harness</td>
+</tr>
+<tr>
+<td>工具实现与 MCP 服务器</td>
+<td>能</td>
+<td>接口可测、可替换</td>
+<td>没有退出方案就接入</td>
+</tr>
+<tr>
+<td>观测与轨迹托管</td>
+<td>能，但需脱敏</td>
+<td>数据敏感度决定是否自托管</td>
+<td>全量轨迹含 PII 直接外传</td>
+</tr>
+<tr>
+<td>身份联邦与 SSO</td>
+<td>部分能</td>
+<td>企业 IdP 必须是唯一事实源</td>
+<td>平台自建账号体系</td>
+</tr>
+<tr>
+<td>数据分级与保留策略</td>
+<td>不能</td>
+<td>需要企业业务与法务知识</td>
+<td>交给供应商“按合规定”</td>
+</tr>
+<tr>
+<td>场景验收与业务后果</td>
+<td>不能</td>
+<td>只有业务方能定义“有用”</td>
+<td>让平台为业务错误背书</td>
+</tr>
+<tr>
+<td>事故对外沟通与监管报告</td>
+<td>不能</td>
+<td>法律责任在企业</td>
+<td>出事才找法务</td>
+</tr>
+</tbody></table></div>
+<p>自建、托管还是混合？三条判据。其一，<strong>离数据最近的人运维</strong>：数据在企业内，运维责任就必须有企业的人参与。其二，<strong>差异在业务则自建，差异在规模则采购</strong>。其三，<strong>留一条退路</strong>：任何形态都要能回答“这家供应商明天涨价 50%，我们多久能换掉”。</p>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>四种形态的差异可压成五个位置与三个轴；顺序是先数据、再责任、最后预算。</li>
+<li>SaaS 买确定的上线速度，代价是确定的上限；VPC 的关键不是隔离，而是用网络策略证明隔离。</li>
+<li>私有化买“数据不出门”的确定性，代价是运维与升级内化；气隙把风险转移到介质与供应链。</li>
+<li>数据分级与保留策略、场景验收与业务后果这两项无法外包；其余可外包，标准是“谁离证据最近”。</li>
+<li>七个平面按“可单独替换、单独值班、单独定 SLO”切分；平面齐全不等于每个都自建。</li>
+<li>三条数据流共用同一个轨迹 ID，九个跨界点大多靠配置与流程而非安全设备解决。</li>
+<li>三套变体的组件高度重合，差异在边界结构：单区域、单院内、多区域。</li>
+<li>三种失败模式互相强化，打断循环靠三件小事：场景卡填形态、网络策略进 Git、审计 schema 先定。</li>
+</ul>
+<p><strong>决策规则清单</strong></p>
+<ul>
+<li>如果场景会碰到受监管数据 → 先排除 SaaS 多租户，不要用“供应商说合规”作为依据。</li>
+<li>如果企业只有不到两人能值 Kubernetes 的班 → 不要选自建私有化，先考虑托管私有云。</li>
+<li>如果业务方开始用手机热点访问外部模型 → 先查离线环境的替代路径与体验，不要只加禁令。</li>
+<li>如果审计导出要供应商开工单、且只给 7 天 → 这是签约问题，立即回到合同条款。</li>
+<li>如果架构图上有边界但网络策略里没有 → 以网络策略为准，架构图视为未实现。</li>
+<li>如果观测与评估、治理与运营被排到“二期” → 先做最小审计 schema 与导出通道。</li>
+</ul>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>★ 用五个位置（身份、模型、运行时、工具、数据）描述你所在组织现有的一套 Agent 系统，并指出它在图 17-1 中落在哪个象限。</li>
+<li>★★ 某医院要求“PHI 不出院区”，但院内只有两名运维、没有 GPU 运维经验。请给出两个可选形态，并分别说明它们的信任边界与首个采购条款。</li>
+<li>★★★ 一家跨国车企希望三个区域共用一套能力目录与审计，但数据不得跨区。请设计治理平面的同步内容与不同步内容，并说明如何证明“没有默认通路”。</li>
+<li>★★（动手）按 17.9 的三份配置，为你的团队写出一份最小版本：模型网关路由与配额、沙箱出站策略、审计事件 schema。要求三份文件都能进 Git，并在 README 中写明每条的管控目标。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><a href="https://csrc.nist.gov/pubs/sp/800/92/final" target="_blank" rel="noopener noreferrer">NIST SP 800-92：Guide to Computer Security Log Management</a>：审计日志的采集、留存与保护方法，17.9 的 schema 与留存设计可直接对照；标准文档，不是法规。</li>
+<li><a href="https://opentelemetry.io/docs/specs/semconv/gen-ai/" target="_blank" rel="noopener noreferrer">OpenTelemetry GenAI 语义约定</a>：轨迹与指标字段的公共约定，决定观测平面能否与审计关联。</li>
+<li><a href="https://schema.ocsf.io/" target="_blank" rel="noopener noreferrer">OCSF Schema</a> 与 <a href="https://cloudevents.io/" target="_blank" rel="noopener noreferrer">CloudEvents</a>：审计事件的两套格式参考，前者偏安全事件分类，后者偏事件信封。</li>
+<li><a href="https://docs.cloud.google.com/distributed-cloud/hosted/docs/latest/gdch/overview" target="_blank" rel="noopener noreferrer">Google Distributed Cloud 文档</a> 与 <a href="https://www.nvidia.com/en-us/data-center/products/ai-enterprise/" target="_blank" rel="noopener noreferrer">NVIDIA AI Enterprise</a>：气隙交付形态的厂商文档，用于理解“介质加签名”的交付方式；厂商自述，未独立验证。</li>
+<li><a href="https://www.gov.cn/zhengce/2022-07/07/content_5728937.htm" target="_blank" rel="noopener noreferrer">数据出境安全评估办法</a>、<a href="https://www.cac.gov.cn/2023-02/24/c_1678884830036813.htm" target="_blank" rel="noopener noreferrer">个人信息出境标准合同办法</a>、<a href="https://www.cac.gov.cn/2024-03/22/c_1712776611775634.htm" target="_blank" rel="noopener noreferrer">促进和规范数据跨境流动规定</a>：跨境判断依据；工程视角，具体适用需法务判定。</li>
+<li><a href="ch16-open-source-map.html" class="link-internal">第 16 章</a>的三套开源组合、<a href="ch21-security-compliance.html" class="link-internal">第 21 章</a>的法规映射、<a href="ch23-industry-patterns.html" class="link-internal">第 23 章</a>的行业落地：本章讲架构骨架，它们分别讲组件选型、合规证据与行业细节。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch16-open-source-map.html"><span class="pager-label">上一章</span><span class="pager-title">开源项目地图与选型</span></a>
+<a class="pager-slot pager-next" href="ch18-evaluation-engineering.html"><span class="pager-label">下一章</span><span class="pager-title">评估工程</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子一张画不出边界的架构图">引子：一张画不出边界的架构图</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#171-五个位置问题形态差异到底是什么">17.1 五个位置问题：形态差异到底是什么</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#172-saas-多租户用确定性换速度">17.2 SaaS 多租户：用确定性换速度</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#173-单租户-vpc把数据面搬进自己的云账号">17.3 单租户 VPC：把数据面搬进自己的云账号</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#174-私有化数据不出机房运维不外包">17.4 私有化：数据不出机房，运维不外包</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#175-完全离线唯一通道是介质">17.5 完全离线：唯一通道是介质</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#176-四形态对照与部署决策矩阵">17.6 四形态对照与部署决策矩阵</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#177-七个平面一张图与七段职责">17.7 七个平面：一张图与七段职责</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#平面一-接入与身份">平面一 接入与身份</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#平面二-模型网关">平面二 模型网关</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#平面三-harness-运行时">平面三 Harness 运行时</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#平面四-工具与执行">平面四 工具与执行</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#平面五-数据与知识">平面五 数据与知识</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#平面六-观测与评估">平面六 观测与评估</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#平面七-治理与运营">平面七 治理与运营</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#178-三条端到端数据流跨边界的点在哪">17.8 三条端到端数据流：跨边界的点在哪</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#一次用户请求从断言到推理">一次用户请求：从断言到推理</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#一次工具调用从提议到落地">一次工具调用：从提议到落地</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#一次审计导出从事件到证据">一次审计导出：从事件到证据</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#179-配置考古三份能评审的配置">17.9 配置考古：三份能评审的配置</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#1710-三套参考架构变体">17.10 三套参考架构变体</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#变体一中型企业通用5005000-人">变体一：中型企业通用（500–5,000 人）</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#变体二医疗合规医院医保器械厂商">变体二：医疗合规（医院、医保、器械厂商）</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#变体三汽车全球研发oem-与-tier-1">变体三：汽车全球研发（OEM 与 Tier 1）</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#1711-三种失败模式把形态当品牌把边界当文档">17.11 三种失败模式：把形态当品牌，把边界当文档</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#1712-管理者视角tco-与责任划分">17.12 管理者视角：TCO 与责任划分</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

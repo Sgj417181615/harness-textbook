@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>附录 C3 资料 3 五层模型提炼 · Agent Harness 原理与工程</title>
+<meta name="description" content="附录 C3 资料 3 五层模型提炼 附录体例 ：本附录不设学习目标、引子、本章小结与思考题；图、表以附录字母编号（如 图 A-1、表 E-1），不占用正文章号。 资料 3 是“杰哥 AI 实验室”的《企业 AI 解决方案架构》页面与五篇零基础教程。它把企业 AI 的落地拆成五个解决方案层级，外加一组横切的基础支撑。本附录做三件事：忠实提炼层名与代表产品的公开状态；把教程里可迁移的工程做法抽出来；说明这个框架的适用边界，以及它如何进入 第 15 章 。全部内容基于 2026-11-25 抓取的线上页面（本地副本 research/web/jai-home.txt、research/notes/raw/jai-*.txt）。 出处 本附录的层名、产品与状态均为 2026-11-25 的线上快照；产品与许可证状态会变化，引用时请注明抓取日期（本地副本： research/web/jai-home.txt 、 research/notes/raw/jai-*.txt ）。 C3.1 它到底是什么材料 先给定位：这不是行业标准，也不是产品白皮书，而是一个个人实验室的 部署清单 + 零基础教程站 。页面的组织原则是“以解决的问题分类，而非重复展示底层组件”；“每种产品只展示一次，实际部署的服务优先高亮”。理解这一点，才能正确使用它：它回答“这类需求可以放什么产品、我现在有什么”，不回答“这一层做到什么程度算合格”。 C3.2 五层模型逐层定义 资料 3 的层名、顺序与副标题必须原样保留。五层之外，页面还有一组“基础支撑”（身份、模型网关、运维、SSO、密钥），不编号但横切全站（图 C3-1）。 01 AI 应用 业务入口 数据问答 智能交互 02 Agent 与 Skills Agent Harness 技能目录 工具执行 03 知识与 上下文 企业知识 记忆 关系图谱 04 评测与观">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">附录</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item is-current"><a href="appendix-c3-jai.html" aria-current="page"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">附录</span>
+<span class="doc-part">附录</span>
+<span class="doc-reading">约 14 分钟 · 6,004 字</span></div>
+<div class="doc-body">
+<h1 id="附录-c3-资料-3-五层模型提炼">附录 C3　资料 3 五层模型提炼<a class="anchor" href="#附录-c3-资料-3-五层模型提炼" aria-label="本节锚点" title="锚点">#</a></h1>
+<blockquote>
+<p><strong>附录体例</strong>：本附录不设学习目标、引子、本章小结与思考题；图、表以附录字母编号（如 图 A-1、表 E-1），不占用正文章号。</p>
+</blockquote>
+<p>资料 3 是“杰哥 AI 实验室”的《企业 AI 解决方案架构》页面与五篇零基础教程。它把企业 AI 的落地拆成五个解决方案层级，外加一组横切的基础支撑。本附录做三件事：忠实提炼层名与代表产品的公开状态；把教程里可迁移的工程做法抽出来；说明这个框架的适用边界，以及它如何进入<a href="ch15-enterprise-five-layers.html" class="link-internal">第 15 章</a>。全部内容基于 2026-11-25 抓取的线上页面（本地副本 research/web/jai-home.txt、research/notes/raw/jai-*.txt）。</p>
+<div class="callout callout-source"><div class="callout-head"><span class="callout-tag">出处</span><span class="callout-title">本附录的层名、产品与状态均为 2026-11-25 的线上快照；产品与许可证状态会变化，引用时请注明抓取日期（本地副本：<code>research/web/jai-home.txt</code>、<code>research/notes/raw/jai-*.txt</code>）。</span></div><div class="callout-body">
+</div></div>
+<h2 id="c31-它到底是什么材料">C3.1 它到底是什么材料<a class="anchor" href="#c31-它到底是什么材料" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>先给定位：这不是行业标准，也不是产品白皮书，而是一个个人实验室的<strong>部署清单 + 零基础教程站</strong>。页面的组织原则是“以解决的问题分类，而非重复展示底层组件”；“每种产品只展示一次，实际部署的服务优先高亮”。理解这一点，才能正确使用它：它回答“这类需求可以放什么产品、我现在有什么”，不回答“这一层做到什么程度算合格”。</p>
+<h2 id="c32-五层模型逐层定义">C3.2 五层模型逐层定义<a class="anchor" href="#c32-五层模型逐层定义" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>资料 3 的层名、顺序与副标题必须原样保留。五层之外，页面还有一组“基础支撑”（身份、模型网关、运维、SSO、密钥），不编号但横切全站（图 C3-1）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer arch-hl"><span class="arch-label">01 AI 应用</span><div class="arch-items"><span>业务入口</span><span>数据问答</span><span>智能交互</span></div></div>
+      <div class="arch-layer"><span class="arch-label">02 Agent 与 Skills</span><div class="arch-items"><span>Agent Harness</span><span>技能目录</span><span>工具执行</span></div></div>
+      <div class="arch-layer"><span class="arch-label"><span>03 知识与<br>上下文</span></span><div class="arch-items"><span>企业知识</span><span>记忆</span><span>关系图谱</span></div></div>
+      <div class="arch-layer"><span class="arch-label">04 评测与观测</span><div class="arch-items"><span>Eval</span><span>Prompt 回归</span><span>Trace</span><span>质量分析</span></div></div>
+      <div class="arch-layer"><span class="arch-label"><span>05 数据与<br>素材</span></span><div class="arch-items"><span>原始存储</span><span>SQL 分析</span><span>数据语义服务</span></div></div>
+      <div class="arch-layer"><span class="arch-label"><span>基础支撑<br>（横切）</span></span><div class="arch-items"><span>身份 SSO</span><span>模型网关</span><span>运维面板</span><span>密钥</span></div></div>
+    </div>
+  </div>
+  <figcaption>图 C3-1　资料 3 的五层解决方案分类：编号从 01 到 05，另有一组横切的基础支撑（来源：据 jai.minapp.xin 首页重绘）</figcaption>
+</figure>
+<h3 id="第一层-ai-应用业务入口-数据问答-智能交互">第一层　AI 应用（业务入口 · 数据问答 · 智能交互）<a class="anchor" href="#第一层-ai-应用业务入口-数据问答-智能交互" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>解决什么</strong>：用户真正打开、提问、看结果的那一层。资料 3 把它放在最上面，强调“业务入口”而非“模型能力”。<strong>代表产品与公开状态</strong>：JAI（已部署，当前实验室入口）、Multica（已部署，人与 Agent 协作的项目与任务管理）、WrenAI Classic（已部署，自然语言数据问答界面）、Open WebUI（已部署，多模型对话与公司建模 MCP 工具入口）、杰哥培训系统（已接入的外部教学平台）、LibreChat（候选，多模型聊天与工具调用入口）。<strong>接口线索</strong>：向下调用 Agent/Skills 层的工具与模型，向左读取数据与知识；对用户暴露的是网页与任务看板，而不是 API。<strong>常见误区</strong>：把“有一个聊天框”当成应用层完成——资料 3 用“数据问答”与“任务协作”两种形态提醒：入口必须绑定具体业务动作。</p>
+<h3 id="第二层-agent-与-skillsagent-harness-技能目录-工具执行">第二层　Agent 与 Skills（Agent Harness · 技能目录 · 工具执行）<a class="anchor" href="#第二层-agent-与-skillsagent-harness-技能目录-工具执行" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>解决什么</strong>：让模型能接任务、用工具、复用方法。<strong>代表产品与公开状态</strong>：SkillHub（已部署的 Skills 目录与分发服务）、MCPHub（已部署，复制提示词连接 Agent 并完成建模）、Codex（已接入，已通过 Langfuse 追踪验收的本地 Agent）、WorkBuddy（已接入，支持课程接入、非本站部署）、Pi（已接入，本地扩展与 Langfuse 接入已验收）、Claude Code（候选，面向代码库的终端编程 Agent）、OpenHands（候选，执行开发任务的开源 Agent）。<strong>接口线索</strong>：SkillHub 管“方法”，MCPHub 管“连接”，Codex/Claude Code/OpenHands 是不同形态的 Harness（终端、IDE、VM、本地机）。<strong>常见误区</strong>：把“接入了某个 Agent”当成能力完成；资料 3 用“已接入（不代表本站部署）”这一状态专门拆穿这种误读。</p>
+<h3 id="第三层-知识与上下文企业知识-记忆-关系图谱">第三层　知识与上下文（企业知识 · 记忆 · 关系图谱）<a class="anchor" href="#第三层-知识与上下文企业知识-记忆-关系图谱" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>解决什么</strong>：让答案有依据，让 Agent 记得住业务事实。<strong>代表产品与公开状态</strong>：Semantica（已部署的业务知识图谱）、Cognee（已部署的知识构建与检索）、Graphiti（候选，可持续更新的时序知识图谱）、Mem0（候选，长期记忆）、Neo4j（候选，图数据库）。<strong>接口线索</strong>：这一层向上为 Agent 提供检索与图谱查询，向下依赖数据层；资料 3 的建模教程要求对象带来源与状态，说明它把“知识可信度”当成字段管理。<strong>常见误区</strong>：把知识库等同于向量库；资料 3 同时列了向量式（Cognee）、图谱式（Semantica/Neo4j）、时序式（Graphiti）与记忆式（Mem0），暗示不同知识形态需要不同产品。</p>
+<h3 id="第四层-评测与观测eval-prompt-回归-trace-质量分析">第四层　评测与观测（Eval · Prompt 回归 · Trace · 质量分析）<a class="anchor" href="#第四层-评测与观测eval-prompt-回归-trace-质量分析" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>解决什么</strong>：证明 AI 做对了，并在改动后不退化。<strong>代表产品与公开状态</strong>：Langfuse（已部署，追踪与观测平台，已恢复唯一 ClickHouse）、Promptfoo（已部署，Prompt 回归与评测结果浏览）、Braintrust（候选，云端评测平台，自有云数据面需 Enterprise BYOC）、DeepEval（候选，开源 LLM/RAG/Agent 评测框架）、Ragas（候选，开源 RAG 检索与回答质量评测）、Phoenix（候选，LLM 调用追踪、评估与排障）。<strong>接口线索</strong>：向上为应用与 Agent 提供轨迹与回归门禁，向下依赖数据层（Langfuse 与独立 SQL 共用同一个 ClickHouse）。<strong>常见误区</strong>：把“测试通过”当成“业务正确”——资料 3 的 Promptfoo 教程专门用字符串断言举例说明这个陷阱。</p>
+<h3 id="第五层-数据与素材原始存储-sql-分析-数据语义服务">第五层　数据与素材（原始存储 · SQL 分析 · 数据语义服务）<a class="anchor" href="#第五层-数据与素材原始存储-sql-分析-数据语义服务" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>解决什么</strong>：给上面四层提供可信数据与语义口径。<strong>代表产品与公开状态</strong>：RustFS（已部署的独立 S3 对象存储）、ClickHouse（已部署，独立 SQL 与 Langfuse 共用的唯一数据库）、Wren Core / MCP（已部署的语义模型与 MCP 数据查询服务）、NocoDB（已部署的库存台账低代码录入与维护界面）、MinIO（已部署，仅供 Langfuse 内部存储使用）、DuckDB（候选，进程内分析 SQL 与本地文件查询）、SeaweedFS（候选，分布式文件与对象存储）。<strong>接口线索</strong>：对象存储供上层读写，SQL 引擎供分析，Wren Core/MCP 把“业务语义”翻译成可查询的数据接口。<strong>常见误区</strong>：跳过语义层直接让模型写 SQL；资料 3 把 Wren Core 单列，说明“语义模型”是独立能力。</p>
+<h3 id="基础支撑横切">基础支撑（横切）<a class="anchor" href="#基础支撑横切" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>Authentik（已部署的 SSO 身份认证）、New API（已接入的外部模型网关）、1Panel（已部署的服务器运维面板）。页面说明“平台能力，仅列当前相关服务”。这一组不参与五层编号，但没有它，五层无法做权限、计费与运维——这正是第 15 章要强调的“横切”位置（图 C3-2）。</p>
+<h2 id="c33-状态语义部署事实不是能力评级">C3.3 状态语义：部署事实，不是能力评级<a class="anchor" href="#c33-状态语义部署事实不是能力评级" aria-label="本节锚点" title="锚点">#</a></h2>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="cards cards-3">
+      <div class="card"><span class="card-kicker">已部署</span><h4>本站有入口</h4><p>蓝色圆点。有可点击的公网地址，如 SkillHub、Langfuse、Semantica。</p><span class="card-tag">部署事实</span></div>
+      <div class="card"><span class="card-kicker">已接入</span><h4>外部已连上</h4><p>灰色连接符。外部服务接入实验室，但不代表本站部署，如培训系统、Codex、New API。</p><span class="card-tag">不等于拥有</span></div>
+      <div class="card"><span class="card-kicker">候选</span><h4>方案池</h4><p>灰色描边。已评估、未部署，如 Claude Code、Neo4j、Braintrust。</p><span class="card-tag">不等于可用</span></div>
+    </div>
+  </div>
+  <figcaption>图 C3-2　资料 3 用三种状态区分“我有”“我连了”“我考虑过”，这是它最值得借用的一条治理约定（来源：据 jai.minapp.xin 图例重绘）</figcaption>
+</figure>
+<p>三种状态各配一句限定：已部署不等于健康（“依据仓库部署记录，非实时健康状态”）；已接入不等于本站部署；候选不等于不成熟。页面还额外规定“内部组件不提供虚假的公网入口”——MinIO 只标“仅供 Langfuse 内部存储使用”。对教材的启示是：<strong>架构图上的状态必须可追溯</strong>，否则读者会把“合作伙伴墙”误读成“能力清单”。</p>
+<h2 id="c34-教程透露的落地经验">C3.4 教程透露的落地经验<a class="anchor" href="#c34-教程透露的落地经验" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>五篇教程是零基础操作文，但每篇都埋了可迁移的工程规则。它们共同的结构是“你会学到／需要准备／完成标志／难度 → 分步操作 → 你应该看到什么 → 怎么判断成功 → 排错”，其中“完成标志”和“你应该看到什么”值得所有 Harness 文档学习。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>教程</th>
+<th>关键做法</th>
+<th>证据</th>
+<th>对应 Harness 的哪件能力</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>用中文问数据库（WrenAI）</td>
+<td>答案必须能追到表与字段；看不懂 SQL 也要核对对象</td>
+<td>演示库 Music、已验证 3503 首；SQL 指向 track 表 TrackId</td>
+<td>上下文 + 验证：答案要有依据</td>
+</tr>
+<tr>
+<td>给 AI 派任务（Multica）</td>
+<td>任务写目标/范围/交付/验收；状态与评论不等于执行成功</td>
+<td>“已分配≠已完成”；无真实调用须写“尚未连接系统验证”</td>
+<td>编排 + 验证：人工验收闭环</td>
+</tr>
+<tr>
+<td>检查 AI 回答（Promptfoo）</td>
+<td>Input/Assertion/Result 三段；区分“链路通”与“业务对”</td>
+<td>3 passed 基线、echo 测试、包含字符串断言</td>
+<td>验证与运营：回归门禁</td>
+</tr>
+<tr>
+<td>理解系统与业务关系（Semantica + MCPHub）</td>
+<td>对象要带 ID、来源、状态；关系要有方向</td>
+<td>pilot: 前缀、synthetic:training、draft 状态</td>
+<td>上下文 + 工具：知识可信度</td>
+</tr>
+<tr>
+<td>连接 Agent 与公司模型（MCPHub）</td>
+<td>读规则→查重→看详情→看邻居→出草稿→人工确认→写入→复核</td>
+<td>confirmed: true、写入后 search/get_node/neighbors/stats 复核、9 节点 8 关系验收</td>
+<td>工具 + 编排 + 验证：写操作闭环</td>
+</tr>
+</tbody></table></div>
+<p>把最后一条抽成流程图，就是图 C3-3 的五步写操作闭环。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">1</span><strong>单点登录</strong><small>生成个人接入提示词</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">2</span><strong>Agent 接入</strong><small>token 进环境变量，看到工具列表</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">3</span><strong>只读探测</strong><small>schema / stats / search / neighbors</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">4</span><strong>草稿与确认</strong><small>人工明确同意后 confirmed: true</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">5</span><strong>写入后复核</strong><small>重查节点、邻居、统计、导出</small></div>
+    </div>
+  </div>
+  <figcaption>图 C3-3　MCPHub 教程给出的写操作闭环：先只读、再草稿、人工确认后才写入、写入后必须复核（来源：据 jai.minapp.xin/tutorials/mcphub-usage 重绘）</figcaption>
+</figure>
+<h2 id="c35-开源项目能力边界线索">C3.5 开源项目能力边界线索<a class="anchor" href="#c35-开源项目能力边界线索" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>资料 3 不给能力矩阵，但处处是边界线索，可直接作为<a href="ch16-open-source-map.html" class="link-internal">第 16 章</a>的初稿：</p>
+<ul>
+<li><strong>未全部打通</strong>：教程索引页自述“JAI 是多个独立工具的实验入口，不是所有工具都已互相打通”，并区分公开演示、需授权网页、仅管理员可用三层可见性。</li>
+<li><strong>试点阶段明确</strong>：建模试点是 P0 合成/脱敏，不自动读数据库、代码或生产 API，也不是完整的 OWL/RDF 本体编辑器；授权按设备独立，但所有人共享同一个 pilot: 试点图谱。</li>
+<li><strong>共享单点</strong>：ClickHouse 同时承载独立 SQL 与 Langfuse，Langfuse 条目写“已恢复唯一 ClickHouse”，暗示曾因单一数据库出过故障。</li>
+<li><strong>数据面受限</strong>：Braintrust 的自有云数据面需 Enterprise BYOC；MinIO 仅供 Langfuse 内部使用；WrenAI 是共享演示工作区，初学者只读。</li>
+<li><strong>授权粒度</strong>：MCPHub 的 Key 只授权 company-model-access 一个分组，不能共享；设备授权默认不自动到期，可撤销。</li>
+<li><strong>成熟度分布</strong>：已部署的集中在数据、评测与技能目录；候选的集中在多智能体、记忆、时序图谱与云端评测。说明该实验室的强项在“数据与评测”，不在复杂 Agent 编排。</li>
+</ul>
+<h2 id="c36-适用边界与不足">C3.6 适用边界与不足<a class="anchor" href="#c36-适用边界与不足" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li><strong>单团队实践，非行业标准。</strong> 层名、产品归类与状态定义都来自一个实验室的部署清单，没有公开方法论、评级标准或社区治理；引用时应写“资料 3 的分类”。</li>
+<li><strong>五层是方案分类，不是能力成熟度模型。</strong> 它回答“这类需求用什么产品”，不回答“这一层做到什么算合格”，也没有定义层间接口（例如 Agent 层如何消费知识层、评测层如何横切其他层）。</li>
+<li><strong>评测层的位置有张力。</strong> 页面把评测与观测排成 04 层，夹在知识与数据之间；但评测实际横切所有层。第 15 章讲“评测层横切”时，要显式说明这是本书对资料 3 的修正，而不是资料 3 原文。</li>
+<li><strong>缺成本、组织与合规维度。</strong> 没有许可证、运维成本、人力投入、数据出境、等保等信息；New API 作为“已接入的外部模型网关”意味着模型调用依赖外部。</li>
+<li><strong>状态容易被误读为排名。</strong> 蓝/灰只表示部署事实，读者容易当成能力高低；引用时必须带上“非实时健康状态”的限定语。</li>
+<li><strong>教程重操作、轻架构。</strong> 步骤级细节（账号、按钮、隧道）多，系统级设计（容量、并发、失败恢复、多租户）少；本附录的做法是只抽可迁移规则，不复制操作步骤。</li>
+</ol>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">写作任务书曾把“四个阶段（单点试用→场景闭环→平台复用→持续运营）”误记为资料 3 的框架，本书已更正：资料 3 首页与五篇教程都没有这个表述，四个阶段出自<strong>资料 1</strong> 第十一节。第 15 章引用四阶段时必须注明“据资料 1”，否则会把两份资料的观点混在一起。</span></div><div class="callout-body">
+</div></div>
+<h2 id="c37-与第-15-章的对应关系">C3.7 与第 15 章的对应关系<a class="anchor" href="#c37-与第-15-章的对应关系" aria-label="本节锚点" title="锚点">#</a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>本附录提供的事实</th>
+<th>第 15 章如何展开</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>五层原始层名、副标题、产品与状态</td>
+<td>五层总览与逐层展开（层名不改）</td>
+</tr>
+<tr>
+<td>状态三语义与限定语</td>
+<td>成熟度评估表的一个输入：“已部署／已接入／候选”</td>
+</tr>
+<tr>
+<td>五篇教程的可迁移规则</td>
+<td>“层间接口与数据流”的工程注脚</td>
+</tr>
+<tr>
+<td>能力边界线索</td>
+<td>与第 16 章的选型判断衔接</td>
+</tr>
+<tr>
+<td>适用边界六条</td>
+<td>本章的“常见误区”与“适用边界”小节</td>
+</tr>
+<tr>
+<td>四阶段归属澄清</td>
+<td>若引用四阶段，注明来自资料 1，并说明本书为何放进本章</td>
+</tr>
+</tbody></table></div>
+<p>一句话总结分工：<strong>本附录是“资料 3 说了什么”的可核查底稿；第 15 章是“企业该怎么用这套框架”的架构白皮书；第 16 章是“每个产品能做到什么程度”的选型手册。</strong> 三者引用同一批事实，但不重复论述。</p>
+<h2 id="c38-小结与延伸阅读">C3.8 小结与延伸阅读<a class="anchor" href="#c38-小结与延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>五条结论：</p>
+<ol>
+<li>五层模型的真正价值是“一个产品只归一层、按解决的问题分层”这条建模约定，而不是产品清单。</li>
+<li>状态三语义（已部署／已接入／候选）是资料 3 最可复用的治理设计，引用时必须带“非实时健康”限定。</li>
+<li>教程的价值在“给验收标准”：完成标志、你应该看到什么、怎么判断成功，这三段可以直接搬进 Harness 的验收文档。</li>
+<li>资料 3 的边界很清楚：单团队、方案分类、缺接口定义与合规维度；它适合当事实底稿，不适合当标准。</li>
+<li>四阶段来自资料 1，不是资料 3；第 15 章引用时要标注来源。</li>
+</ol>
+<p>延伸阅读：</p>
+<ul>
+<li>资料 3 首页：<a href="https://jai.minapp.xin/" target="_blank" rel="noopener noreferrer">https://jai.minapp.xin/</a> （本地副本 research/web/jai-home.txt）。</li>
+<li>五篇教程：/tutorials/context-layer、/tutorials/human-agent-workflow、/tutorials/promptfoo-evaluation、/tutorials/system-modeling、/tutorials/mcphub-usage。</li>
+<li><a href="ch15-enterprise-five-layers.html" class="link-internal">第 15 章</a>：五层模型的架构白皮书式展开。</li>
+<li><a href="ch16-open-source-map.html" class="link-internal">第 16 章</a>：逐个产品的能力边界与选型决策树。</li>
+<li><a href="appendix-c1-article-figures.html" class="link-internal">附录 C1</a>：资料 1 的图表精读，可与资料 3 的“业界对照”对读。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="appendix-c2-hello-agents.html"><span class="pager-label">上一章</span><span class="pager-title">附录 C2　资料 2 第 7–12 章导读</span></a>
+<a class="pager-slot pager-next" href="appendix-d-labs.html"><span class="pager-label">下一章</span><span class="pager-title">附录 D　实验手册与练习答案</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#c31-它到底是什么材料">C3.1 它到底是什么材料</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#c32-五层模型逐层定义">C3.2 五层模型逐层定义</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#第一层-ai-应用业务入口-数据问答-智能交互">第一层 AI 应用（业务入口 · 数据问答 · 智能交互）</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#第二层-agent-与-skillsagent-harness-技能目录-工具执行">第二层 Agent 与 Skills（Agent Harness · 技能目录 · 工具执行）</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#第三层-知识与上下文企业知识-记忆-关系图谱">第三层 知识与上下文（企业知识 · 记忆 · 关系图谱）</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#第四层-评测与观测eval-prompt-回归-trace-质量分析">第四层 评测与观测（Eval · Prompt 回归 · Trace · 质量分析）</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#第五层-数据与素材原始存储-sql-分析-数据语义服务">第五层 数据与素材（原始存储 · SQL 分析 · 数据语义服务）</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#基础支撑横切">基础支撑（横切）</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#c33-状态语义部署事实不是能力评级">C3.3 状态语义：部署事实，不是能力评级</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#c34-教程透露的落地经验">C3.4 教程透露的落地经验</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#c35-开源项目能力边界线索">C3.5 开源项目能力边界线索</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#c36-适用边界与不足">C3.6 适用边界与不足</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#c37-与第-15-章的对应关系">C3.7 与第 15 章的对应关系</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#c38-小结与延伸阅读">C3.8 小结与延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

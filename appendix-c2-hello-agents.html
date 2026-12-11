@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>附录 C2 资料 2 第 7–12 章导读 · Agent Harness 原理与工程</title>
+<meta name="description" content="附录 C2 资料 2 第 7–12 章导读 附录体例 ：本附录不设学习目标、引子、本章小结与思考题；图、表以附录字母编号（如 图 A-1、表 E-1），不占用正文章号。 把 Datawhale《Hello-Agents》第 7–12 章放在一起读，会看到一条完整的建造流水线：第 7 章搭出框架骨架，第 8 章补记忆与检索，第 9 章学上下文预算，第 10 章把能力接到网络上，第 11 章讨论训练，第 12 章给出度量。六章共同回答一个问题： 一个 Agent 在代码层面由什么组成、怎样一步步做出来 。本书回答的是另一个问题：这一层工程在真实系统里如何被治理、算账与运营。本导读不替代原文，只给出一条“读哪几节、值多少时间、和本书哪一章对照”的路线。 如何使用这份导读 三种使用场景。 其一，用两小时建立“Agent 怎么造”的直觉：读 §7.1.2 的设计理念、§7.4 的四种范式、§9.2 的上下文论证、§10.1.2 的协议比较，跳过所有训练脚本。其二，按主题查漏：工具看 §7.5，记忆看 §8.2.5，上下文看 §9.2—§9.3，协议看 §10.1.2，评估看 §12.1.2，每节读完回到表 C2-1 找到本书对应章。其三，动手复现：第 7 章自带可安装版本，适合逐章跑通；第 8、10 章依赖 Qdrant、Neo4j、MCP server 等外部服务，先用内存传输或本地替代能省掉大半环境成本。 标注约定。 § 表示资料 2 原文章节号；★★★ 为必读，★★ 为选读，★ 为可选；“本书对应”指可对照阅读的章节，可直接跳到该章看工程化实现。原文中文版位于 research/hello-agents-repo/docs/chapter7 至 chapter12 ，六个中文文件合计约 61 万字节、覆盖数十个可运行示例。 图 C2-1 用六张卡片概括了这六章的分工——它们不是">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">附录</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item is-current"><a href="appendix-c2-hello-agents.html" aria-current="page"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">附录</span>
+<span class="doc-part">附录</span>
+<span class="doc-reading">约 25 分钟 · 10,635 字</span></div>
+<div class="doc-body">
+<h1 id="附录-c2-资料-2-第-712-章导读">附录 C2　资料 2 第 7–12 章导读<a class="anchor" href="#附录-c2-资料-2-第-712-章导读" aria-label="本节锚点" title="锚点">#</a></h1>
+<blockquote>
+<p><strong>附录体例</strong>：本附录不设学习目标、引子、本章小结与思考题；图、表以附录字母编号（如 图 A-1、表 E-1），不占用正文章号。</p>
+</blockquote>
+<p>把 Datawhale《Hello-Agents》第 7–12 章放在一起读，会看到一条完整的建造流水线：第 7 章搭出框架骨架，第 8 章补记忆与检索，第 9 章学上下文预算，第 10 章把能力接到网络上，第 11 章讨论训练，第 12 章给出度量。六章共同回答一个问题：<strong>一个 Agent 在代码层面由什么组成、怎样一步步做出来</strong>。本书回答的是另一个问题：这一层工程在真实系统里如何被治理、算账与运营。本导读不替代原文，只给出一条“读哪几节、值多少时间、和本书哪一章对照”的路线。</p>
+<h2 id="如何使用这份导读">如何使用这份导读<a class="anchor" href="#如何使用这份导读" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>三种使用场景。</strong> 其一，用两小时建立“Agent 怎么造”的直觉：读 §7.1.2 的设计理念、§7.4 的四种范式、§9.2 的上下文论证、§10.1.2 的协议比较，跳过所有训练脚本。其二，按主题查漏：工具看 §7.5，记忆看 §8.2.5，上下文看 §9.2—§9.3，协议看 §10.1.2，评估看 §12.1.2，每节读完回到表 C2-1 找到本书对应章。其三，动手复现：第 7 章自带可安装版本，适合逐章跑通；第 8、10 章依赖 Qdrant、Neo4j、MCP server 等外部服务，先用内存传输或本地替代能省掉大半环境成本。</p>
+<p><strong>标注约定。</strong> § 表示资料 2 原文章节号；★★★ 为必读，★★ 为选读，★ 为可选；“本书对应”指可对照阅读的章节，可直接跳到该章看工程化实现。原文中文版位于 <code>research/hello-agents-repo/docs/chapter7</code> 至 <code>chapter12</code>，六个中文文件合计约 61 万字节、覆盖数十个可运行示例。</p>
+<p>图 C2-1 用六张卡片概括了这六章的分工——它们不是六个专题，而是一套能力栈。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="cards cards-3">
+      <div class="card">
+        <span class="card-kicker">第 7 章</span>
+        <h4>骨架：把 Agent 造出来</h4>
+        <p>LLM 客户端、Message/Config、Agent 基类、四种范式、工具注册表。</p>
+        <span class="card-tag">交付物：可运行的框架</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">第 8 章</span>
+        <h4>状态：让 Agent 记住</h4>
+        <p>工作/情景/语义/感知四种记忆，遗忘与整合，RAG 管道与扩展检索。</p>
+        <span class="card-tag">交付物：MemoryTool + RAGTool</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">第 9 章</span>
+        <h4>预算：让上下文变窄</h4>
+        <p>context rot、JIT 检索、GSSC 流水线、结构化笔记与终端工具。</p>
+        <span class="card-tag">交付物：ContextBuilder</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">第 10 章</span>
+        <h4>连接：把能力伸出去</h4>
+        <p>MCP 连工具、A2A 连智能体、ANP 连网络，三者统一封装为工具。</p>
+        <span class="card-tag">交付物：协议接入层</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">第 11 章</span>
+        <h4>进化：改模型本身</h4>
+        <p>SFT、LoRA、GRPO、奖励函数，把 LLM 当可学习策略放进循环。</p>
+        <span class="card-tag">交付物：训练 pipeline</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">第 12 章</span>
+        <h4>度量：证明它有变好</h4>
+        <p>BFCL、GAIA、AST 匹配、准精确匹配、LLM Judge 与 Win Rate。</p>
+        <span class="card-tag">交付物：评估体系</span>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 C2-1　六章构成一座能力栈：先造骨架，再补状态与上下文，然后连接、训练、度量；每章都以一个可运行交付物收尾（来源：据资料 2 第 7–12 章导语与小节结构归纳）</figcaption>
+</figure>
+<h2 id="六章速查表">六章速查表<a class="anchor" href="#六章速查表" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>表 C2-1 是全篇的总纲。优先级按“与 Harness 工程的关联度 × 可复用度”排序，时间为中文版的建议投入（含跑通示例）。</p>
+<p><strong>表 C2-1　资料 2 六章速查表</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>章</th>
+<th>核心概念</th>
+<th>本书对应章</th>
+<th>阅读优先级</th>
+<th>建议时间</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>第 7 章 构建 Agent 框架</td>
+<td>框架分层、Agent 基类、四范式、Tool/ToolRegistry/ToolChain</td>
+<td><a href="ch02-agent-anatomy.html" class="link-internal">第 2 章</a>、<a href="ch03-minimal-harness.html" class="link-internal">第 3 章</a>、<a href="ch05-dsh-overview.html" class="link-internal">第 5 章</a></td>
+<td><span class="badge badge-ok">★★★ 必读</span></td>
+<td>3–4 小时</td>
+</tr>
+<tr>
+<td>第 8 章 记忆与检索</td>
+<td>四种记忆类型、遗忘与整合、RAG 五层管道、MQE/HyDE</td>
+<td><a href="ch09-memory-goal-plan.html" class="link-internal">第 9 章</a>、<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a></td>
+<td><span class="badge">★★ 选读</span></td>
+<td>2–3 小时</td>
+</tr>
+<tr>
+<td>第 9 章 上下文工程</td>
+<td>context rot、JIT 上下文、GSSC、NoteTool、TerminalTool</td>
+<td><a href="ch08-context-engineering.html" class="link-internal">第 8 章</a>、<a href="ch09-memory-goal-plan.html" class="link-internal">第 9 章</a>、<a href="ch12-security-sandbox.html" class="link-internal">第 12 章</a></td>
+<td><span class="badge badge-ok">★★★ 必读</span></td>
+<td>3–4 小时</td>
+</tr>
+<tr>
+<td>第 10 章 通信协议</td>
+<td>MCP、A2A、ANP、协议即工具、自建 MCP server</td>
+<td><a href="ch10-subagents.html" class="link-internal">第 10 章</a>、<a href="ch13-extensions.html" class="link-internal">第 13 章</a></td>
+<td><span class="badge">★★ 选读</span></td>
+<td>1.5–2 小时</td>
+</tr>
+<tr>
+<td>第 11 章 Agentic RL</td>
+<td>MDP 建模、SFT/LoRA、GRPO、奖励函数</td>
+<td><a href="ch04-harness-economics.html" class="link-internal">第 4 章</a>、<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a></td>
+<td><span class="badge badge-no">★ 可选</span></td>
+<td>2–3 小时</td>
+</tr>
+<tr>
+<td>第 12 章 性能评估</td>
+<td>BFCL、GAIA、AST 匹配、LLM Judge、Win Rate</td>
+<td><a href="ch04-harness-economics.html" class="link-internal">第 4 章</a>、<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a></td>
+<td><span class="badge">★★ 选读</span></td>
+<td>1.5 小时</td>
+</tr>
+</tbody></table></div>
+<p>按此表精选（第 7、9 章全读，第 10、12 章只读必读节）约 10 小时，六章全读约 15 小时。</p>
+<h2 id="逐章导读">逐章导读<a class="anchor" href="#逐章导读" aria-label="本节锚点" title="锚点">#</a></h2>
+<h3 id="第-7-章-构建你的-agent-框架从会用到会造">第 7 章　构建你的 Agent 框架：从“会用”到“会造”<a class="anchor" href="#第-7-章-构建你的-agent-框架从会用到会造" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>它解决什么问题。</strong> 前面几章用现成框架写 Agent，这一章反过来从零造一个 HelloAgents，把“框架为什么这样设计”变成可以逐行读懂的代码。作者的动机写得很直白：市面框架过度抽象、API 频繁变更、核心逻辑黑盒、依赖复杂（§7.1.1），而学习者需要的是可读、可改、可复现。</p>
+<p><strong>核心论点。</strong> 第一，框架的价值不在功能多，而在设计取舍透明——四条原则是轻量可读、基于 OpenAI 标准接口、按章演进、万物皆为工具（§7.1.2）。第二，四种经典范式（Simple、ReAct、Reflection、Plan-and-Solve）可以被统一到同一个 <code>Agent</code> 基类下，差别只是提示词模板与循环控制（§7.4）。第三，工具系统是真正的工程重心：抽象、参数声明、注册、编排、异步执行缺一不可（§7.5）。第四，“万物皆为工具”意味着记忆、RAG、MCP 后续都作为 Tool 挂进同一个注册表，这是它能持续扩展的原因。</p>
+<p><strong>框架与公式。</strong> 代码骨架分四层：<code>core</code>（llm/message/config/agent）、<code>agents</code>（四范式 + 原生 function calling 版）、<code>tools</code>（base/registry/chain/async_executor/builtin）、异常体系。统一入口是一个模板方法：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">python</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-python"><span class="hljs-comment"># 摘自资料 2 §7.3.3，省略了字段初始化与历史管理</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">Agent</span>(<span class="hljs-title class_ inherited__">ABC</span>):
+<span class="hljs-meta">    @abstractmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">run</span>(<span class="hljs-params">self, input_text: <span class="hljs-built_in">str</span>, **kwargs</span>) -&gt; <span class="hljs-built_in">str</span>:
+        <span class="hljs-string">&quot;&quot;&quot;所有 Agent 的唯一执行入口&quot;&quot;&quot;</span></code></pre></div>
+<p>工具调用有两条路线：早期用提示词约束 <code>[TOOL_CALL:{tool_name}:{params}]</code> 由模型输出、框架正则解析；0.2.8 之后补上原生 function calling，把工具描述转成 OpenAI <code>tools</code> schema（§7.4.5）。这一对比本身就是一个好案例：<strong>文本协议灵活但脆弱，原生协议稳健但绑定模型</strong>。</p>
+<p><strong>关键代码与实验。</strong> <code>Message</code> 用 <code>Literal</code> 限死四种 role，<code>to_dict()</code> 负责转成 OpenAI 格式——“对内丰富、对外兼容”；<code>ToolRegistry</code> 承担注册与执行；<code>ToolChain</code> 用模板变量把多个工具串成流水线（§7.5.4）。实验部分给了四种范式的测试脚本，可离线验证提示词与循环的配合。</p>
+<p><strong>对应本书。</strong> <a href="ch02-agent-anatomy.html" class="link-internal">第 2 章</a>讲了同一个对象的七要素解剖，可以拿来对照它“缺了什么”；<a href="ch03-minimal-harness.html" class="link-internal">第 3 章</a>的 mini-harness 与 SimpleAgent 同构；<a href="ch05-dsh-overview.html" class="link-internal">第 5 章</a>的插件注册是 ToolRegistry 的工程化版本。</p>
+<p><strong>必读小节。</strong> §7.1.2“HelloAgents 框架的设计理念”——作者自述取舍，读它比读代码更快建立品味；§7.4.2“ReActAgent”——提示词模板与第四章的对比，能看出“框架化”到底改了什么；§7.5.1“工具基类与注册机制设计”——最小工具系统的接口设计，可直接抄走。</p>
+<h3 id="第-8-章-记忆与检索给无状态的模型补上状态">第 8 章　记忆与检索：给无状态的模型补上状态<a class="anchor" href="#第-8-章-记忆与检索给无状态的模型补上状态" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>它解决什么问题。</strong> LLM 本身无状态，也不携带训练截止点之后的知识。前者导致“重启就忘”，后者导致“答不了新问题”。第 8 章用记忆系统与 RAG 分别补这两个洞（§8.1.2）。</p>
+<p><strong>核心论点。</strong> 第一，记忆设计照搬认知科学的分层：感觉、工作、长期，长期再分程序性与陈述性（语义、情景），工程化为工作、情景、语义、感知四种模块（§8.2.5）。第二，记忆不是“存了就完”，而是编码、存储、检索、整合、遗忘五阶段，遗忘需要策略（重要性阈值、时间、容量）（§8.2.1、§8.2.3）。第三，RAG 被定义成一条管道：任意格式经 MarkItDown 统一转 Markdown，再分块、向量化、检索（§8.3.4）。第四，召回问题用多查询扩展（MQE）与假设文档嵌入（HyDE）解决，本质是“用更多查询覆盖用词差异”（§8.3.5）。</p>
+<p><strong>框架与公式。</strong> 记忆系统四层：基础设施（MemoryManager/MemoryItem/Config/BaseMemory）、记忆类型、存储后端（Qdrant 向量 + Neo4j 图 + SQLite 文档）、嵌入服务（DashScope、本地 Transformer、TF-IDF 兜底）。工作记忆的检索评分是本章唯一值得记住的公式：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">综合分 = (相关性 × 时间衰减) × (0.8 + 重要性 × 0.4)
+相关性 = TF-IDF 相似度 × 0.7 + 关键词匹配 × 0.3</code></pre></div>
+<p><strong>关键代码与实验。</strong> <code>MemoryTool</code> 暴露 add/search/forget/consolidate 四个动作，把“记忆”包装成智能体可调用的工具；<code>RAGTool</code> 用命名空间隔离多个知识库；扩展检索用 <code>candidate_pool_multiplier=4</code> 扩大候选池再合并去重。§8.4 的智能文档问答助手是整章的集成实验。</p>
+<p><strong>对应本书。</strong> <a href="ch09-memory-goal-plan.html" class="link-internal">第 9 章</a>是它的工程化版本：把“工具 + 外部库”换成“事件日志 + 检索 + Goal/Todo”；注意向量库不等于会话日志，前者是可检索的模糊记忆，后者是精确可回放的事实，这个区分在<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>讲透。</p>
+<p><strong>必读小节。</strong> §8.1.3“记忆与 RAG 系统架构设计”——两棵架构树是全章骨架；§8.2.5“四种记忆类型”——评分公式与存储选型一次讲完；§8.3.5“高级检索策略”——MQE/HyDE 的动机与代价。</p>
+<h3 id="第-9-章-上下文工程把塞多少变成塞什么">第 9 章　上下文工程：把“塞多少”变成“塞什么”<a class="anchor" href="#第-9-章-上下文工程把塞多少变成塞什么" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>它解决什么问题。</strong> 有了记忆与检索，新的问题变成：每一步到底该把哪些 token 送进窗口？这一章是全六章里与本书重合度最高、也最该精读的一章。</p>
+<p><strong>核心论点。</strong> 第一，上下文工程是提示工程的演进：管的是推理时进入窗口的全部 token 状态，而非句式措辞（§9.1）。第二，上下文是有限预算且边际收益递减，存在“上下文腐蚀”（context rot）——token 越多，准确召回反而越差（§9.2）。第三，有效上下文有解剖学：系统提示避免过度硬编码与过于空泛两个极端，工具要组成最小可行工具集（MVTS）且对 token 友好，示例要少而多样（§9.2.1）。第四，检索正从“预先索引”转向“及时（JIT）上下文”：保留文件路径、URL 之类的轻量引用，用工具按需加载，渐进披露（§9.2.2）。第五，长时程任务靠三件套：压缩整合（compaction）、结构化笔记、子代理架构（§9.2.3）。</p>
+<p><strong>框架与公式。</strong> ContextBuilder 的 GSSC 流水线（Gather-Select-Structure-Compress）是本章的核心：先多源汇集候选信息包，再按“相关性 0.7 + 新近性 0.3”打分并贪心填满 token 预算，然后套进固定骨架，最后对超限内容压缩。固定骨架值得抄：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">[Role &amp; Policies] [Task] [State] [Evidence] [Context] [Output]</code></pre></div>
+<p>默认参数也值得记：<code>max_tokens=3000</code>、<code>reserve_ratio=0.2</code>（给系统指令预留两成预算）、相关性用 Jaccard、近因用指数衰减（§9.3.1—§9.3.3）。</p>
+<p><strong>关键代码与实验。</strong> 三个工具各管一段：<code>NoteTool</code> 用 Markdown + YAML 前置元数据做结构化笔记（类型分 task_state/conclusion/blocker/action），<code>TerminalTool</code> 提供即时文件系统访问（命令白名单 + 工作目录沙箱 + 30 秒超时 + 10 MB 截断），<code>ContextBuilder</code> 在每轮把这些信息包拼进上下文。§9.6 用“代码库维护助手”把三者串成跨天任务——这是全章最好的综合实验。</p>
+<p><strong>对应本书。</strong> <a href="ch08-context-engineering.html" class="link-internal">第 8 章</a>是它的完整版：system prompt 分段组装、工具 schema 注入、压力检测与摘要压缩、Skills 渐进披露，都能在资料 2 找到雏形；<a href="ch09-memory-goal-plan.html" class="link-internal">第 9 章</a>的 NoteTool 对应 Todo 与工作笔记；<a href="ch12-security-sandbox.html" class="link-internal">第 12 章</a>则把 TerminalTool 的“白名单 + 目录限制”升级为审批、守卫与文件沙箱。</p>
+<p><strong>必读小节。</strong> §9.2“为什么上下文工程重要”——context rot 与注意力预算的论证最完整；§9.2.3“面向长时程任务的上下文工程”——三大策略与取舍，几乎逐条对应本书第 8/9/10 章；§9.3.3“GSSC 流水线详解”——唯一可直接复用的工程实现。</p>
+<h3 id="第-10-章-智能体通信协议从单体到网络">第 10 章　智能体通信协议：从单体到网络<a class="anchor" href="#第-10-章-智能体通信协议从单体到网络" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>它解决什么问题。</strong> 单体 Agent 撞上三堵墙：每个外部服务都要写一个适配器（工具集成）、能力被锁在预定义工具集里（动态发现）、多智能体只能手工编排（协作）（§10.1.1）。协议就是把这三堵墙标准化。</p>
+<p><strong>核心论点。</strong> 第一，三种协议按“连谁”分工：MCP 连工具、A2A 连智能体、ANP 连网络（§10.1.2）。第二，MCP 的架构是 Host/Client/Server 三层，能力分 Tools（主动执行）、Resources（被动数据）、Prompts（模板）三类，传输支持内存、stdio、HTTP/SSE、Streamable HTTP（§10.2.1、§10.2.3）。第三，A2A 与 MCP 最大的区别是引入了 Task 与 Artifact 两个抽象，并有完整的任务生命周期（创建、协商、执行、完成、失败）（§10.3.1）。第四，ANP 解决大规模网络里的服务发现与路由，靠 DID 身份与 <code>.well-known/agent-descriptions</code> 索引（§10.4.1）。第五，作者对生态的判断很诚实：MCP 相对成熟，A2A/ANP 处于早期，优先复用社区服务器，不要在协议本身上造轮子（§10.6）。</p>
+<p><strong>框架与公式。</strong> 框架侧仍用“万物皆为工具”消解差异：协议实现层 → 工具封装层（MCPTool/A2ATool/ANPTool 统一 <code>run()</code>）→ 智能体集成层。MCP 的工具发现流程值得记住：<code>list_tools()</code> 拿到描述 → 转成提示词注入系统消息 → 模型决策 → <code>call_tool</code> 执行。</p>
+<p><strong>关键代码与实验。</strong> §10.2.4 演示 MCP 工具如何被“展开”成多个独立工具并注册进 Agent；§10.3.3 用 A2A 把研究员 Agent 包装成服务；§10.5 是唯一的“造轮子”作业——写一个自定义 MCP server 并用 Smithery 上传。</p>
+<p><strong>对应本书。</strong> <a href="ch10-subagents.html" class="link-internal">第 10 章</a>是“向内”的多智能体：进程内父子代理、上下文隔离、fork 语义与共享任务板；本章是“向外”的多智能体：跨进程、跨网络、以协议通信。两者解决不同问题，不要混为一谈。<a href="ch13-extensions.html" class="link-internal">第 13 章</a>则把 MCP 作为可挂载扩展来落位。</p>
+<p><strong>必读小节。</strong> §10.1.2“三种协议设计理念比较”——三张设计图加一张对比表，全章信息密度最高；§10.2.1“MCP 协议概念介绍”——“USB-C”类比与三层架构讲得最清楚；§10.3.1“协议设计动机”——从星型拓扑三宗罪推导 P2P，是很好的架构思维训练。</p>
+<h3 id="第-11-章-agentic-rl把模型也当成一个组件">第 11 章　Agentic RL：把模型也当成一个组件<a class="anchor" href="#第-11-章-agentic-rl把模型也当成一个组件" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>它解决什么问题。</strong> 当提示词、上下文、工具都调不动时，只剩下一条更贵的路：训练模型本身。这一章讲怎么把 LLM 当作可学习策略放进 Agent 循环里，用强化学习优化多步任务表现。</p>
+<p><strong>核心论点。</strong> 第一，Agentic RL 与传统的偏好微调（PBRFT）差别在四个维度：状态动态演化、行动包含工具调用、奖励多步累积、目标看长期任务成功（§11.1.3）。第二，LLM 训练全景是“预训练 → SFT → 奖励建模 → RL（PPO）”，RLAIF 用强模型替代人工标注来降本（§11.1.2）。第三，GRPO 去掉 Value Model，用“组内相对奖励”代替优势函数，只需维护策略与参考两个模型（§11.4.1）。第四，奖励函数是成败核心：准确率、长度惩罚、步骤奖励可组合，但要小心稀疏奖励、奖励欺骗与目标冲突（§11.2.2）。第五，作者列出六项能力——推理、工具使用、记忆、规划、自我改进、感知，这其实是 Harness 侧能力的“模型内化版”。</p>
+<p><strong>框架与公式。</strong> 用 MDP 五元组形式化，目标从单步期望奖励变成累积折扣奖励：<code>J = E[Σ γ^t · r(s_t, a_t)]</code>。GRPO 的目标可概括为“概率比 ×（本组奖励 − 组内均值）− β × KL 散度”。技术栈是 TRL + Qwen3-0.6B + LoRA + GSM8K，代码分四层：数据集、奖励函数、训练器、统一 <code>RLTrainingTool</code>（<code>action</code> 取 train / load_dataset / create_reward / evaluate）。</p>
+<p><strong>关键代码与实验。</strong> SFT 与 GRPO 两套训练脚本，外加超参网格/随机搜索、DDP 与 ZeRO 分布式、合并 LoRA 权重与 vLLM 部署。§11.5.1 的三类评估指标（准确、效率、质量）比训练代码更值得读——它是连接第 12 章的桥。</p>
+<p><strong>对应本书。</strong> 这是六章中与本书关系最远的一章：RL 优化的是模型参数，而本书优化的是模型外那一层。它对应<a href="ch04-harness-economics.html" class="link-internal">第 4 章</a>的成本与基准证据（训练是“改模型”这条更贵的路线），以及<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>的可观测性（训练所需的轨迹、奖励与指标，正来自可回放的事件记录与可观测数据）。</p>
+<p><strong>必读小节。</strong> §11.1.3“Agentic RL 的核心理念”——MDP 对照表加六能力，概念密度最高；§11.4.1“从 PPO 到 GRPO”——公式推导最简洁；§11.2.2“奖励函数设计”——奖励设计的失败模式最实用。</p>
+<h3 id="第-12-章-智能体性能评估没有度量就没有工程">第 12 章　智能体性能评估：没有度量就没有工程<a class="anchor" href="#第-12-章-智能体性能评估没有度量就没有工程" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>它解决什么问题。</strong> 改了提示词、换了模型之后，“到底有没有变好”不能靠感觉。这一章给出三类基准和三种评估方法，并全部封装成可调用的工具。</p>
+<p><strong>核心论点。</strong> 第一，智能体评估有三个固有难点：输出不确定（多解）、标准多样（工具调用查签名、问答查语义）、成本高昂（大量 API 调用）（§12.1.1）。第二，基准分三族：工具调用（BFCL、ToolBench、API-Bank）、通用能力（GAIA、AgentBench、WebArena）、多智能体（ChatEval、SOTOPIA），指标分准确、效率、鲁棒、协作（§12.1.2）。第三，BFCL 用 AST 匹配：函数名精确、参数集合顺序无关、参数值允许等价表达式（<code>2+3</code> 等价于 <code>5</code>）（§12.2.1）。第四，GAIA 用准精确匹配：先按类型归一化（数字去逗号与单位、字符串小写去冠词、列表排序），再精确比较（§12.3.1）。第五，数据质量评估用 LLM Judge（四维 1–5 分，及格 3.5、优秀 4.5）、Win Rate（与真题成对比较，理想约 50%）与人工验证三层组合（§12.4.1）。</p>
+<p><strong>框架与公式。</strong> 评估系统分三层：Dataset（加载与管理）、Evaluator（执行流程）、Metrics（计算指标），再统一封装成 Tool，可被智能体调用或接入 CI/CD。两个匹配函数值得记住：AST 匹配解决“同义调用”，准精确匹配解决“同义答案”。</p>
+<p><strong>关键代码与实验。</strong> BFCL 评估可一键跑完数据加载、智能体推理、结果解析、报告生成；GAIA 支持分级准确率与难度递进下降率；数据生成案例用 AIME 题目做“生成—LLM Judge—Win Rate—人工验证”的完整闭环。</p>
+<p><strong>对应本书。</strong> <a href="ch04-harness-economics.html" class="link-internal">第 4 章</a>讨论评估证据如何进入 ROI 与选型、基准的适用边界；<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>的轨迹是离线评估之外的第二条证据链。本章也可视为本书<a href="ch15-enterprise-five-layers.html" class="link-internal">第 15 章</a>“评测与观测层”的教材侧依据。</p>
+<p><strong>必读小节。</strong> §12.1.2“主流评估基准概览”——一张基准地图省掉大量检索；§12.2.1“BFCL 基准介绍”——AST 匹配的三类等价最有启发；§12.4.1“评估方法概述”——三层组合可直接迁移到企业内评。</p>
+<h2 id="横向总结一套能力模型与两种工程观">横向总结：一套能力模型与两种工程观<a class="anchor" href="#横向总结一套能力模型与两种工程观" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>六章按“造一个 Agent”的顺序可以摆成一条依赖链：框架是根，记忆与上下文是干，协议是枝，训练与评估是果。推荐阅读顺序与章号顺序并不一致——先读第 12 章的评估，再读第 11 章的训练，会更容易理解“奖励与指标从哪来”（推荐顺序见图 C2-2）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">1</span><strong>第 7 章 骨架</strong><small>Agent 基类 / 工具系统</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">2</span><strong>第 8 章 状态</strong><small>记忆 / RAG</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">3</span><strong>第 9 章 预算</strong><small>GSSC / JIT</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">4</span><strong>第 10 章 连接</strong><small>MCP / A2A / ANP</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">5</span><strong>第 12 章 度量</strong><small>基准 / LLM Judge</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">6</span><strong>第 11 章 训练</strong><small>SFT / GRPO</small></div>
+    </div>
+  </div>
+  <figcaption>图 C2-2　推荐阅读顺序：先把框架与上下文读通，再看协议与评估，最后才碰训练；评估放在训练之前，因为指标决定了训练奖励怎么设计（来源：据资料 2 各章依赖关系与本书章节映射整理）</figcaption>
+</figure>
+<h3 id="合起来是什么能力模型">合起来是什么能力模型<a class="anchor" href="#合起来是什么能力模型" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>把它压成一句话：<strong>Agent 工程师要能“写循环、接工具、管上下文、存记忆、连协议、做评估”</strong>。展开成五层能力，每层都有交付物：骨架层（第 7 章，可运行的 Agent 基类）、状态层（第 8 章，MemoryTool + RAGTool）、预算层（第 9 章，ContextBuilder）、连接层（第 10 章，协议接入）、进化与度量层（第 11、12 章，训练 pipeline 与评估体系）。这套模型与本书第 1 章“一个循环 × 五件能力”并不冲突：五件能力讲的是“必须有什么”，六章讲的是“怎么把它写出来”（两种工程观的对比见图 C2-3）。</p>
+<h3 id="与-dsh-相比教学框架简化了什么强化了什么">与 DSH 相比，教学框架简化了什么、强化了什么<a class="anchor" href="#与-dsh-相比教学框架简化了什么强化了什么" aria-label="本节锚点" title="锚点">#</a></h3>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="compare">
+      <div class="compare-col">
+        <h4>资料 2：教学框架</h4>
+        <ul>
+          <li>状态放在内存消息列表里，重启即丢</li>
+          <li>工具安全靠命令白名单与目录限制</li>
+          <li>上下文一次性拼装，超限才截断</li>
+          <li>多智能体是跨进程协议协作</li>
+          <li>评估是离线跑基准，人工看报告</li>
+        </ul>
+      </div>
+      <div class="compare-col">
+        <h4>本书 / DSH：工程运行时</h4>
+        <ul>
+          <li>事件日志可回放，崩溃后能恢复</li>
+          <li>守卫、审批、沙箱、内容投影串成链</li>
+          <li>压力检测触发剪枝、摘要与替换</li>
+          <li>父子代理隔离上下文，任务板协调写入</li>
+          <li>轨迹与消费指标进入日常观测</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 C2-3　同一件事的两种做法：资料 2 把机制做“薄”以便看懂，DSH 把机制做“厚”以便扛住；差别集中在状态、安全、预算与协作四处（来源：据资料 2 第 7–12 章与 DSH docs/subsystems 对照）</figcaption>
+</figure>
+<p>表 C2-2 把差异落到具体机制上。</p>
+<p><strong>表 C2-2　资料 2 与 DSH 的机制差异</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>能力</th>
+<th>资料 2 的做法</th>
+<th>DSH 的做法</th>
+<th>对读者的意义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>工具执行</td>
+<td>Tool 基类 + 注册表 + 链式调用</td>
+<td>统一 ToolDefinition、pre/execute/post 三段瀑布、守卫与审批、并发调度</td>
+<td>先学“怎么定义工具”，再学“怎么管住工具”</td>
+</tr>
+<tr>
+<td>状态与历史</td>
+<td><code>_history</code> 内存列表 + 外部向量库</td>
+<td>仅追加的 SessionEvent 日志 + 投影</td>
+<td>资料 2 会“忘”，DSH 的设计前提是“不能忘”</td>
+</tr>
+<tr>
+<td>上下文</td>
+<td>GSSC 一次性拼装 + token 截断</td>
+<td>prompt section 组装 + 压缩引擎 + Skills 渐进披露</td>
+<td>从“选什么进去”升级到“满了怎么办”</td>
+</tr>
+<tr>
+<td>记忆</td>
+<td>四种记忆模块 + 遗忘策略</td>
+<td>事件日志 / 检索记忆 / 技能规则三层分工</td>
+<td>记忆不是越多越好，要有写入与检索策略</td>
+</tr>
+<tr>
+<td>多智能体</td>
+<td>MCP/A2A/ANP 跨进程协作</td>
+<td>子代理树 + fork + Agent Teams 任务板</td>
+<td>“向外连”与“向内分”是两条不同的路</td>
+</tr>
+<tr>
+<td>评估</td>
+<td>BFCL/GAIA 离线基准 + LLM Judge</td>
+<td>轨迹、回放、消费指标与内部 eval</td>
+<td>离线证明能力，线上证明稳定</td>
+</tr>
+</tbody></table></div>
+<p><strong>一致的部分</strong>也值得点出，否则容易误以为两套东西无关：工具注册与自描述（ToolRegistry ↔ ToolDefinition）、提示词约束调用与原生 function calling 的取舍、上下文是稀缺资源这一判断、记忆分层（工作/情景/语义 ↔ 日志/检索/技能）、多智能体委派的方向、MCP 作为扩展入口。差别在实现的厚度，而不是概念的方向。</p>
+<p><strong>简化的本质</strong>，是把“状态与治理”换成了“可读与可跑”：没有事件日志、没有 Turn/Step 生命周期、没有审批与守卫、没有压缩引擎、没有崩溃恢复、没有成本模型。这些不是作者不懂，而是教学框架必须让一个初学者在一章之内看懂全貌。</p>
+<p><strong>强化的本质</strong>，是把“能跑通”和“能改进”做成了闭环：每章一个可安装版本、一套测试；把 Agentic RL 纳入视野（这是 DSH 侧不涉及的“模型内”能力）；给出 BFCL/GAIA/AST/LLM Judge 的可复用实现，而不是停在概念。</p>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">资料 2 最反直觉的一条结论来自第 9 章：上下文不是越多越好（context rot）。这意味着在真实系统里，“把资料都塞进去”往往是负优化——先做检索与压缩，再谈加窗口。本书第 8 章把这个判断做成了机制。</span></div><div class="callout-body">
+</div></div>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">阅读资料 2 有两个现实坑。其一，版本迭代快：各章绑定 0.2.x 的不同小版本，示例代码与 pip 包可能对不上，遇到问题先看章首的安装说明与 issue 提示。其二，评估与训练成本高：BFCL/GAIA 全量跑一遍需要大量 API 调用，第 11 章的训练还要求 GPU；按 §12.2.6 的“先 5 个、再 50 个、最后全量”三步走能省下大部分钱。</span></div><div class="callout-body">
+</div></div>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span><span class="callout-title">如果你的目标是<strong>读懂并改造一个 Agent 系统</strong>：精读第 7、9 章，选读第 10、12 章，跳过第 11 章。如果目标是<strong>做模型侧优化</strong>：第 11 章必读，但要先读第 12 章搞清指标。如果只有<strong>两小时</strong>：只读 §7.4、§9.2、§10.1.2 三节，其余用本附录的速查表带过。</span></div><div class="callout-body">
+</div></div>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><strong>资料 2 原文六章</strong>：<code>research/hello-agents-repo/docs/chapter7</code> 至 <code>chapter12</code>，每个目录下中文文件名即章名。适合按本导读的“必读小节”跳读，不建议从头到尾硬读。</li>
+<li><strong>三份协议官方文档</strong>：MCP（<a href="https://modelcontextprotocol.io%EF%BC%89%E6%98%AF%E5%8D%8F%E8%AE%AE%E8%A7%84%E8%8C%83%E4%B8%8E%E4%BC%A0%E8%BE%93%E6%96%B9%E5%BC%8F%E7%9A%84%E4%B8%80%E6%89%8B%E6%9D%90%E6%96%99%EF%BC%8C%E8%AF%BB%E5%AE%8C" target="_blank" rel="noopener noreferrer">https://modelcontextprotocol.io）是协议规范与传输方式的一手材料，读完</a> §10.2 后用它补齐细节；A2A（<a href="https://a2a-protocol.org/latest/%EF%BC%89%E7%BB%99%E5%87%BA" target="_blank" rel="noopener noreferrer">https://a2a-protocol.org/latest/）给出</a> Task/Artifact 与任务生命周期的权威定义，对应 §10.3；ANP（<a href="https://agent-network-protocol.com/guide/%EF%BC%89%E8%AE%B2%E6%9C%8D%E5%8A%A1%E5%8F%91%E7%8E%B0%E4%B8%8E" target="_blank" rel="noopener noreferrer">https://agent-network-protocol.com/guide/）讲服务发现与</a> DID 身份的实现细节，对应 §10.4。</li>
+<li><strong>BFCL 与 GAIA</strong>：BFCL 榜单 <a href="https://gorilla.cs.berkeley.edu/leaderboard.html" target="_blank" rel="noopener noreferrer">https://gorilla.cs.berkeley.edu/leaderboard.html</a> ，GAIA 数据集 <a href="https://huggingface.co/datasets/gaia-benchmark/GAIA" target="_blank" rel="noopener noreferrer">https://huggingface.co/datasets/gaia-benchmark/GAIA</a> 。评估章节的两个主基准，读 §12.2、§12.3 时对照数据集结构看更清楚。</li>
+<li><strong>本书对照章节</strong>：<a href="ch02-agent-anatomy.html" class="link-internal">第 2 章</a>（七要素解剖）、<a href="ch03-minimal-harness.html" class="link-internal">第 3 章</a>（最小 Harness）、<a href="ch08-context-engineering.html" class="link-internal">第 8 章</a>（上下文工程）、<a href="ch09-memory-goal-plan.html" class="link-internal">第 9 章</a>（记忆与目标）、<a href="ch10-subagents.html" class="link-internal">第 10 章</a>（子代理）、<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>（持久化与可观测）。这六篇是本导读“工程化版本”的直接落点。</li>
+<li><strong>DSH 官方文档</strong>：<code>research/pkgs/@deepseek-ai/dsh/docs/subsystems/tools.zh.md</code>、<code>system-prompt.zh.md</code>、<code>compaction.zh.md</code>、<code>session.zh.md</code>、<code>subagent.zh.md</code>、<code>sandbox.zh.md</code>。想弄清“教学简化版”与“生产线版本”的具体差距时，逐篇对照阅读。</li>
+<li><strong>同系列导读</strong>：<a href="appendix-c1-article-figures.html" class="link-internal">附录 C1</a> 读资料 1 的架构图，<a href="appendix-c3-jai.html" class="link-internal">附录 C3</a> 读资料 3 的五层模型；三份资料合起来正好覆盖“图解—教材—产业”三种视角（另见<a href="appendix-a-glossary.html" class="link-internal">附录 A</a> 的术语表）。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="appendix-c1-article-figures.html"><span class="pager-label">上一章</span><span class="pager-title">附录 C1　资料 1 图表精读</span></a>
+<a class="pager-slot pager-next" href="appendix-c3-jai.html"><span class="pager-label">下一章</span><span class="pager-title">附录 C3　资料 3 五层模型提炼</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#如何使用这份导读">如何使用这份导读</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#六章速查表">六章速查表</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#逐章导读">逐章导读</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#第-7-章-构建你的-agent-框架从会用到会造">第 7 章 构建你的 Agent 框架：从“会用”到“会造”</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#第-8-章-记忆与检索给无状态的模型补上状态">第 8 章 记忆与检索：给无状态的模型补上状态</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#第-9-章-上下文工程把塞多少变成塞什么">第 9 章 上下文工程：把“塞多少”变成“塞什么”</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#第-10-章-智能体通信协议从单体到网络">第 10 章 智能体通信协议：从单体到网络</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#第-11-章-agentic-rl把模型也当成一个组件">第 11 章 Agentic RL：把模型也当成一个组件</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#第-12-章-智能体性能评估没有度量就没有工程">第 12 章 智能体性能评估：没有度量就没有工程</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#横向总结一套能力模型与两种工程观">横向总结：一套能力模型与两种工程观</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#合起来是什么能力模型">合起来是什么能力模型</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#与-dsh-相比教学框架简化了什么强化了什么">与 DSH 相比，教学框架简化了什么、强化了什么</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

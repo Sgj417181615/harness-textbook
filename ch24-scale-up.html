@@ -1,0 +1,1006 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 24 章 从试点到规模化 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 24 章 从试点到规模化 第一个场景六周上线，第二个场景五个月，第七个场景上线三个月后没人再用——这是企业 Agent 最常见的曲线。单点成功与规模化成功之间隔着的不是模型能力，而是一套投资纪律：什么时候该继续投、投多少、什么条件下必须停。本章把从 1 个试点到 50 个场景的路拆成五道阶段门、一张打分卡、一棵 KPI 树、一本风险登记册、一份采购合同和一张 90/180 天计划表，回答一个问题：怎么让第 50 个场景比第 1 个更便宜、更快、更安全，而不是更贵、更慢、更失控。 本章学习目标 能画出 G0–G4 阶段门，并为每道门写出目标、交付物、验收指标、退出标准与常见死法。 能用“价值 × 可行性 × 风险 × 数据就绪度”打分卡对一个场景组合排序，并解释砍掉某个场景的理由。 能搭一棵可归因的 KPI 树，区分业务、质量、成本、风险、采用五类指标，并为每类配一个反指标。 能判断一个场景该采购还是自建，写出含 POC 验收条款与退出条款的 RFP 评分卡。 能用 90/180 天计划与高管一页纸，把“继续投入”变成一个可复核的决策。 引子：一次“全面 AI 化”的翻车 （构造案例：数字用于说明结构性矛盾，不对应任何真实企业。） 2025 年 3 月，一家约两万人的区域零售集团——下称“这家企业”——庆祝第一个 Agent 上线：门店巡检报告摘要，把店长每天 40 分钟的手写总结压到 8 分钟，摘要采纳率 82%。CEO 在季度会上宣布“全面 AI 化”，18 个月做 50 个场景，预算不设上限。 12 个月后，立项 47 个，真正有生产流量的 9 个，稳定运行超过 3 个月的 4 个，其余 38 个停在“再优化一下”。平台与数据团队从 4 人扩到 9 人，其中 6 人的时间花在给场景配 Key、改提示词和救火。模型账单从每月 3 万元涨到 21 万元，财务发现 43%">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第五篇　落地：企业 Harness 实战</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item is-current"><a href="ch24-scale-up.html" aria-current="page"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 24 章</span>
+<span class="doc-part">第五篇　落地：企业 Harness 实战</span>
+<span class="doc-reading">约 37 分钟 · 15,410 字</span></div>
+<div class="doc-body">
+<h1 id="第-24-章-从试点到规模化">第 24 章　从试点到规模化<a class="anchor" href="#第-24-章-从试点到规模化" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>第一个场景六周上线，第二个场景五个月，第七个场景上线三个月后没人再用——这是企业 Agent 最常见的曲线。单点成功与规模化成功之间隔着的不是模型能力，而是一套投资纪律：什么时候该继续投、投多少、什么条件下必须停。本章把从 1 个试点到 50 个场景的路拆成五道阶段门、一张打分卡、一棵 KPI 树、一本风险登记册、一份采购合同和一张 90/180 天计划表，回答一个问题：怎么让第 50 个场景比第 1 个更便宜、更快、更安全，而不是更贵、更慢、更失控。</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能画出 G0–G4 阶段门，并为每道门写出目标、交付物、验收指标、退出标准与常见死法。</li>
+<li>能用“价值 × 可行性 × 风险 × 数据就绪度”打分卡对一个场景组合排序，并解释砍掉某个场景的理由。</li>
+<li>能搭一棵可归因的 KPI 树，区分业务、质量、成本、风险、采用五类指标，并为每类配一个反指标。</li>
+<li>能判断一个场景该采购还是自建，写出含 POC 验收条款与退出条款的 RFP 评分卡。</li>
+<li>能用 90/180 天计划与高管一页纸，把“继续投入”变成一个可复核的决策。</li>
+</ul>
+<h2 id="引子一次全面-ai-化的翻车">引子：一次“全面 AI 化”的翻车<a class="anchor" href="#引子一次全面-ai-化的翻车" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>（构造案例：数字用于说明结构性矛盾，不对应任何真实企业。）</p>
+<p>2025 年 3 月，一家约两万人的区域零售集团——下称“这家企业”——庆祝第一个 Agent 上线：门店巡检报告摘要，把店长每天 40 分钟的手写总结压到 8 分钟，摘要采纳率 82%。CEO 在季度会上宣布“全面 AI 化”，18 个月做 50 个场景，预算不设上限。</p>
+<p>12 个月后，立项 47 个，真正有生产流量的 9 个，稳定运行超过 3 个月的 4 个，其余 38 个停在“再优化一下”。平台与数据团队从 4 人扩到 9 人，其中 6 人的时间花在给场景配 Key、改提示词和救火。模型账单从每月 3 万元涨到 21 万元，财务发现 43% 的支出无法归属到具体场景。第 9 个月，一个客服 Agent 在没有授权的情况下向客户承诺了退款条件，法务要求所有场景重新审查；由于没有任何场景有冻结的评估集，团队无法证明修复有效，只能全部回滚到“人工复核”模式。</p>
+<p>第 11 个月，做第一个场景的那位数据分析师离职，三个最早上线的场景失去唯一维护人，其中两个在两周内悄悄停摆。复盘会上所有人同意“技术没问题，是推广没做好”，却没人能说清“推广”具体指什么。</p>
+<p>失败不在任何一个单点：技术能跑、业务愿用、预算充足。失败在于把“第一个场景的成功”误当成“方法可复制”，全程只设了一个决策点——上线审批；此后所有项目都只剩“继续”一个选项。本章要补的，正是那几道被跳过的门。</p>
+<h2 id="241-五道门把继续投入变成一次可复核的决定">24.1 五道门：把“继续投入”变成一次可复核的决定<a class="anchor" href="#241-五道门把继续投入变成一次可复核的决定" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>阶段门（stage gate）不是本书发明的概念。Robert Cooper 在 1980 年代提出的 Stage-Gate 流程把产品开发切成若干阶段，每段结束设一道门，由出资方按事先约定的标准决定“继续、有条件继续、转向还是终止”。它解决的不是技术问题，而是沉没成本问题：项目一旦开工，参与者天然倾向继续投入，因为停止等于承认前面的钱白花了。</p>
+<p>Agent 项目的门比产品开发多三个约束。<strong>第一，质量不是二值。</strong> 产品评审问“能不能用”，Agent 必须问“在多少比例的任务上达到什么质量”，所以验收指标要写成“分布 + 下限”，例如成功率 ≥ 80% 且最差 10% 的任务后果可接受。<strong>第二，成本是运行时的。</strong> 产品的主要成本是一次性投入，Agent 的成本是每次调用；门里不写单位成功任务成本，规模越大亏得越多。<strong>第三，风险是动作风险。</strong> Agent 不只是“说”，还会“做”，所以门里必须有权限清单、越权用例和至少一次故障演练（<a href="ch21-security-compliance.html" class="link-internal">第 21 章</a>）。</p>
+<p>每道门只有四种输出（图 24-1）：继续（Go）、有条件继续（Conditional，附整改项与复查日期）、转向（Pivot，换场景或换部署方式）、终止（Kill）。最容易被跳过的不是终止，而是转向：多数评审会只准备“通过”和“再改改”两个选项。制度上必须写清谁有终止权——通常是组合评审会或执行发起人，而不是项目组；项目组只有提议权。<strong>没有终止权的门不是门，是收件箱。</strong></p>
+<p>门的运行靠三条纪律。<strong>其一，退出标准在进门前写死</strong>，由评审方签字，进门后项目组不得单方面修改。<strong>其二，门的日历固定</strong>，每 4–6 周开一次，不等“准备好”——等准备好再开，等于允许项目无限延期。<strong>其三，证据是可复核的制品</strong>：评估报告、事件日志、账单、演练记录；PPT 只能用于解释，不能用于证明。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">G0</span><strong>场景筛选</strong><small>证据：打分 ≥ 3.5、基线可测；输出：3 个进 POC</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">G1</span><strong>POC</strong><small>时间盒 ≤ 6 周；50–100 条评估集；成功率与成本双门槛</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">G2</span><strong>试点</strong><small>6–12 周真实流量；自然留存与接管率是硬指标</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">G3</span><strong>推广</strong><small>第二团队接入 ≤ 15 个工作日；复用率 ≥ 60%</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">G4</span><strong>规模化</strong><small>季度组合评审与退役；单位成本趋势向下</small></div>
+    </div>
+  </div>
+  <figcaption>图 24-1　G0–G4 是一串带退出标准的投资决策，不是一串里程碑：每道门的输出都必须是四选一，项目组只有提议权（来源：阶段门概念借自 Cooper 的 Stage-Gate 流程，本书按 Agent 项目的质量分布、运行时成本与动作风险改写）</figcaption>
+</figure>
+<p><strong>表 24-1　G0–G4 阶段门的定义（阈值为示例，按企业风险偏好调整）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>门</th>
+<th>目标（要回答的问题）</th>
+<th>必备交付物</th>
+<th>验收指标（示例阈值）</th>
+<th>退出标准</th>
+<th>常见死法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>G0 场景筛选</td>
+<td>这个场景值不值得花 4 周和 2 个人验证？</td>
+<td>场景卡、打分卡、数据分级与来源清单、不做清单</td>
+<td>打分 ≥ 3.5；基线可测；owner 签字</td>
+<td>进 G1 / 退回候选池 / 否决</td>
+<td>领导指定跳过筛选；选“大而全”</td>
+</tr>
+<tr>
+<td>G1 POC</td>
+<td>技术上能否达到可接受质量，成本多少？</td>
+<td>评估集 v1（50–100 条）、评估报告、失败分类、工具与权限原型</td>
+<td>成功率 ≥ 65%；单任务成本 ≤ 预算；安全用例 100% 通过</td>
+<td>进 G2 / 换场景 / 终止</td>
+<td>在供应商环境跑；只测成功样例；把 POC 成绩当生产成绩</td>
+</tr>
+<tr>
+<td>G2 试点</td>
+<td>真实流程里用户愿不愿用、运维撑不撑得住？</td>
+<td>灰度或影子接入、SLO、runbook、成本基线、培训材料</td>
+<td>成功率 ≥ 80%；接管率 ≤ 20%；从试点启动起至少连续 6 周 0 起 SEV1，记录观察天数及覆盖任务数；出现自然留存</td>
+<td>进 G3 / 限缩 / 终止</td>
+<td>选冠军用户；人工兜底不记账；试点无限期</td>
+</tr>
+<tr>
+<td>G3 推广</td>
+<td>第 2 到第 N 个团队能不能复制？</td>
+<td>Golden Path 接入、能力目录条目、配额、支持分级、上线检查清单</td>
+<td>第二团队接入中位 ≤ 15 个工作日；复用率 ≥ 60%；边际成本下降</td>
+<td>进 G4 / 暂停推广修平台</td>
+<td>把试点团队当平台团队；每团队各建一套</td>
+</tr>
+<tr>
+<td>G4 规模化</td>
+<td>组合里的资源该给谁、哪些该退役？</td>
+<td>组合看板、季度评审纪要、单位经济模型、审计报告</td>
+<td>单位成本趋势向下；每季退役 ≥ 1 个；审计发现闭环率 100%</td>
+<td>继续 / 重组 / 收缩</td>
+<td>只进不出；指标美化；无人对组合负责</td>
+</tr>
+</tbody></table></div>
+<p>下面逐门说一句表里没写的要点。</p>
+<p><strong>G0 唯一该被考核的数字是淘汰率。</strong> 健康的 G0 会退回 80% 以上的候选，这不是筛选失灵，而是它在工作。场景卡里最有价值的一栏是“不做清单”：写下这个 Agent 不允许做的动作（改价、退款、对外承诺），它到 G2 会直接变成权限清单与审批矩阵。</p>
+<p><strong>G1 是时间盒，不是里程碑。</strong> 6 周内要么拿到可复核的评估报告，要么承认这个场景暂时做不了。若供应商参与 POC，边界提前写死：数据不出你的环境、你保留 20% 盲测集、不得调参到只对评估集有效。POC 的交付物是证据不是系统；把原型直接拿去生产的团队，通常在 G2 付出三倍返工。</p>
+<p><strong>G2 是唯一能回答“组织是否接受”的门。</strong> 最硬的证据是自然留存：没有行政要求，用户第二周还在主动用。人工接管必须记账——一次接管等于多少人工分钟、成本算在哪个科目；很多“成功试点”的真相是人工兜底吸收了失败。试点成本按影子运行全量计：双跑期间人力是双份的。</p>
+<p><strong>G3 要证明的不是“这个场景能复制”，而是“复制本身有边际收益”。</strong> 瓶颈会从模型转到接入、配额、审批与支持；Golden Path、能力目录、支持分级是 G3 的准入条件，不是产出——做法见<a href="ch22-platform-operations.html" class="link-internal">第 22 章</a>。</p>
+<p><strong>G4 的决策对象从项目变成组合。</strong> 每季度只回答三个问题：资源从哪个场景挪到哪个场景、哪个场景该退役、单位成本为什么没有下降。没有退役机制的组合必然通胀：场景数只增不减，每个都“很重要”，等于没有优先级。</p>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">阶段门最反直觉的作用，是让“停下来”变成低成本、低政治风险的事。健康的组合里，被终止的场景应该比被推广的多，但几乎没有企业敢在年报里写这个数字。判断门有没有生效，看两件事：有没有项目在门后被砍，被砍项目的负责人有没有得到正面评价。</span></div><div class="callout-body">
+</div></div>
+<p>把 G0–G4 与<a href="ch15-enterprise-five-layers.html" class="link-internal">第 15 章</a>的四阶段、<a href="ch14-build-your-own.html" class="link-internal">第 14 章</a>的 12 周计划对齐：G0–G1 对应“单点试用”，G2 对应“场景闭环”，G3 对应“平台复用”，G4 对应“持续运营”。区别在视角——第 14 章是单个团队的工程节奏，第 15 章是能力层的建设顺序，本章说出钱的人看组合的决策节奏。三者不能混用：用每周验收替代阶段门，会得到一堆“每周都在推进、但没人敢停”的项目。</p>
+<h2 id="242-场景筛选打分卡先学会砍再学会投">24.2 场景筛选打分卡：先学会砍，再学会投<a class="anchor" href="#242-场景筛选打分卡先学会砍再学会投" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>组合管理的第一个动作不是挑最好的，而是排除最差的。一个两万人的企业第一年通常提出 30–50 个候选场景，G0 之后只剩 5–8 个值得进 POC。筛选工具的第一要求是“快而可辩护”：两周内评完，且每个被退回的场景都能说清理由，否则第二年就没人再提候选。</p>
+<p>打分卡用四个维度（表 24-2）：价值 35%、可行性 25%、风险 20%（反向计分）、数据就绪度 20%。权重不必照抄，但两条原则要守：价值权重不超过一半，否则会选出“战略重要但做不出来”的场景；数据就绪度不低于 15%，否则评估集做不出来，后面所有门都会失效——这是组合里最常见也最隐蔽的杀手。</p>
+<p><strong>表 24-2　场景筛选打分卡（每项 0–5 分，总分 5 分制加权）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度（权重）</th>
+<th>打分问题</th>
+<th>5 分锚点</th>
+<th>1 分锚点</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>价值 35%</td>
+<td>任务频次、涉及人数、单次节省时长、错误成本、战略权重</td>
+<td>每周 ≥ 500 次且可量化节省 ≥ 2 人年</td>
+<td>每月 &lt; 50 次，或收益无法量化</td>
+</tr>
+<tr>
+<td>可行性 25%</td>
+<td>任务边界是否清晰、工具与 API 是否齐备、结果是否可判定、模型能力是否匹配</td>
+<td>输入输出结构稳定，≥ 3 个可靠系统接口，评估可规则判定</td>
+<td>输入靠口头描述，无系统接口，成功与否靠人主观判断</td>
+</tr>
+<tr>
+<td>风险 20%（反向）</td>
+<td>数据敏感度、动作可逆性、监管暴露、对外承诺</td>
+<td>只读内部数据，无资金与对外动作</td>
+<td>涉及敏感数据，直接改库存或付款，对外产生承诺</td>
+</tr>
+<tr>
+<td>数据就绪度 20%</td>
+<td>历史数据可得性、标注样本、访问权限、口径文档</td>
+<td>近一年完整事件日志，有标注样本，口径已文档化</td>
+<td>数据散在邮件与 Excel，无权限，口径靠人记</td>
+</tr>
+</tbody></table></div>
+<p>打分要写锚点，不写形容词。“价值高”不是分数，“每周 600 单、每单省 11 分钟、返工率 4%”才是分数。三个细节决定这张卡是工具还是装饰：<strong>独立打分</strong>，业务、平台、财务各打一遍取中位数；<strong>证据留档</strong>，每个分数旁附来源；<strong>事后校准</strong>，G2 复盘时公开预测误差——校准过的卡第二年预测能力明显更高。</p>
+<p>四个一票否决项单独列出，不参与加权：法规明确禁止的处理；没有可问责的业务 owner；数据在法律与技术上都无法取得；结果无法判定。任何一项成立，场景直接退回，不进入打分环节。</p>
+<p>打分卡最常见的误用是当“立项理由生成器”：先有结论，再倒推分数。防御办法是改流程而不是把卡做复杂：评审人先看原始事实（场景卡、样例数据、访谈记录）再看分数；分数只用于排序，不用于解释；误差大的打分人下次要说明原因。</p>
+<p>组合的节奏比单张打分卡更重要。并行的 POC 数量受平台支持人力约束：每个 POC 需 0.5 个平台工程师全程支持，3 个工程师就只能并行 3–4 个；多出来的候选必须排队，同时开工的结果是每个都支持不足、全部拖长。建议用“3 + 5 + N”队列：3 个在门内、5 个已过 G0 等资源、N 个进观察池并写明复查日期。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 600 430" role="img" aria-label="场景组合四象限：按业务价值与可行性分布五个候选场景，气泡大小表示数据就绪度，虚线表示高风险">
+      <rect x="90" y="50" width="235" height="145" fill="var(--paper-2)" stroke="var(--line)"/>
+      <rect x="325" y="50" width="235" height="145" fill="var(--paper-2)" stroke="var(--accent)"/>
+      <rect x="90" y="195" width="235" height="145" fill="var(--paper-2)" stroke="var(--line)"/>
+      <rect x="325" y="195" width="235" height="145" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="98" y="70" font-size="11" fill="var(--muted)">攻坚：先补可行性，或转成平台项目</text>
+      <text x="333" y="70" font-size="11" fill="var(--accent)">先做：速赢，建立模板与信心</text>
+      <text x="98" y="215" font-size="11" fill="var(--muted)">观察：写进不做清单，定复查日期</text>
+      <text x="333" y="215" font-size="11" fill="var(--muted)">顺手：自助化，不占试点资源</text>
+      <line x1="90" y1="195" x2="560" y2="195" stroke="var(--line)" stroke-dasharray="4 6"/>
+      <line x1="325" y1="50" x2="325" y2="340" stroke="var(--line)" stroke-dasharray="4 6"/>
+      <circle cx="448" cy="86" r="24" fill="var(--accent)" fill-opacity="0.22" stroke="var(--accent)" stroke-dasharray="4 3"/>
+      <text x="448" y="90" font-size="11" text-anchor="middle" fill="var(--ink)">A</text>
+      <circle cx="481" cy="122" r="19" fill="var(--accent)" fill-opacity="0.22" stroke="var(--accent)"/>
+      <text x="481" y="126" font-size="11" text-anchor="middle" fill="var(--ink)">B</text>
+      <circle cx="300" cy="102" r="15" fill="var(--accent-2)" fill-opacity="0.25" stroke="var(--accent-2)" stroke-dasharray="4 3"/>
+      <text x="300" y="106" font-size="11" text-anchor="middle" fill="var(--ink)">C</text>
+      <circle cx="366" cy="250" r="17" fill="var(--accent)" fill-opacity="0.18" stroke="var(--accent)"/>
+      <text x="366" y="254" font-size="11" text-anchor="middle" fill="var(--ink)">D</text>
+      <circle cx="415" cy="286" r="11" fill="var(--accent)" fill-opacity="0.18" stroke="var(--accent)"/>
+      <text x="415" y="316" font-size="11" text-anchor="middle" fill="var(--muted)">E</text>
+      <text x="325" y="368" font-size="11" text-anchor="middle" fill="var(--muted)">实现可行性 →</text>
+      <text x="34" y="195" font-size="11" text-anchor="middle" fill="var(--muted)" transform="rotate(-90 34 195)">业务价值 →</text>
+      <text x="90" y="398" font-size="11" fill="var(--muted)">A 合同摘要　B 工单分流　C 保修索赔　D 财报问答　E 代码修复</text>
+      <text x="90" y="416" font-size="11" fill="var(--muted)">气泡大小＝数据就绪度；虚线描边＝高风险（不可逆动作或敏感数据）；位置为示意，非真实项目</text>
+    </svg>
+  </div>
+  <figcaption>图 24-2　场景组合四象限：右上角先做并沉淀模板，左上角要么补数据与工具、要么升级成平台项目，右下角交给自助通道，左下角写进“不做清单”而不是反复讨论（来源：本书整理；象限法与筛选维度受 Cooper 组合管理思路启发）</figcaption>
+</figure>
+<p>图 24-2 的四个象限对应四种动作，而不是四种评价。右上角先做，它的价值不只是业务收益，还包括为后面场景沉淀模板；左上角不要硬塞进试点，正确动作通常是“先做数据治理或工具建设”，把它变成 G3 的平台需求；右下角适合自助化，不占稀缺的试点资源；左下角写进“不做清单”并注明复查日期——写下来比在会上反复讨论便宜。数据就绪度低而价值高的场景最容易被误判：它不是“先上 Agent 再补数据”，而是“先补数据，Agent 才有评估集”。</p>
+<h2 id="243-kpi-树一个根五根枝每枝一个反指标">24.3 KPI 树：一个根、五根枝、每枝一个反指标<a class="anchor" href="#243-kpi-树一个根五根枝每枝一个反指标" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>规模化之后，指标会从“没有”变成“太多”，而且互相打架：业务看时长下降，质量看接管率上升，财务看单价下降。KPI 树的作用不是多挂指标，而是先写清父子关系，再在冲突时知道该牺牲谁。</p>
+<p>树的根是<strong>组合净价值</strong>：所有场景的业务收益，减去模型、工具、基础设施与人力成本，再减去风险损失。这个数必须能与财务口径对账，否则“AI 创造了多少价值”永远只是演示数字。但根指标有两个毛病：滞后（一年才看得出），且可被会计口径操纵。所以根只用于年度对账，日常管理看五根枝（图 24-3）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 290" role="img" aria-label="KPI 树：组合净价值向下分解为业务、质量、成本、风险、采用五根枝，每根枝给出两个主指标">
+      <g class="node"><rect x="280" y="10" width="200" height="44" rx="8"/><text x="380" y="37">组合净价值（可对账）</text></g>
+      <g class="node"><rect x="20" y="104" width="128" height="38" rx="8"/><text x="84" y="128">业务</text></g>
+      <g class="node"><rect x="168" y="104" width="128" height="38" rx="8"/><text x="232" y="128">质量</text></g>
+      <g class="node"><rect x="316" y="104" width="128" height="38" rx="8"/><text x="380" y="128">成本</text></g>
+      <g class="node"><rect x="464" y="104" width="128" height="38" rx="8"/><text x="528" y="128">风险</text></g>
+      <g class="node"><rect x="612" y="104" width="128" height="38" rx="8"/><text x="676" y="128">采用</text></g>
+      <g class="node"><rect x="20" y="190" width="128" height="62" rx="8"/><text x="84" y="212">完成率</text><text x="84" y="232">端到端时长</text></g>
+      <g class="node"><rect x="168" y="190" width="128" height="62" rx="8"/><text x="232" y="212">可判定正确率</text><text x="232" y="232">接管率 / 回归</text></g>
+      <g class="node"><rect x="316" y="190" width="128" height="62" rx="8"/><text x="380" y="212">每成功任务成本</text><text x="380" y="232">预算偏差</text></g>
+      <g class="node"><rect x="464" y="190" width="128" height="62" rx="8"/><text x="528" y="212">SEV1/SEV2 事故</text><text x="528" y="232">审计闭环率</text></g>
+      <g class="node"><rect x="612" y="190" width="128" height="62" rx="8"/><text x="676" y="212">活跃团队 / 复用率</text><text x="676" y="232">第二团队接入天数</text></g>
+      <path d="M 380 54 L 84 104 M 380 54 L 232 104 M 380 54 L 380 104 M 380 54 L 528 104 M 380 54 L 676 104" fill="none" stroke="var(--muted)"/>
+      <path d="M 84 142 L 84 190 M 232 142 L 232 190 M 380 142 L 380 190 M 528 142 L 528 190 M 676 142 L 676 190" fill="none" stroke="var(--muted)" stroke-dasharray="4 4"/>
+      <text x="20" y="278" font-size="11" fill="var(--muted)">业务、质量、成本、风险、采用是代理指标；根指标只做年度对账，不做日常考核（演示结构）</text>
+    </svg>
+  </div>
+  <figcaption>图 24-3　KPI 树：根指标回答“值不值”，五根枝回答“今天该动哪”；每根枝必须落到一个能归因的 owner 和一组可下钻的数据（来源：本书整理，指标分类与<a href="ch18-evaluation-engineering.html" class="link-internal">第 18 章</a>的三层评估对齐）</figcaption>
+</figure>
+<p>五根枝放什么，取决于谁要用它做决定，而不是能采集到什么。</p>
+<p><strong>业务枝</strong>：任务完成率（业务口径）、端到端时长、周活跃任务数，owner 业务。<strong>质量枝</strong>：可判定正确率、人工接管率、回归通过率、安全违规率，owner 场景 owner 与评测。<strong>成本枝</strong>：每成功任务成本、预算偏差、基础设施利用率，owner 平台与财务。<strong>风险枝</strong>：SEV1/SEV2 事故数、审计发现闭环率、越权拦截率，owner 安全。<strong>采用枝</strong>：活跃团队与场景数、复用率、第二团队接入中位天数，owner 平台产品。</p>
+<p>三条设计规则，缺一条树就会长成一堆孤立指标。</p>
+<p><strong>每个指标写清分子、分母与 owner。</strong> “任务完成率”没写分母是“全部任务”还是“被受理任务”，两个团队能差 20 个百分点；“每成功任务成本”没写是否含人工接管与评测成本，会系统性低估三成以上。指标定义要像 API 一样版本化。</p>
+<p><strong>领先与滞后配对。</strong> 接管率、回归通过率、活跃任务是领先指标，能提前两三个月预警；满意度、净收益是滞后指标，用来验收。组合健康看领先，投资决策看滞后。</p>
+<p><strong>每根枝配一个反指标。</strong> 成本枝配成功率与接管率，质量枝配成本与延迟，采用枝配事故率。没有反指标，任何指标都会被优化到失真（<a href="ch19-cost-performance.html" class="link-internal">第 19 章</a> 讲过“只看单价不看成功率”）。反指标不进考核，但必须在同一张看板上可见。</p>
+<p>看板的用法比指标本身更重要。第一，不排名：一排名，团队就开始优化数字而不是业务（<a href="ch22-platform-operations.html" class="link-internal">第 22 章</a> 22.9 节讨论过）。第二，用异常触发讨论，而不是用排名触发问责。第三，数字要能下钻到场景、再下钻到步骤——“成功率降了 4 个百分点”若定位不到检索、工具选择、参数校验或结果表述，就只是情绪而不是指标。</p>
+<p>单位经济是成本枝的核心，也是规模化阶段最该盯的数：不是总节省，而是每成功任务成本，并按场景与租户两个维度归集。归集方式反过来决定预算怎么切：按供应商切分的账单无法判断哪个场景该退役，按场景切分才能回答“下一笔预算给谁”——这是<a href="ch19-cost-performance.html" class="link-internal">第 19 章</a>单位经济模型在组合层的用法。</p>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">KPI 树最大的价值不是汇总，而是<strong>裁决</strong>：业务枝与质量枝冲突时先看风险枝红线；红线之内按每成功任务成本分配资源，红线之外暂停而不是“加人盯”。这个顺序要写进组合评审的议事规则。</span></div><div class="callout-body">
+</div></div>
+<h2 id="244-风险登记册风险不是清单是触发器">24.4 风险登记册：风险不是清单，是触发器<a class="anchor" href="#244-风险登记册风险不是清单是触发器" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>风险登记册（risk register）最常见的形态是一张 Excel（图 24-4 是它的可视化版本），列着“数据安全、模型幻觉、供应商锁定”，每行写“加强管理”。这种登记册没有用，因为它不能在具体时刻触发具体动作。可用的登记册至少要有触发信号、阈值、owner、复核日期与关联门（表 24-3）。</p>
+<p>三条纪律。<strong>第一，每个风险有触发信号与阈值</strong>，写“连续两周接管率 &gt; 25%”而不是“质量下降”。<strong>第二，红区风险直接阻断门（blocking）</strong>，不是提示；被阻断的门只有两种处理：消除风险，或由执行发起人有记录地接受残余风险。<strong>第三，owner 不能是项目组自己</strong>——自己给自己打分等于没有登记。</p>
+<p>五类风险在规模化期的表现差别很大。</p>
+<p><strong>技术风险</strong>（模型升级导致能力漂移、上下文溢出、长流程中工具崩溃）：最好量化，也最容易过度关注；缓解靠版本冻结、回归门禁与双模型路由，见<a href="ch20-reliability-ops.html" class="link-internal">第 20 章</a>。</p>
+<p><strong>合规风险</strong>（数据出境、敏感数据进错模型、新规把场景划入高风险）：最难量化、后果最不对称。登记册里不写“已合规”，写证据、责任人与复核日期。法规信息以截至 2026-11 的公开信息为准，需法务复核；行业映射见<a href="ch21-security-compliance.html" class="link-internal">第 21 章</a>。</p>
+<p><strong>供应商风险</strong>量化三个数：集中度（单一供应商支出占比）、可替代性（迁移人日）、合同保护（终止通知期、涨价上限、SLA 罚则）。集中度超 50% 或可替代性超 60 人日，必须做一次退出演练：假设明天断供，业务能撑几天、切换要多久、数据在哪。演练一次的成本远低于真断供一次。</p>
+<p><strong>组织风险</strong>最容易被漏掉，因为它不在任何人的 KPI 里：champion 离职、预算周期、中层抵制、影子 AI。缓解很朴素——双 owner、文档化、预算锁年度、给影子 AI 一条自助通道。反直觉的是，影子 AI 靠“登记之后更省事”解决，而不是靠禁令。</p>
+<p><strong>成本风险</strong>（最低消费、用量非线性增长、上下文膨胀）通常由采购与架构共同造成：承诺量签太高、上下文没裁剪、重试没预算。缓解手段在<a href="ch19-cost-performance.html" class="link-internal">第 19 章</a>与第 20 章，本章只需保证它们被登记并挂到门上。</p>
+<p><strong>表 24-3　风险登记册示例（概率与影响均为 1–5 分，暴露 = 概率 × 影响）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>ID</th>
+<th>风险（类别）</th>
+<th>触发信号</th>
+<th>概率</th>
+<th>影响</th>
+<th>暴露</th>
+<th>缓解 / 应急</th>
+<th>Owner</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>T1</td>
+<td>模型或框架升级后成功率下降（技术）</td>
+<td>回归通过率 &lt; 95%，或同日 3 个场景报同类错</td>
+<td>4</td>
+<td>4</td>
+<td>16</td>
+<td>版本冻结 + 回归门禁 + 双模型路由</td>
+<td>平台架构师</td>
+</tr>
+<tr>
+<td>L1</td>
+<td>敏感数据进入不该去的模型或地区（合规）</td>
+<td>审计发现未登记数据流；法务问询</td>
+<td>2</td>
+<td>5</td>
+<td>10</td>
+<td>数据分级与驻留 + DPIA + 季度法务复核</td>
+<td>安全合规</td>
+</tr>
+<tr>
+<td>L2</td>
+<td>新规把现有场景划入高风险（合规）</td>
+<td>监管更新、行业检查通知</td>
+<td>3</td>
+<td>4</td>
+<td>12</td>
+<td>场景分级复核 + 人工复核兜底 + 备案材料预置</td>
+<td>法务</td>
+</tr>
+<tr>
+<td>V1</td>
+<td>单一模型供应商涨价或断供（供应商）</td>
+<td>单价超合同上限；连续 429</td>
+<td>3</td>
+<td>5</td>
+<td>15</td>
+<td>双供应商 + 退出演练 + 合同涨价上限</td>
+<td>采购 + 平台</td>
+</tr>
+<tr>
+<td>V2</td>
+<td>MCP 或插件供应链投毒（供应商）</td>
+<td>依赖无 SBOM；异常出网告警</td>
+<td>2</td>
+<td>5</td>
+<td>10</td>
+<td>准入清单 + 签名校验 + 出口白名单</td>
+<td>安全</td>
+</tr>
+<tr>
+<td>O1</td>
+<td>champion 离职或预算周期中断（组织）</td>
+<td>关键场景无第二 owner；季度预算未续</td>
+<td>4</td>
+<td>4</td>
+<td>16</td>
+<td>双 owner + 文档化 + 预算锁年度</td>
+<td>组合 owner</td>
+</tr>
+<tr>
+<td>O2</td>
+<td>影子 AI 绕过登记（组织）</td>
+<td>未登记的账单或外采合同出现</td>
+<td>4</td>
+<td>3</td>
+<td>12</td>
+<td>自助通道 + 例外率统计 + 内部市场</td>
+<td>平台产品</td>
+</tr>
+<tr>
+<td>C1</td>
+<td>单位成本随用量非线性上升（成本）</td>
+<td>月账单环比 &gt; 20% 且任务量未增</td>
+<td>3</td>
+<td>4</td>
+<td>12</td>
+<td>预算护栏 + showback + 上下文裁剪</td>
+<td>财务 + 平台</td>
+</tr>
+<tr>
+<td>C2</td>
+<td>合同最低消费高于实际用量（成本）</td>
+<td>实际用量 &lt; 承诺量 60%</td>
+<td>3</td>
+<td>3</td>
+<td>9</td>
+<td>阶梯承诺 + 以按量为主</td>
+<td>采购</td>
+</tr>
+</tbody></table></div>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 640 470" role="img" aria-label="风险矩阵：概率乘影响五乘五网格，六个风险分布在红黄绿三区">
+      <rect x="120" y="50" width="88" height="66" fill="var(--paper-2)" stroke="var(--line)"/>
+      <rect x="208" y="50" width="88" height="66" fill="var(--accent-2)" fill-opacity="0.22" stroke="var(--line)"/>
+      <rect x="296" y="50" width="88" height="66" fill="var(--danger)" fill-opacity="0.18" stroke="var(--line)"/>
+      <rect x="384" y="50" width="88" height="66" fill="var(--danger)" fill-opacity="0.18" stroke="var(--line)"/>
+      <rect x="472" y="50" width="88" height="66" fill="var(--danger)" fill-opacity="0.18" stroke="var(--line)"/>
+      <rect x="120" y="116" width="88" height="66" fill="var(--paper-2)" stroke="var(--line)"/>
+      <rect x="208" y="116" width="88" height="66" fill="var(--accent-2)" fill-opacity="0.22" stroke="var(--line)"/>
+      <rect x="296" y="116" width="88" height="66" fill="var(--accent-2)" fill-opacity="0.22" stroke="var(--line)"/>
+      <rect x="384" y="116" width="88" height="66" fill="var(--danger)" fill-opacity="0.18" stroke="var(--line)"/>
+      <rect x="472" y="116" width="88" height="66" fill="var(--danger)" fill-opacity="0.18" stroke="var(--line)"/>
+      <rect x="120" y="182" width="88" height="66" fill="var(--paper-2)" stroke="var(--line)"/>
+      <rect x="208" y="182" width="88" height="66" fill="var(--paper-2)" stroke="var(--line)"/>
+      <rect x="296" y="182" width="88" height="66" fill="var(--accent-2)" fill-opacity="0.22" stroke="var(--line)"/>
+      <rect x="384" y="182" width="88" height="66" fill="var(--accent-2)" fill-opacity="0.22" stroke="var(--line)"/>
+      <rect x="472" y="182" width="88" height="66" fill="var(--danger)" fill-opacity="0.18" stroke="var(--line)"/>
+      <rect x="120" y="248" width="88" height="66" fill="var(--paper-2)" stroke="var(--line)"/>
+      <rect x="208" y="248" width="88" height="66" fill="var(--paper-2)" stroke="var(--line)"/>
+      <rect x="296" y="248" width="88" height="66" fill="var(--paper-2)" stroke="var(--line)"/>
+      <rect x="384" y="248" width="88" height="66" fill="var(--accent-2)" fill-opacity="0.22" stroke="var(--line)"/>
+      <rect x="472" y="248" width="88" height="66" fill="var(--accent-2)" fill-opacity="0.22" stroke="var(--line)"/>
+      <rect x="120" y="314" width="88" height="66" fill="var(--paper-2)" stroke="var(--line)"/>
+      <rect x="208" y="314" width="88" height="66" fill="var(--paper-2)" stroke="var(--line)"/>
+      <rect x="296" y="314" width="88" height="66" fill="var(--paper-2)" stroke="var(--line)"/>
+      <rect x="384" y="314" width="88" height="66" fill="var(--paper-2)" stroke="var(--line)"/>
+      <rect x="472" y="314" width="88" height="66" fill="var(--paper-2)" stroke="var(--line)"/>
+      <text x="112" y="88" font-size="11" text-anchor="end" fill="var(--muted)">5</text>
+      <text x="112" y="154" font-size="11" text-anchor="end" fill="var(--muted)">4</text>
+      <text x="112" y="220" font-size="11" text-anchor="end" fill="var(--muted)">3</text>
+      <text x="112" y="286" font-size="11" text-anchor="end" fill="var(--muted)">2</text>
+      <text x="112" y="352" font-size="11" text-anchor="end" fill="var(--muted)">1</text>
+      <text x="164" y="400" font-size="11" text-anchor="middle" fill="var(--muted)">1</text>
+      <text x="252" y="400" font-size="11" text-anchor="middle" fill="var(--muted)">2</text>
+      <text x="340" y="400" font-size="11" text-anchor="middle" fill="var(--muted)">3</text>
+      <text x="428" y="400" font-size="11" text-anchor="middle" fill="var(--muted)">4</text>
+      <text x="516" y="400" font-size="11" text-anchor="middle" fill="var(--muted)">5</text>
+      <text x="48" y="215" font-size="11" text-anchor="middle" fill="var(--muted)" transform="rotate(-90 48 215)">概率 →</text>
+      <text x="340" y="422" font-size="11" text-anchor="middle" fill="var(--muted)">影响 →</text>
+      <text x="428" y="153" font-size="11" text-anchor="middle" fill="var(--ink)">T1 技术</text>
+      <text x="340" y="153" font-size="11" text-anchor="middle" fill="var(--ink)">O1 组织</text>
+      <text x="252" y="153" font-size="11" text-anchor="middle" fill="var(--ink)">O2 影子 AI</text>
+      <text x="516" y="219" font-size="11" text-anchor="middle" fill="var(--ink)">V1 供应商</text>
+      <text x="428" y="219" font-size="11" text-anchor="middle" fill="var(--ink)">C1 成本</text>
+      <text x="516" y="285" font-size="11" text-anchor="middle" fill="var(--ink)">L1 合规</text>
+      <text x="120" y="448" font-size="11" fill="var(--muted)">暴露 ≥ 15 红区：门禁阻断；8–14 黄区：须有带日期的缓解计划；≤ 7 绿区：接受并监控</text>
+    </svg>
+  </div>
+  <figcaption>图 24-4　风险矩阵：同样的暴露分在不同象限需要不同动作，红区靠制度（阻断门），黄区靠计划（owner 与日期），绿区靠监控（触发信号）；位置与表 24-3 对应（来源：本书整理，概率 × 影响分级为常见项目管理做法）</figcaption>
+</figure>
+<p>登记册的更新频率由门决定，而不是由日历决定：每道门评审前整体复核，G2 与 G3 之间必须把组织风险与供应商风险更新到“有缓解证据”。一个每季度更新、却从不改变任何决定的登记册，只是归档文件。</p>
+<h2 id="245-采购还是自建买一个换得掉的-harness">24.5 采购还是自建：买一个换得掉的 Harness<a class="anchor" href="#245-采购还是自建买一个换得掉的-harness" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>该买还是该建，先拆三层：<strong>模型层、平台层、场景层</strong>（Harness + 工具 + 评估 + 提示词）。经验规则是模型买、平台混合、场景自建。理由是差异化与转换成本：模型的差异化不在你的业务里，场景的差异化全在你的数据与流程里；平台层一旦自建，就要长期养一支 8–12 人的团队（<a href="ch22-platform-operations.html" class="link-internal">第 22 章</a>），只有场景数足够多才摊得平。</p>
+<p>六个判断维度对应表 24-4：差异化程度、数据边界、团队能力、三年 TCO、可替换性、监管可审计性。决策不是一次性的，每个场景分别做一次：同一个企业里，“合同审查”可能该自建，“工单翻译”可能该采购。</p>
+<p><strong>表 24-4　采购、自建与混合的决策表</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>条件</th>
+<th>建议</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>场景是客户体验或核心流程，且数据在内部</td>
+<td>自建场景层</td>
+<td>外部产品无法编码你的流程与口径</td>
+</tr>
+<tr>
+<td>场景是通用后台（摘要、翻译、分类），供应商有行业模板</td>
+<td>采购</td>
+<td>差异不在工具，维持成本高于单价</td>
+</tr>
+<tr>
+<td>数据不能出 VPC，或需要气隙部署</td>
+<td>采购私有化版本，或开源 + 自建</td>
+<td>部署形态先于功能选型（<a href="ch17-enterprise-architecture.html" class="link-internal">第 17 章</a>）</td>
+</tr>
+<tr>
+<td>需要多模型路由、统一配额与审计</td>
+<td>采购独立网关，或自建网关</td>
+<td>避免被单一模型锁定</td>
+</tr>
+<tr>
+<td>团队少于 3 名工程师且没有平台</td>
+<td>采购托管</td>
+<td>自建的概率不是“慢”，是烂尾</td>
+</tr>
+<tr>
+<td>监管要求审计到工具调用级</td>
+<td>自建，或采购可导出审计事件的产品</td>
+<td>黑盒 SaaS 在审计现场无法自证</td>
+</tr>
+</tbody></table></div>
+<p>RFP（Request for Proposal）的结构比文采重要，十章足够：背景与目标；范围与非范围；系统集成点；需求（MoSCoW 分级）；数据与安全；实施与验收；SLA；商务与价格；退出与数据回收；合规与证照。其中两章最容易被写薄、也最决定成败：<strong>非范围</strong>与<strong>退出</strong>。非范围写不清，边界外的活会变成变更单；退出写不清，你会在第三年发现自己搬不走。</p>
+<p>评分卡用六个维度（表 24-5）。安全是一票否决门槛，不是加分项：按加权算，商务分可以用价格补偿安全缺陷。正确做法是先设门槛（审计导出、数据驻留、渗透测试、SBOM），不过门槛的直接出局，再比加权总分。</p>
+<p><strong>表 24-5　RFP 评分卡（权重为示例，总分 100）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>权重</th>
+<th>门槛与打分依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>场景匹配</td>
+<td>25%</td>
+<td>用你提供的 10 个真实任务现场演示，不看预制 demo</td>
+</tr>
+<tr>
+<td>技术与架构</td>
+<td>20%</td>
+<td>部署形态、可替换性、模型适配层、升级方式</td>
+</tr>
+<tr>
+<td>安全与合规</td>
+<td>20%</td>
+<td>门槛项：审计事件导出、数据驻留、渗透测试、SBOM、删除证明</td>
+</tr>
+<tr>
+<td>集成与数据</td>
+<td>15%</td>
+<td>现有系统连接器、数据导出格式、迁移工具</td>
+</tr>
+<tr>
+<td>商务与 TCO</td>
+<td>10%</td>
+<td>三年 TCO、涨价上限、最低消费、阶梯价格</td>
+</tr>
+<tr>
+<td>供应商能力</td>
+<td>10%</td>
+<td>同规模客户参考、财务健康度、已有退出案例</td>
+</tr>
+</tbody></table></div>
+<p>POC 不是产品演示，而是一次有验收标准的联合实验。六条条款要写进 RFP，而不是口头约定：①用你自己的 50–100 条任务与脱敏数据，在你能审计的环境里跑；②成功标准提前写死（成功率、P95 延迟、每任务成本）；③保留 20% 盲测集，供应商不知道内容，防止针对性调参；④失败样例必须交付并附失败分类，这是最有价值的部分；⑤时间盒 4 周，双方人力写进计划；⑥不达标可以选择不签约且不付费。</p>
+<p>退出与数据回收写五件事：数据导出（格式、字段、频率、谁付迁移费）；过渡协助期（建议 ≥ 90 天，附知识转移清单）；删除证明（POC 与退出数据按约定天数删除并出具证明）；审计权（你能查它的访问日志）；知识产权归属（提示词、评估集、微调产物事先写清）。这五件事在签约时几乎不花钱，在退出时每一件都值七位数。</p>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title">采购谈判的三个杠杆，按价值排序是：退出条款 &gt; POC 验收条款 &gt; 单价。单价是唯一当场看得见的数字，却往往最不重要——一次平台迁移的成本通常超过三年价差。用量承诺换折扣时，安全线大约是可预测用量的 80%，超过就可能变成沉没成本。把“可替换”写进架构而不只是合同：模型适配层、工具网关、审计导出，这三处保留标准接口，比任何条款都可靠。</span></div><div class="callout-body">
+</div></div>
+<p>采购的目标不是买到一个更强的 Harness，而是买到一个<strong>换得掉</strong>的 Harness。可替换性要同时写进合同与架构，两者缺一，第三年就会付出代价：架构可替换但合同锁死，你只能看着账单；合同可退出但架构锁死，退出成本会吃掉全部谈判收益。</p>
+<h2 id="246-90180-天计划与高管一页纸">24.6 90/180 天计划与高管一页纸<a class="anchor" href="#246-90180-天计划与高管一页纸" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>计划以门为锚，不以月为锚。按月排的计划会变成“这个月做完了什么功能”，以门排的计划回答“这个月拿到了什么证据”：前者汇报进度条，后者汇报“G1 的证据齐了没有”。</p>
+<p>前 90 天的目标不是“上线一个场景”，而是<strong>走完 G0–G2 并拿到一次真正的 G2 决议</strong>。四段是：D1–D15 建组合与基线（候选池、打分卡、G0 评审、章程与预算科目）；D16–D45 两个 POC 并行（评估集 v1、工具与权限、评估报告）；D46–D75 一个场景试点上线（灰度或影子、SLO、runbook、成本看板）；D76–D90 继续观察并做 G2 评审与 180 天预算申请。按 D46 首日计，D87 才满六周；若启动延迟或样本不足，决议可有条件继续、转向或终止，不能提前宣告试点通过。后 90 天做三件事：推广到 2–3 个团队、补齐平台交付物、开第一次组合评审并退役一个场景。</p>
+<p><strong>表 24-6　90/180 天计划模板（D 为项目启动日，M 为月）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>时段</th>
+<th>关键动作</th>
+<th>交付物</th>
+<th>验收证据</th>
+<th>Owner</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>D1–D15</td>
+<td>组合与基线：候选池 30 个、打分卡评审、章程与预算科目</td>
+<td>场景卡 × N、打分记录、章程</td>
+<td>G0 决议：3 个进 POC、≥ 20 个退回并有复查日期</td>
+<td>组合 owner</td>
+</tr>
+<tr>
+<td>D16–D45</td>
+<td>两个 POC 并行：真实脱敏数据、评估集 v1、工具权限</td>
+<td>评估报告、失败分类、风险清单</td>
+<td>成功率 ≥ 65%；失败分类 ≥ 5 类；安全用例全过</td>
+<td>场景 owner</td>
+</tr>
+<tr>
+<td>D46–D75</td>
+<td>试点上线：灰度或影子、SLO、runbook、成本看板、培训</td>
+<td>试点运行报告、周报</td>
+<td>记录从 D46 启动至当日的真实观察天数、任务数与事故数；阶段目标 0 起 SEV1、接管率 ≤ 20%，观察自然留存</td>
+<td>场景 owner + 平台</td>
+</tr>
+<tr>
+<td>D76–D90</td>
+<td>继续观察、G2 评审与 180 天计划：Go/Conditional/Pivot/Kill，申请预算</td>
+<td>G2 决议、180 天计划、一页纸</td>
+<td>至少六周试点且 0 起 SEV1，其他 G2 指标达标才可 Go；决议有终止权签字；预算获批或明确不批</td>
+<td>执行发起人</td>
+</tr>
+<tr>
+<td>M4</td>
+<td>推广到 2–3 个团队：Golden Path v1、第二团队接入</td>
+<td>接入记录、复用清单</td>
+<td>第二团队中位接入 ≤ 15 个工作日</td>
+<td>平台团队</td>
+</tr>
+<tr>
+<td>M5</td>
+<td>平台化与合同：能力目录、配额、合同签署与退出条款</td>
+<td>目录条目、合同、退出演练报告</td>
+<td>断供演练 90 天内可完成切换</td>
+<td>平台 + 法务</td>
+</tr>
+<tr>
+<td>M6</td>
+<td>第一次组合评审：5–8 个场景在跑，淘汰 1–2 个</td>
+<td>组合看板、季度评审纪要</td>
+<td>单位成本环比下降；退役 ≥ 1 个</td>
+<td>组合 owner</td>
+</tr>
+</tbody></table></div>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 380" role="img" aria-label="90/180 天甘特图：七条工作流与五道阶段门的时间位置，关键路径为评估集到试点再到 G2 决议">
+      <text x="150" y="34" font-size="11" fill="var(--muted)">M1</text>
+      <text x="241" y="34" font-size="11" fill="var(--muted)">M2</text>
+      <text x="332" y="34" font-size="11" fill="var(--muted)">M3</text>
+      <text x="423" y="34" font-size="11" fill="var(--muted)">M4</text>
+      <text x="514" y="34" font-size="11" fill="var(--muted)">M5</text>
+      <text x="605" y="34" font-size="11" fill="var(--muted)">M6</text>
+      <line x1="150" y1="44" x2="150" y2="326" stroke="var(--line)" stroke-dasharray="3 6"/>
+      <line x1="241" y1="44" x2="241" y2="326" stroke="var(--line)" stroke-dasharray="3 6"/>
+      <line x1="332" y1="44" x2="332" y2="326" stroke="var(--line)" stroke-dasharray="3 6"/>
+      <line x1="423" y1="44" x2="423" y2="326" stroke="var(--line)" stroke-dasharray="3 6"/>
+      <line x1="514" y1="44" x2="514" y2="326" stroke="var(--line)" stroke-dasharray="3 6"/>
+      <line x1="605" y1="44" x2="605" y2="326" stroke="var(--line)" stroke-dasharray="3 6"/>
+      <line x1="696" y1="44" x2="696" y2="326" stroke="var(--line)" stroke-dasharray="3 6"/>
+      <text x="10" y="75" font-size="11" fill="var(--ink)">组合与治理</text>
+      <rect x="150" y="64" width="546" height="16" rx="4" fill="var(--accent)" fill-opacity="0.22" stroke="var(--accent)"/>
+      <text x="158" y="77" font-size="11" fill="var(--ink)">候选池 → G0 评审 → 季度组合评审</text>
+      <text x="10" y="115" font-size="11" fill="var(--ink)">场景 A（合同摘要）</text>
+      <rect x="150" y="104" width="137" height="16" rx="4" fill="var(--accent)" fill-opacity="0.3" stroke="var(--accent)"/>
+      <text x="156" y="117" font-size="11" fill="var(--ink)">POC</text>
+      <rect x="287" y="104" width="136" height="16" rx="4" fill="var(--accent)" fill-opacity="0.3" stroke="var(--accent)"/>
+      <text x="293" y="117" font-size="11" fill="var(--ink)">试点 8 周</text>
+      <rect x="423" y="104" width="273" height="16" rx="4" fill="var(--accent)" fill-opacity="0.3" stroke="var(--accent)"/>
+      <text x="429" y="117" font-size="11" fill="var(--ink)">推广</text>
+      <text x="10" y="155" font-size="11" fill="var(--ink)">场景 B（工单分流）</text>
+      <rect x="241" y="144" width="137" height="16" rx="4" fill="var(--accent)" fill-opacity="0.3" stroke="var(--accent)"/>
+      <text x="247" y="157" font-size="11" fill="var(--ink)">POC</text>
+      <rect x="378" y="144" width="136" height="16" rx="4" fill="var(--accent)" fill-opacity="0.3" stroke="var(--accent)"/>
+      <text x="384" y="157" font-size="11" fill="var(--ink)">试点</text>
+      <text x="10" y="195" font-size="11" fill="var(--ink)">平台与 Golden Path</text>
+      <rect x="332" y="184" width="364" height="16" rx="4" fill="var(--accent-2)" fill-opacity="0.24" stroke="var(--accent-2)"/>
+      <text x="340" y="197" font-size="11" fill="var(--ink)">Golden Path v1 → 平台化</text>
+      <text x="10" y="235" font-size="11" fill="var(--ink)">采购与合同</text>
+      <rect x="241" y="224" width="364" height="16" rx="4" fill="var(--accent)" fill-opacity="0.18" stroke="var(--accent)"/>
+      <text x="249" y="237" font-size="11" fill="var(--ink)">RFP → POC 验收 → 签约与退出条款</text>
+      <text x="10" y="275" font-size="11" fill="var(--ink)">组织与培训</text>
+      <rect x="150" y="264" width="546" height="16" rx="4" fill="var(--accent)" fill-opacity="0.14" stroke="var(--accent)"/>
+      <text x="158" y="277" font-size="11" fill="var(--ink)">champion 训练营 → 一线培训 → 评审人认证</text>
+      <text x="10" y="315" font-size="11" fill="var(--ink)">阶段门与高管评审</text>
+      <polygon points="241,304 251,314 241,324 231,314" fill="var(--accent-2)" stroke="var(--accent-2)"/>
+      <polygon points="332,304 342,314 332,324 322,314" fill="var(--accent-2)" stroke="var(--accent-2)"/>
+      <polygon points="423,304 433,314 423,324 413,314" fill="var(--accent-2)" stroke="var(--accent-2)"/>
+      <polygon points="605,304 615,314 605,324 595,314" fill="var(--accent-2)" stroke="var(--accent-2)"/>
+      <polygon points="696,304 706,314 696,324 686,314" fill="var(--accent-2)" stroke="var(--accent-2)"/>
+      <text x="241" y="345" font-size="11" text-anchor="middle" fill="var(--ink)">G0</text>
+      <text x="332" y="345" font-size="11" text-anchor="middle" fill="var(--ink)">G1</text>
+      <text x="423" y="345" font-size="11" text-anchor="middle" fill="var(--ink)">G2</text>
+      <text x="605" y="345" font-size="11" text-anchor="middle" fill="var(--ink)">G3</text>
+      <text x="696" y="345" font-size="11" text-anchor="middle" fill="var(--ink)">G4</text>
+      <text x="10" y="370" font-size="11" fill="var(--muted)">菱形＝阶段门；条形为示意排期，非真实项目；关键路径是“评估集 → 试点 → G2 决议”，不是技术开发</text>
+    </svg>
+  </div>
+  <figcaption>图 24-5　90/180 天甘特：门的位置固定，条形的长度可调；平台与采购必须与试点并行准备，否则 G3 会被平台接入能力堵住（来源：本书整理，排期为模板示例）</figcaption>
+</figure>
+<p>图 24-5 的甘特图里最容易被忽略的是并行关系。多数团队把平台准备排在 G2 之后，理由是“先把场景跑通”；结果 G2 一过，第二团队接入排队三个月，G3 直接卡死。正确做法是让平台与采购从 M3 起和试点并行：这时需求已经足够清楚（POC 与试点暴露的就是平台要补的洞），再晚就来不及。</p>
+<p>高管一页纸只有六格（图 24-6），每格回答一个问题。它的读者是出钱的人，不是工程师，所以判断标准只有一条：<strong>脱离正文也能独立阅读</strong>。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="cards cards-3">
+      <div class="card"><span class="card-kicker">01</span><h4>结论与请求</h4><p>验证了什么、要什么决定：批预算、批人、批采购，或批准终止。</p><span class="card-tag">决策</span></div>
+      <div class="card"><span class="card-kicker">02</span><h4>业务价值</h4><p>场景、基线、已实现收益、测算口径；没有基线的收益不写。</p><span class="card-tag">证据</span></div>
+      <div class="card"><span class="card-kicker">03</span><h4>阶段门状态</h4><p>G0–G4 红黄绿，附下一道门的日期与缺哪项证据。</p><span class="card-tag">治理</span></div>
+      <div class="card"><span class="card-kicker">04</span><h4>四个数字</h4><p>完成率、每成功任务成本、接管率、SEV1/SEV2 事故数，各带趋势。</p><span class="card-tag">KPI</span></div>
+      <div class="card"><span class="card-kicker">05</span><h4>风险与授权</h4><p>Top 3 风险、触发信号、需要的授权或例外。</p><span class="card-tag">风险</span></div>
+      <div class="card"><span class="card-kicker">06</span><h4>未来 90 天</h4><p>三道门的日期与可验证交付物；写清什么条件下会停。</p><span class="card-tag">计划</span></div>
+    </div>
+  </div>
+  <figcaption>图 24-6　高管一页纸的六格结构：先给请求，再给证据，最后给风险与下一步；每格都能被单独追问，且答案在附件里（来源：本书整理，结构参考投资委员会与阶段门评审的常见议程）</figcaption>
+</figure>
+<p>五条写作规则。<strong>其一，请求必须具体</strong>：“继续支持”不是请求，“批准 120 万元、2 个编制，用于 3 个场景的 G2 试点”才是。<strong>其二，数字有基线与口径</strong>：说“效率提升 40%”之前，先写清基线是哪个季度、分母是哪些任务。<strong>其三，红黄绿只用于阶段门状态</strong>，不要给每个指标上色，否则颜色会贬值。<strong>其四，不放架构图</strong>，它会让讨论滑向技术细节。<strong>其五，负面信息放第二段而不是附录</strong>，写在后面，读的人会认为你在藏。</p>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span><span class="callout-title">如果一页纸的“请求”写不出一个可以当场回答是或否的问题，这次汇报就没有决策价值，改成一封邮件即可。</span></div><div class="callout-body"><p>如果同一个请求连续两次被“再观察一下”，把它改写成带退出标准的选项：批准到下一道门，或现在终止，两条路都要有人签字。</p>
+</div></div>
+<p>汇报节奏建议月度书面、季度面对面。季度会是<strong>决策会</strong>，不是汇报会：议程只有三项——过门、再分配资源、决定退役。会前一周发一页纸与附件，会上只讨论分歧，会后记录决议与责任人。</p>
+<h2 id="247-组织变革让用的人更容易成功">24.7 组织变革：让用的人更容易成功<a class="anchor" href="#247-组织变革让用的人更容易成功" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>规模化的瓶颈最终落在人身上：培训、验收、评审、运维都需要人，而组织带宽有限。一个人盯一个场景可以靠热情，五十个场景必须靠结构——champion 网络、RACI、激励与复盘文化。</p>
+<p><strong>champion 网络是分布式带宽。</strong> 每个业务单元至少一名 champion，三个条件缺一不可：有预算或流程决定权、懂业务、愿意为验收签字。注意不是“最懂 AI 的人”：他们懂技术但没有流程权，最后只会变成免费顾问。champion 负责发现场景、组织验收、带一线培训、参与退出复盘；考核指标是本单元的采纳率与复用率，不是上线场景数。</p>
+<p><strong>RACI 把“谁说了算”写下来。</strong> 规模化期最常见的组织故障是“所有人都在参与，没有人负责”：场景 owner 以为平台兜底运维，平台以为业务自己验收，安全以为项目组已经评估过。表 24-7 是建议版，其中安全在 G2 通常为 C，但高风险场景（对外承诺、资金动作、敏感数据）应升为 A。</p>
+<p><strong>表 24-7　规模化 RACI 表（A 批准、R 执行、C 咨询、I 知会）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>活动</th>
+<th>执行发起人</th>
+<th>组合 owner</th>
+<th>场景 owner</th>
+<th>平台团队</th>
+<th>安全 / 合规</th>
+<th>财务</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>G0 场景筛选与排序</td>
+<td>A</td>
+<td>R</td>
+<td>C</td>
+<td>C</td>
+<td>I</td>
+<td>C</td>
+</tr>
+<tr>
+<td>G1 POC 与评估</td>
+<td>I</td>
+<td>A</td>
+<td>R</td>
+<td>R</td>
+<td>C</td>
+<td>I</td>
+</tr>
+<tr>
+<td>G2 试点上线</td>
+<td>I</td>
+<td>A</td>
+<td>R</td>
+<td>R</td>
+<td>C（高风险为 A）</td>
+<td>I</td>
+</tr>
+<tr>
+<td>G3 推广与团队接入</td>
+<td>I</td>
+<td>A</td>
+<td>C</td>
+<td>R</td>
+<td>C</td>
+<td>I</td>
+</tr>
+<tr>
+<td>G4 组合评审与退役</td>
+<td>A</td>
+<td>R</td>
+<td>C</td>
+<td>C</td>
+<td>I</td>
+<td>C</td>
+</tr>
+<tr>
+<td>预算审批与采购签约</td>
+<td>A</td>
+<td>C</td>
+<td>I</td>
+<td>C</td>
+<td>C</td>
+<td>R</td>
+</tr>
+</tbody></table></div>
+<p><strong>激励决定行为，而不是口号。</strong> 三类错误激励很常见：按“上线场景数”激励，会催生没有流量的僵尸场景；按“调用量”激励，会把简单任务也塞给 Agent；按“节省工时”激励，会激励隐藏人工兜底。建议三项组合：采纳率（有真实业务量）、单位成功任务成本、复用率。再加一条反直觉的：<strong>对被终止的场景给予公开认可</strong>——承认“这个场景不该做”是组织最稀缺的能力。</p>
+<p><strong>培训的重点在规模化期发生转移。</strong> 前期是“教建设者造 Harness”，后期是“教一线怎么用、教评审人怎么签、教 champion 怎么找场景”（分层培训见<a href="ch22-platform-operations.html" class="link-internal">第 22 章</a> 22.10）。验收指标不是培训人数，而是培训后 30 天内 Golden Path 使用率与检查清单一次通过率。champion 训练营是划算的投入：把各部门最会找场景的人聚两周，候选池质量通常高于总部闭门规划。</p>
+<p><strong>复盘文化要覆盖成功、失败与退出三类。</strong> 事故复盘是 blameless 的（<a href="ch20-reliability-ops.html" class="link-internal">第 20 章</a>）；场景退出复盘最有价值也最少人做，它回答“当初哪个证据被误读了”，并把失败样本回流到评估集（<a href="ch18-evaluation-engineering.html" class="link-internal">第 18 章</a>）；季度组合复盘回答“资源该怎么挪”。三类共用一条规则：只讨论可改变的事。</p>
+<p>阻力通常来自三处。一线担心被替代：给角色变化路线图，明确哪些工作消失、哪些新增。中层担心失控：给看板与审批权，让他们看得见、管得住。IT 担心影子 AI：给自助通道，登记之后比绕过更省事。三处阻力的共同点是“不确定性”而不是“反对 AI”，减少不确定性比增加宣传有效得多。</p>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title">组织变革不是“推动大家用 AI”，而是三句话：让用的人更容易成功（Golden Path、模板、自助配额），让不用的人有代价（不进 Golden Path 就没有平台支持），让失败的人不被惩罚（退出复盘、止损奖励）。最难的是第三句，它要求管理层公开承认“我们选错了场景”，而这恰恰是规模化能否持续的分水岭。</span></div><div class="callout-body">
+</div></div>
+<h2 id="248-三个失败模式跳过评估试点兼平台没有退出标准">24.8 三个失败模式：跳过评估、试点兼平台、没有退出标准<a class="anchor" href="#248-三个失败模式跳过评估试点兼平台没有退出标准" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>下面三个失败模式的共同点是：它们都能在“技术没问题”的表象下发生，而且都会在第 12–18 个月集中爆发。</p>
+<p><strong>失败模式一：跳过评估直接推广。</strong> 症状是试点演示很成功，于是跳过评估集建设，直接扩到十个团队。机制是评估被当成“技术团队的作业”，不是“投资决策的证据”：演示可以挑成功案例，评估集不能。后果有三处——无法比较版本、无法做回归（模型一升级就出事）、事故后无法归因。修复动作很小但必须早做：G1 起评估集冻结，G2 退出标准里加“回归门禁通过”，并把评估集维护人写进 RACI（<a href="ch18-evaluation-engineering.html" class="link-internal">第 18 章</a>）。</p>
+<p><strong>失败模式二：试点团队即平台团队。</strong> 症状是第一个场景的团队既维护自己，又被要求支持后来者，最后被二十个需求拖死，自己的场景也开始退化。机制是组织没有区分“场景交付”与“能力交付”的产能预算，也没人负责复用：试点团队的成功标准是“我的场景好用”，不是“别人接得进来”。后果是第 2 个团队上线时间不降反升，平台债越滚越大。修复动作是 G3 之前必须有独立的平台角色与 Golden Path，试点团队要“交棒”——场景、文档、评估集与工具交给业务与平台（<a href="ch22-platform-operations.html" class="link-internal">第 22 章</a>）。</p>
+<p><strong>失败模式三：没有退出标准。</strong> 症状是试点“再优化一下”优化了九个月，预算一直花，没人敢说停。机制是门只有 Go 没有 Kill，评审人是项目组自己，而项目组的理性选择永远是继续。后果是组合通胀：场景数只增不减，每个都“快成了”，资源平均分配，真正该加速的场景拿不到人。修复动作是制度性的：每道门有终止权人、有到期日、有僵尸场景季度清理，并把“主动终止”写进正面评价。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">三个失败模式会互相喂养：没有评估就证明不了试点该停；不敢停就只能让试点团队兼平台；团队被拖死，更没时间建评估。打断循环的支点通常不是加预算，而是给每个在跑的场景定“到期日与证据清单”，到期没证据的一律进 G2 复审。</span></div><div class="callout-body">
+</div></div>
+<h2 id="配置考古把阶段门写成可执行的清单">配置考古：把阶段门写成可执行的清单<a class="anchor" href="#配置考古把阶段门写成可执行的清单" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>阶段门适合写成配置：门的数量、证据、阈值、否决项、决议类型都是结构化的。写成配置不是为了自动审批——<strong>审批必须有人</strong>——而是为了让“门”有唯一版本、可审计、不能被口头修改。下面两份文件是示意：第一份定义门，第二份读指标并给出建议。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="gates.json（示意：阶段门定义，可裁剪字段，不建议裁剪退出标准）">gates.json（示意：阶段门定义，可裁剪字段，不建议裁剪退出标准）</span><span class="code-lang">json</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-json"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;version&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;2026-11&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;review_cadence_days&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">42</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;kill_right&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;组合评审会&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;gates&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">{</span>
+      <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;G0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;场景筛选&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;artifacts&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;场景卡&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;打分卡&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;数据分级清单&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;checks&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+        <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;metric&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;scorecard_total&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;&gt;=&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;value&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">3.5</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+        <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;metric&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;baseline_defined&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;==&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;value&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span> <span class="hljs-punctuation">}</span>
+      <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;vetoes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;regulatory_prohibited&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;no_accountable_owner&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;no_eval_data&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;decisions&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;go&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;observe&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;reject&quot;</span><span class="hljs-punctuation">]</span>
+    <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span>
+      <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;G1&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;POC&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;artifacts&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;评估集 v1&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;评估报告&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;失败分类&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;checks&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+        <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;metric&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;eval_success_rate&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;&gt;=&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;value&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.65</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+        <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;metric&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;cost_per_success_cny&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;&lt;=&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;value&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">15</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+        <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;metric&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;security_cases_passed&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;==&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;value&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span> <span class="hljs-punctuation">}</span>
+      <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;vetoes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;data_outside_boundary&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;decisions&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;go&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;pivot&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;kill&quot;</span><span class="hljs-punctuation">]</span>
+    <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span>
+      <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;G2&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;试点&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;artifacts&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;SLO 文档&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;runbook&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;成本基线&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;培训材料&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;checks&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+        <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;metric&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;eval_success_rate&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;&gt;=&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;value&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.8</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+        <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;metric&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;human_takeover_rate&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;&lt;=&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;value&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.2</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+        <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;metric&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;s1_incidents_90d&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;==&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;value&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+        <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;metric&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;regression_pass&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;==&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;value&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span> <span class="hljs-punctuation">}</span>
+      <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;vetoes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;no_second_owner&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;decisions&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;go&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;conditional&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;pivot&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;kill&quot;</span><span class="hljs-punctuation">]</span>
+    <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span>
+      <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;G3&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;推广&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;artifacts&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;Golden Path 接入记录&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;能力目录条目&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;配额&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;checks&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+        <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;metric&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;second_team_onboarding_days&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;&lt;=&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;value&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">15</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+        <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;metric&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;reuse_rate&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;&gt;=&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;value&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.6</span> <span class="hljs-punctuation">}</span>
+      <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;vetoes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;no_platform_owner&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;decisions&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;go&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;hold&quot;</span><span class="hljs-punctuation">]</span>
+    <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span>
+      <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;G4&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;规模化&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;artifacts&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;组合看板&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;季度评审纪要&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;单位经济模型&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;checks&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+        <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;metric&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;unit_cost_trend&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;&lt;=&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;value&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+        <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;metric&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;retired_scenarios_quarter&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;&gt;=&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;value&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span> <span class="hljs-punctuation">}</span>
+      <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;vetoes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;decisions&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;continue&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;restructure&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;shrink&quot;</span><span class="hljs-punctuation">]</span>
+    <span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>第二份脚本读入这份配置与一份指标快照，先算打分卡总分，再逐门核对证据与阈值。它的输出是“建议”，不是“决定”：真实的门仍然由人开，脚本负责把“证据不全”和“否决项命中”挡在会议之前。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="gate-check.mjs（示意：省略错误处理、权限校验与审批留痕）">gate-check.mjs（示意：省略错误处理、权限校验与审批留痕）</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-keyword">import</span> { readFileSync } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;node:fs&#x27;</span>;
+
+<span class="hljs-keyword">const</span> cfg = <span class="hljs-title class_">JSON</span>.<span class="hljs-title function_">parse</span>(<span class="hljs-title function_">readFileSync</span>(<span class="hljs-string">&#x27;gates.json&#x27;</span>, <span class="hljs-string">&#x27;utf8&#x27;</span>));
+<span class="hljs-keyword">const</span> snap = <span class="hljs-title class_">JSON</span>.<span class="hljs-title function_">parse</span>(<span class="hljs-title function_">readFileSync</span>(<span class="hljs-string">&#x27;metrics.json&#x27;</span>, <span class="hljs-string">&#x27;utf8&#x27;</span>));
+<span class="hljs-keyword">const</span> ops = { <span class="hljs-string">&#x27;&gt;=&#x27;</span>: <span class="hljs-function">(<span class="hljs-params">a, b</span>) =&gt;</span> a &gt;= b, <span class="hljs-string">&#x27;&lt;=&#x27;</span>: <span class="hljs-function">(<span class="hljs-params">a, b</span>) =&gt;</span> a &lt;= b, <span class="hljs-string">&#x27;==&#x27;</span>: <span class="hljs-function">(<span class="hljs-params">a, b</span>) =&gt;</span> a === b };
+
+<span class="hljs-comment">// 价值 35 / 可行性 25 / 风险 20（反向） / 数据就绪度 20，与表 24-2 一致</span>
+<span class="hljs-keyword">function</span> <span class="hljs-title function_">scorecard</span>(<span class="hljs-params">c</span>) {
+  <span class="hljs-keyword">return</span> <span class="hljs-number">0.35</span> * c.<span class="hljs-property">value</span> + <span class="hljs-number">0.25</span> * c.<span class="hljs-property">feasibility</span> + <span class="hljs-number">0.2</span> * (<span class="hljs-number">5</span> - c.<span class="hljs-property">risk</span>) + <span class="hljs-number">0.2</span> * c.<span class="hljs-property">dataReadiness</span>;
+}
+
+<span class="hljs-keyword">function</span> <span class="hljs-title function_">check</span>(<span class="hljs-params">gate, m</span>) {
+  <span class="hljs-keyword">const</span> vetoed = (gate.<span class="hljs-property">vetoes</span> ?? []).<span class="hljs-title function_">filter</span>(<span class="hljs-function">(<span class="hljs-params">v</span>) =&gt;</span> m.<span class="hljs-property">vetoes</span>?.[v] === <span class="hljs-literal">true</span>);
+  <span class="hljs-keyword">const</span> missing = gate.<span class="hljs-property">artifacts</span>.<span class="hljs-title function_">filter</span>(<span class="hljs-function">(<span class="hljs-params">a</span>) =&gt;</span> !(m.<span class="hljs-property">artifacts</span> ?? []).<span class="hljs-title function_">includes</span>(a));
+  <span class="hljs-keyword">const</span> failed = gate.<span class="hljs-property">checks</span>.<span class="hljs-title function_">filter</span>(<span class="hljs-function">(<span class="hljs-params">c</span>) =&gt;</span> !ops[c.<span class="hljs-property">op</span>](m.<span class="hljs-property">metrics</span>?.[c.<span class="hljs-property">metric</span>], c.<span class="hljs-property">value</span>));
+  <span class="hljs-keyword">if</span> (vetoed.<span class="hljs-property">length</span>) <span class="hljs-keyword">return</span> { <span class="hljs-attr">decision</span>: <span class="hljs-string">&#x27;kill&#x27;</span>, <span class="hljs-attr">reason</span>: vetoed };
+  <span class="hljs-keyword">if</span> (missing.<span class="hljs-property">length</span>) <span class="hljs-keyword">return</span> { <span class="hljs-attr">decision</span>: <span class="hljs-string">&#x27;hold&#x27;</span>, <span class="hljs-attr">reason</span>: missing };   <span class="hljs-comment">// 证据不全不得过门</span>
+  <span class="hljs-keyword">if</span> (failed.<span class="hljs-property">length</span>) <span class="hljs-keyword">return</span> { <span class="hljs-attr">decision</span>: <span class="hljs-string">&#x27;conditional&#x27;</span>, <span class="hljs-attr">reason</span>: failed.<span class="hljs-title function_">map</span>(<span class="hljs-function">(<span class="hljs-params">f</span>) =&gt;</span> f.<span class="hljs-property">metric</span>) };
+  <span class="hljs-keyword">return</span> { <span class="hljs-attr">decision</span>: <span class="hljs-string">&#x27;go&#x27;</span>, <span class="hljs-attr">reason</span>: [] };
+}
+
+<span class="hljs-keyword">const</span> total = <span class="hljs-title function_">scorecard</span>(snap.<span class="hljs-property">scorecard</span>);
+<span class="hljs-comment">// G0 的 scorecard_total 检查读的是 metrics.scorecard_total：把脚本算出的总分回填，避免在 metrics.json 里重复填分</span>
+snap.<span class="hljs-property">metrics</span> = { ...(snap.<span class="hljs-property">metrics</span> ?? {}), <span class="hljs-attr">scorecard_total</span>: total };
+<span class="hljs-variable language_">console</span>.<span class="hljs-title function_">log</span>(<span class="hljs-string">&#x27;场景得分&#x27;</span>, total.<span class="hljs-title function_">toFixed</span>(<span class="hljs-number">2</span>), total &gt;= <span class="hljs-number">3.5</span> ? <span class="hljs-string">&#x27;→ 进入 G1&#x27;</span> : <span class="hljs-string">&#x27;→ 退回候选池&#x27;</span>);
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> gate <span class="hljs-keyword">of</span> cfg.<span class="hljs-property">gates</span>) {
+  <span class="hljs-keyword">const</span> r = <span class="hljs-title function_">check</span>(gate, snap);
+  <span class="hljs-variable language_">console</span>.<span class="hljs-title function_">log</span>(gate.<span class="hljs-property">id</span>, gate.<span class="hljs-property">name</span>, <span class="hljs-string">&#x27;→&#x27;</span>, r.<span class="hljs-property">decision</span>, r.<span class="hljs-property">reason</span>.<span class="hljs-title function_">join</span>(<span class="hljs-string">&#x27;, &#x27;</span>) || <span class="hljs-string">&#x27;-&#x27;</span>);
+}</code></pre></div>
+<p>写成配置有三个好处：口径统一（所有人看同一份阈值）、证据留痕（哪次门缺了什么一目了然）、防止口头修改（改阈值要走 pull request，而不是会上说一句）。它也有两个局限：战略价值与组织意愿无法自动判定，“有条件继续”必须保留人工判断；配置会腐化，阈值要按季度校准，否则第二年所有门都会“刚好通过”。配置管下限，人管上限。</p>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>规模化的失败通常是投资纪律失败，不是技术失败：只有一个决策点的组织，所有项目都只能继续。阶段门让“停下来”变成制度动作，而不是个人勇气。</li>
+<li>G0–G4 每道门都要写清目标、交付物、验收指标、退出标准与常见死法；转向与终止最容易被跳过，必须写清谁有终止权。</li>
+<li>场景筛选先学会砍：价值 35%、可行性 25%、风险 20%（反向）、数据就绪度 20%，四个一票否决项，淘汰率是 G0 的健康指标。</li>
+<li>KPI 树是决策结构：业务、质量、成本、风险、采用五枝，每枝有分母、owner、反指标；组合健康看领先指标，投资决策看滞后指标与单位成功任务成本。</li>
+<li>风险登记册是触发器：触发信号、阈值、红区阻断门、owner 不能是项目组；供应商风险看集中度、可替代性与合同保护三个数。</li>
+<li>采购的目标是买一个换得掉的 Harness：RFP 里非范围与退出两章最重要，POC 用盲测集与写死的标准验收，退出条款比单价更值钱。</li>
+<li>90/180 天计划以门为锚，并行准备平台与采购；高管一页纸只回答“钱花在哪、证据是什么、下一步赌什么、什么时候止损”。</li>
+<li>组织变革是分布式带宽：champion 要有流程权、激励要含止损、复盘要覆盖退出。</li>
+</ul>
+<p><strong>决策规则清单</strong></p>
+<ul>
+<li>如果 G0 之后候选还剩一半以上 → 门没有生效，先修筛选标准与否决项，不要先加资源。</li>
+<li>如果试点“成功”但从未记录过一次人工接管 → 成本被兜底藏起来了，先补接管记账再谈推广。</li>
+<li>如果第 2 个团队的上线时间没有比第 1 个短 → 暂停推广，先交付 G3 的平台能力。</li>
+<li>如果组合连续两个季度没有场景退役 → 组合通胀，立即启动组合评审与退役机制。</li>
+<li>如果风险登记册里一条红区风险都没有 → 不是风险少，是打分太客气，让 owner 之外的第三方复核。</li>
+<li>如果采购谈判只剩下单价可谈 → 退出条款与 POC 条款已被放弃，先补这两项再签字。</li>
+</ul>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title"><strong>春芽课堂（虚构）｜签署阶段门决议。</strong> 假设 100 项模拟准备任务中有 80 项通过终态验收，尚无真实发布授权；审核人缺席的分支也没有验证。你会签署 Go、Conditional、Pivot 还是 Kill？写明获准继续的范围、停止条件、负责人和复查日期。请用<a href="26-portfolio-decision.html" class="link-internal">第 28 章试点决策</a>和<a href="27-practicum.html" class="link-internal">第 29 章实训</a>提交一页可复核的决议。</span></div><div class="callout-body">
+</div></div>
+<ol>
+<li>★ 为什么“试点成功”不能直接推广？请用阶段门的四种输出解释，并指出试点阶段最容易被误读的一个证据。</li>
+<li>★★ 给定 6 个候选场景（可自拟），用打分卡排序并说明你砍掉哪一个。如果你砍掉的正好是 CEO 指定的场景，请写出一页纸的汇报结构与两条替代方案。</li>
+<li>★★★ 某集团有 3 家模型供应商、2 套自建 Harness、5 个团队各自维护提示词与评估集。请在 12 个月内把供应商降到 2 家、Harness 收敛到 1 套且业务不中断：给出阶段门安排、RFP 退出条款与风险登记册的关键行。</li>
+<li>★★（动手）用本章的 gates.json 结构与 90/180 天计划表，为你所在组织写出一份可执行版本：每道门至少一个否决项、一个可自动检查的指标，并配一页纸汇报。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><a href="https://www.stage-gate.com/" target="_blank" rel="noopener noreferrer">Cooper 的 Stage-Gate 官网</a>：阶段门与组合管理的原始框架；本章借用了“阶段—门—交付物”的组织方式，但它针对产品开发，Agent 的运行时成本与动作风险需要额外补两层。</li>
+<li><a href="https://www.nist.gov/itl/ai-risk-management-framework" target="_blank" rel="noopener noreferrer">NIST AI Risk Management Framework</a>：把风险登记册从“列风险”升级为“治理动作”的参考，适合统一 G0 与 G4 的风险口径。</li>
+<li><a href="https://tag-app-delivery.cncf.io/whitepapers/platforms/" target="_blank" rel="noopener noreferrer">CNCF Platforms White Paper</a>：G3 平台化的依据，读 golden path 与“如何度量平台成功”两节即可。</li>
+<li><a href="ch17-enterprise-architecture.html" class="link-internal">第 17 章</a>、<a href="ch18-evaluation-engineering.html" class="link-internal">第 18 章</a>、<a href="ch20-reliability-ops.html" class="link-internal">第 20 章</a>、<a href="ch22-platform-operations.html" class="link-internal">第 22 章</a>、<a href="ch23-industry-patterns.html" class="link-internal">第 23 章</a>：部署形态决定采购边界，评估集是门的证据，可靠性是 G2 的底线，平台是 G3 的产出，行业约束决定筛选的否决项。</li>
+<li><a href="https://eur-lex.europa.eu/eli/reg/2024/1689/oj" target="_blank" rel="noopener noreferrer">EU AI Act 全文（EUR-Lex）</a>：风险登记时的法规边界；截至 2026-11 的公开信息，具体适用需法务复核。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch23-industry-patterns.html"><span class="pager-label">上一章</span><span class="pager-title">行业落地模式</span></a>
+<a class="pager-slot pager-next" href="ch25-control-loops.html"><span class="pager-label">下一章</span><span class="pager-title">一节课上线以前</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子一次全面-ai-化的翻车">引子：一次“全面 AI 化”的翻车</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#241-五道门把继续投入变成一次可复核的决定">24.1 五道门：把“继续投入”变成一次可复核的决定</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#242-场景筛选打分卡先学会砍再学会投">24.2 场景筛选打分卡：先学会砍，再学会投</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#243-kpi-树一个根五根枝每枝一个反指标">24.3 KPI 树：一个根、五根枝、每枝一个反指标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#244-风险登记册风险不是清单是触发器">24.4 风险登记册：风险不是清单，是触发器</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#245-采购还是自建买一个换得掉的-harness">24.5 采购还是自建：买一个换得掉的 Harness</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#246-90180-天计划与高管一页纸">24.6 90/180 天计划与高管一页纸</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#247-组织变革让用的人更容易成功">24.7 组织变革：让用的人更容易成功</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#248-三个失败模式跳过评估试点兼平台没有退出标准">24.8 三个失败模式：跳过评估、试点兼平台、没有退出标准</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#配置考古把阶段门写成可执行的清单">配置考古：把阶段门写成可执行的清单</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

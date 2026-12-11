@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 7 章 工具系统与执行流水线 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 7 章 工具系统与执行流水线 模型输出一行工具调用，看起来只像一次函数调用：一个名字、一段 JSON 参数。但在一个接入了计费系统的企业 Agent 里，这一行要穿过一整套关卡——先落日志，再过策略瀑布，再被单调守卫审查，再走审批，才被允许碰到真实数据。模型只负责“提出”，其余每一步都由 Harness 决定。本章要回答两个问题：这一次调用到底经过了什么？以及为什么 DSH 可以在不修改 Agent 循环的前提下，把权限、沙箱、审计这些横切关注点插进每一次调用？ 本章学习目标 能画出一次工具调用从 tool/call 记录到 tools/result 的完整流水线，并说明每一关能做什么、不能做什么。 能解释 ToolDefinition 的字段分工：哪些字段流向模型、哪些永远留在宿主，以及为什么 output 是必填的。 能判断一次调用在什么条件下被允许、被拒绝、被询问或被取消，并写出对应的 pre-execute 守卫与审批配置。 能依据 isConcurrencySafe 设计一批调用的并发调度，预判 barrier、滚动池与提交顺序对结果的影响。 能诊断至少三类常见工具故障：描述不清、schema 过宽、后置改写失真。 引子：一个真实的问题 某电商公司的运营 Agent 接入了三个工具：查订单、查计费账单、发短信。上线第三天，运营同事反馈“它老是重复查账单，一分钟查了七次”。值班工程师先怀疑模型，换了一个更强的模型，问题依旧；再怀疑网络，把工具加了两秒超时，重复次数变成九次。 真正的线索在轨迹（Trace）里。第一次查账单成功返回了一串金额；但工具结果进入模型之前，被一个后置策略（ tools/post-execute ）改写了——那个策略本来想做脱敏，把六位以上的数字全部替换成 *** 。于是模型看到的账单是“本月费用 *** 元”，无法回答“贵了多少”，只能再">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+<link rel="stylesheet" href="assets/css/mechanism.css">
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第二篇　机制：解剖 DeepSeek Harness</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item is-current"><a href="ch07-tools-pipeline.html" aria-current="page"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 7 章</span>
+<span class="doc-part">第二篇　机制：解剖 DeepSeek Harness</span>
+<span class="doc-reading">约 39 分钟 · 16,406 字</span></div>
+<div class="doc-body">
+<h1 id="第-7-章-工具系统与执行流水线">第 7 章　工具系统与执行流水线<a class="anchor" href="#第-7-章-工具系统与执行流水线" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>模型输出一行工具调用，看起来只像一次函数调用：一个名字、一段 JSON 参数。但在一个接入了计费系统的企业 Agent 里，这一行要穿过一整套关卡——先落日志，再过策略瀑布，再被单调守卫审查，再走审批，才被允许碰到真实数据。模型只负责“提出”，其余每一步都由 Harness 决定。本章要回答两个问题：这一次调用到底经过了什么？以及为什么 DSH 可以在不修改 Agent 循环的前提下，把权限、沙箱、审计这些横切关注点插进每一次调用？</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能画出一次工具调用从 <code>tool/call</code> 记录到 <code>tools/result</code> 的完整流水线，并说明每一关能做什么、不能做什么。</li>
+<li>能解释 <code>ToolDefinition</code> 的字段分工：哪些字段流向模型、哪些永远留在宿主，以及为什么 <code>output</code> 是必填的。</li>
+<li>能判断一次调用在什么条件下被允许、被拒绝、被询问或被取消，并写出对应的 pre-execute 守卫与审批配置。</li>
+<li>能依据 <code>isConcurrencySafe</code> 设计一批调用的并发调度，预判 barrier、滚动池与提交顺序对结果的影响。</li>
+<li>能诊断至少三类常见工具故障：描述不清、schema 过宽、后置改写失真。</li>
+</ul>
+<h2 id="引子一个真实的问题">引子：一个真实的问题<a class="anchor" href="#引子一个真实的问题" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>某电商公司的运营 Agent 接入了三个工具：查订单、查计费账单、发短信。上线第三天，运营同事反馈“它老是重复查账单，一分钟查了七次”。值班工程师先怀疑模型，换了一个更强的模型，问题依旧；再怀疑网络，把工具加了两秒超时，重复次数变成九次。</p>
+<p>真正的线索在轨迹（Trace）里。第一次查账单成功返回了一串金额；但工具结果进入模型之前，被一个后置策略（<code>tools/post-execute</code>）改写了——那个策略本来想做脱敏，把六位以上的数字全部替换成 <code>***</code>。于是模型看到的账单是“本月费用 *** 元”，无法回答“贵了多少”，只能再查一次，返回的还是 <code>***</code>。同一批轨迹里还藏着一个更危险的问题：查账单工具的 schema 是 <code>{ query: string }</code>，模型因此学会了塞整句自然语言进去，而工具内部又自己写了一遍正则解析——两套解析器对同一句话给出了不同答案。</p>
+<p>这两个问题都不是模型能力问题，而是流水线问题：脱敏插错了位置（应替换值而不是替换展示内容），schema 让模型承担了本不该承担的解析职责。本章把这个流水线拆开，你会看到：DSH 为什么把“模型可见”和“宿主可见”设计成两套字段，为什么策略层可以不改循环就插进来，以及为什么“审批”是一个闭集合而不是一句询问。</p>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title">上面这个案例是按 DSH 的真实机制构造的：<code>tools/post-execute</code> 的内容替换确实是展示策略（docs/subsystems/tools.zh.md 明确写着“内容替换是展示策略，而非保密策略；需要隐藏程序化值的监听器必须阻止或替换该值”）。把它写进引子，是因为它最容易在真实项目里发生——而且排查时最容易被归因到模型身上。</span></div><div class="callout-body">
+</div></div>
+<h2 id="71-工具是一份契约不是一个函数">7.1 工具是一份契约，不是一个函数<a class="anchor" href="#71-工具是一份契约不是一个函数" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>大多数 Agent 框架里，工具就是一个带 schema 的函数。DSH 把它拆成三类字段，因为它们面向三个不同的读者：模型、宿主执行器、界面。</p>
+<p>面向模型的只有 <code>ToolSchema</code>：<code>name</code>、<code>description</code>、<code>parameters</code>，外加一个供延迟加载使用的 <code>deferLoading</code> 标记。这三样会随每次请求发送，占用上下文窗口。宿主可见的是执行与治理字段：<code>execute</code>、<code>timeoutMs</code>、<code>isConcurrencySafe</code>；内容与展示字段：<code>output</code>、<code>projectContent</code>、<code>finalizeContent</code>、<code>presentCall</code>、<code>presentResult</code>。注册表的 <code>schemas()</code> 只做一件事：把已注册定义投影成白名单字段，其余全部留在宿主。docs/subsystems/tools.zh.md 用一句话概括了这条纪律——<code>output</code>/<code>execute</code>/<code>projectContent</code>/<code>finalizeContent</code>/<code>timeoutMs</code>/<code>isConcurrencySafe</code>/<code>presentCall</code>/<code>presentResult</code> 绝不能泄漏到模型请求中。</p>
+<p>其中 <code>output</code> 是必填的，这是 DSH 与多数框架最不一样的一处设计。工具不再直接返回“给模型看的文本”，而是返回一个规范 JSON 值（canonical value），再由纯函数 <code>output.render(args, value)</code> 投影成模型可见的内容块。这个分离带来三个副作用，并且都是必要的：</p>
+<ol>
+<li><strong>PTC 程序拿到的是值，不是文本。</strong> 当模型通过程序（第 7.7 节）调用工具时，程序需要的是结构化对象，而不是自然语言。规范值是唯一能在两种消费者之间共享的东西。</li>
+<li><strong>回放只能重现展示。</strong> 规范值只存在于执行期间，循环只持久化 <code>content</code>、<code>error</code> 和 <code>meta</code>。所以工具作者要把“结果期事实”通过 <code>output.presentationMeta</code> 投影成可回放的 JSON，否则 UI 卡片在回放时会退化为通用卡片。</li>
+<li><strong>校验有两道门。</strong> 参数由 <code>defineTool</code> 依据 schema 校验（失败抛 <code>ToolArgsError</code>，码 <code>INVALID_ARGS</code>）；返回值由注册表依据 <code>output.schema</code> 校验（失败抛 <code>ToolOutputError</code>，码 <code>INVALID_TOOL_OUTPUT</code>）。两道门都走常规工具错误路径，也就是说：<strong>错误是结果，不是异常。</strong></li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>谁读它</th>
+<th>会进模型请求吗</th>
+<th>用错时的典型症状</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>name</code> / <code>description</code> / <code>parameters</code></td>
+<td>模型</td>
+<td>是，每次请求都发</td>
+<td>模型误选工具、参数乱填</td>
+</tr>
+<tr>
+<td><code>output.schema</code> / <code>render</code> / <code>presentationMeta</code></td>
+<td>注册表、PTC、UI</td>
+<td>否，只有渲染结果进结果内容</td>
+<td>值无法跨消费者共享、回放丢卡片</td>
+</tr>
+<tr>
+<td><code>execute</code></td>
+<td>执行器</td>
+<td>否</td>
+<td>不观测 <code>exec.signal</code>，取消失效</td>
+</tr>
+<tr>
+<td><code>projectContent</code> / <code>finalizeContent</code></td>
+<td>执行流水线</td>
+<td>否</td>
+<td>内容不可控、失败路径绕过限制</td>
+</tr>
+<tr>
+<td><code>timeoutMs</code> / <code>isConcurrencySafe</code></td>
+<td>调度器、包裹层</td>
+<td>否</td>
+<td>假超时、并发写踩踏</td>
+</tr>
+<tr>
+<td><code>presentCall</code> / <code>presentResult</code></td>
+<td>UI</td>
+<td>否</td>
+<td>卡片显示与实际执行不一致</td>
+</tr>
+</tbody></table></div>
+<p>结论可以带走的：<strong>工具定义的每一行都只服务于一个读者；混读者就会漏水，而漏水通常表现为“模型行为异常”。</strong></p>
+<h2 id="72-一套-schema两种角色">7.2 一套 schema，两种角色<a class="anchor" href="#72-一套-schema两种角色" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>插件作者用同一套 <code>ValueSchemaSpec</code> 词汇描述参数和输出：<code>string</code>、<code>number</code>、<code>integer</code>、<code>boolean</code>、<code>null</code>、<code>array</code>、<code>object</code>、仅作者侧可用的 <code>json</code>，以及要求恰好命中一个分支的 <code>oneOf</code>。参数 schema 是一个隐式的开放对象根，必填性由逐属性的 <code>required: true</code> 标注；显式对象节点必须声明 <code>additionalProperties: true | false</code>，不允许含糊。这套 DSL 最终被编译成受支持的原始 JSON Schema 子集（<code>JsonSchemaNode</code>），<code>assertSupportedJsonSchema()</code> 会拒绝不支持的关键字，而不是放进来却不执行。</p>
+<p><code>defineTool({ name, description, parameters, output, execute, … })</code> 把类型推导与运行时校验绑在一起：<code>InferArgs&lt;P&gt;</code> 从参数 schema 推出 <code>execute</code> 的入参类型，<code>InferValue&lt;S&gt;</code> 从输出 schema 推出返回值类型。<code>execute(args, exec)</code> 拿到的 <code>args</code> 已经被校验过，所以工具作者可以直接写业务逻辑，不必手写“这个字段在不在”。schema 表达不了的约束——非空字符串、正数、跨字段一致性——仍要在函数体里自己拒绝，并按约定抛带稳定 code 的 <code>HarnessError</code> 子类。</p>
+<p>对模型来说，schema 的最终形态是请求里的一个 <code>ToolSchema[]</code>。它的生成路径是：注册表 <code>definitions(scope, toolSet)</code> 取当前作用域可见定义 → <code>schemas()</code> 投影白名单字段并深拷贝 <code>parameters</code> → 系统提示词的组装过程把它作为工具声明注入请求（细节见<a href="ch08-context-engineering.html" class="link-internal">第 8 章</a>）。这条路径的顺序很重要：<strong>先做作用域收窄，再做 schema 投影</strong>，否则受限工具会先花掉 schema 的 token 再被隐藏。</p>
+<p><strong>文件</strong>：<code>packages/my-plugin/src/tool.ts</code>（示例插件包，非仓库内文件；用 <code>defineTool</code> 注册一个工具的完整形态，摘自 docs/cookbook/adding-a-tool.zh.md，仅保留最小字段）</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/my-plugin/src/tool.ts">packages/my-plugin/src/tool.ts</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">import</span> { readFile } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;node:fs/promises&#x27;</span>
+<span class="hljs-keyword">import</span> <span class="hljs-keyword">type</span> { <span class="hljs-title class_">Context</span> } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;@deepseek-ai/cordis&#x27;</span>
+<span class="hljs-keyword">import</span> { defineTool } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;@deepseek-ai/dsh-tools&#x27;</span>
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> name = <span class="hljs-string">&#x27;my-tool&#x27;</span>
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> inject = [<span class="hljs-string">&#x27;tools&#x27;</span>]
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">apply</span>(<span class="hljs-params"><span class="hljs-attr">ctx</span>: <span class="hljs-title class_">Context</span></span>) {
+  ctx.<span class="hljs-property">tools</span>.<span class="hljs-title function_">register</span>(<span class="hljs-title function_">defineTool</span>({
+    <span class="hljs-attr">name</span>: <span class="hljs-string">&#x27;read_file&#x27;</span>,
+    <span class="hljs-attr">description</span>: <span class="hljs-string">&#x27;Read a UTF-8 text file from disk.&#x27;</span>,
+    <span class="hljs-attr">parameters</span>: {
+      <span class="hljs-attr">path</span>: { <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;string&#x27;</span>, <span class="hljs-attr">required</span>: <span class="hljs-literal">true</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&#x27;Absolute path&#x27;</span> },
+      <span class="hljs-attr">limit</span>: { <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;number&#x27;</span> },
+    },
+    <span class="hljs-attr">output</span>: {
+      <span class="hljs-attr">schema</span>: { <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;string&#x27;</span> },
+      <span class="hljs-attr">render</span>: <span class="hljs-function">(<span class="hljs-params">_args, value</span>) =&gt;</span> [{ <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;text&#x27;</span>, <span class="hljs-attr">text</span>: value }],
+    },
+    <span class="hljs-keyword">async</span> <span class="hljs-title function_">execute</span>(<span class="hljs-params">args, exec</span>) {
+      <span class="hljs-comment">// args 已被 schema 校验并收窄为 { path: string; limit?: number }</span>
+      <span class="hljs-keyword">return</span> <span class="hljs-title function_">readFile</span>(args.<span class="hljs-property">path</span>, { <span class="hljs-attr">encoding</span>: <span class="hljs-string">&#x27;utf8&#x27;</span>, <span class="hljs-attr">signal</span>: exec.<span class="hljs-property">signal</span> })
+    },
+  }))
+}</code></pre></div>
+<p>整条路径如图 7-1 所示。注册是效果式的：dispose 插件 fiber 即注销该工具。注意这段代码里没有一处“给模型看的文字”是由循环拼的——描述、参数、输出声明都是定义自己带的，循环只负责在组装时把它们投影出去。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">1</span><strong>注册</strong><small>defineTool → ctx.tools.register（效果随 fiber 释放）</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">2</span><strong>收窄</strong><small>definitions(scope, toolSet) 应用遮蔽与限制</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">3</span><strong>投影</strong><small>schemas() 只保留 name / description / parameters</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">4</span><strong>组装</strong><small>systemPrompt.tools 提供方在每次 assemble 求值</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">5</span><strong>进入请求</strong><small>ToolSchema[] 随每次模型请求发送</small></div>
+    </div>
+  </div>
+  <figcaption>图 7-1　工具从注册到进入模型请求的五步路径：每一步都在丢信息，丢到第五步只剩模型真正需要的三样字段（来源：docs/subsystems/tools.zh.md、packages/core/system-prompt/src/index.ts）</figcaption>
+</figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>写法</th>
+<th>模型看到什么</th>
+<th>工程后果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>parameters: { query: { type: &#39;string&#39; } }</code></td>
+<td>只有一个自由字符串</td>
+<td>模型承担解析职责，工具里出现第二套解析器</td>
+</tr>
+<tr>
+<td><code>parameters: { orderId: { type: &#39;string&#39;, required: true } }</code></td>
+<td>一个必填 id</td>
+<td>模型必须提供 id；缺 id 在分发前失败</td>
+</tr>
+<tr>
+<td><code>output.schema: { type: &#39;json&#39; }</code></td>
+<td>不受约束的 JSON</td>
+<td>只能靠渲染器解释，跨消费者共享时退化为字符串</td>
+</tr>
+<tr>
+<td>显式 <code>additionalProperties: false</code></td>
+<td>封闭对象</td>
+<td>模型多塞字段会被校验拦下，错误信息可读</td>
+</tr>
+</tbody></table></div>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">很多“模型不会用工具”的问题，本质是 schema 写成了“人类注释”。模型没有你的领域知识，它只有 <code>description</code> 与 <code>parameters</code>。把校验从函数体前移到 schema，不只是代码整洁问题，而是把一份隐式知识变成模型可见的约束。</span></div><div class="callout-body">
+</div></div>
+<h2 id="73-作用域注册与条件准入">7.3 作用域注册与条件准入<a class="anchor" href="#73-作用域注册与条件准入" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>DSH 的工具注册表是分层的：宿主插件注册到全局层，Agent preset 常驻插件注册到该 preset 的层，Agent 还能在自己作用域里注册。读取时采用“最近作用域优先”：<strong>scoped 注册遮蔽同名全局工具</strong>；同一层内重复注册直接报错。这一套形态在 Skills 注册表里被原样复用（<a href="ch08-context-engineering.html" class="link-internal">第 8 章</a>会看到同样的 host + scope 结构）。</p>
+<p>比遮蔽更常被用到的是减法：<code>ToolRestriction</code>。它是某个作用域对继承工具的实时过滤器，<code>allow</code> 表示只保留列出的全局工具，<code>deny</code> 表示移除列出的全局工具；多个限制取交集。关键细节有两个：</p>
+<ul>
+<li><strong>限制只作用于继承来的工具，不影响本作用域自己的注册。</strong> 所以被委派的子 Agent 可以限制到只剩少数几个工具，却仍然保有自己回报结果所需的那一个。</li>
+<li><strong>仅 deny 的过滤器是开放式的</strong>：没列出的工具照常通过。这让“默认全开、精确关掉危险项”成为可行策略，而不必维护一份永远会过期的白名单。</li>
+</ul>
+<p>第三层机制是<strong>条件准入</strong>（step-owned admission）。注册可以携带 <code>when</code> 条件，每次步骤准备时由 Agent 循环调用一次 <code>ctx.tools.resolve()</code>，条件收到 <code>{ agent, modelSelection, signal }</code>，返回真值表示该工具参与本步骤。返回的 <code>ResolvedToolSet</code> 会同时约束：本步骤的工具声明、执行器分区、以及批次里的每一次调用——包括 PTC 程序发起的子调用。批次结束后循环释放该集合。</p>
+<p>三个边界值得记住。第一，条件返回假只是“本步骤不可见”，此时模型若仍发出该工具的调用，结果是 <code>UNKNOWN_TOOL</code>，而不是一个含混的失败。第二，条件抛异常会以 <code>TOOL_ACTIVATION_FAILED</code> 中止步骤准备——它不会被当成“正常不可用”而悄悄降级。第三，条件不得改变注册或启动工具工作，它是纯判定。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer">
+        <span class="arch-label">全局层</span>
+        <div class="arch-items"><span>read</span><span>write</span><span>bash</span><span>web_fetch</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">Preset 层</span>
+        <div class="arch-items"><span>office</span><span>schedule</span><span>subagent</span></div>
+      </div>
+      <div class="arch-layer arch-hl">
+        <span class="arch-label">Agent 作用域</span>
+        <div class="arch-items"><span>本 Agent 私有工具</span><span>ToolRestriction（allow / deny）</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">步骤准入</span>
+        <div class="arch-items"><span>ResolvedToolSet</span><span>when 条件判定结果</span></div>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 7-2　工具可见性是四层叠加的结果：遮蔽、限制、私有注册与步骤准入，任何一层都不能被后面的层扩大（来源：docs/subsystems/tools.zh.md）</figcaption>
+</figure>
+<p>四层叠加后的可见性如图 7-2 所示。结论：<strong>准入的所有权属于“步骤”，不属于进程。</strong> 同一进程里两个 Agent 在同一时刻可以看见完全不同的工具集，而这不需要任何全局开关。</p>
+<h2 id="74-一次工具调用的完整旅程">7.4 一次工具调用的完整旅程<a class="anchor" href="#74-一次工具调用的完整旅程" aria-label="本节锚点" title="锚点">#</a></h2>
+<blockquote>
+<p>来源：docs/tool-execution-pipeline.zh.md（DeepSeek Harness 官方机制文档）</p>
+</blockquote>
+<p>这一节是本章的主干。十二站的顺序与岔路如图 7-3 所示；想按步查看每一站，可以点开图 7-4 的交互演示。把一次调用拆成十二站，每一站都对应源码里的一个具体动作。读者不必记住所有函数名，只要记住“每站能做什么、不能做什么”。</p>
+<p><strong>第一站：模型提议，先记日志。</strong> 助手消息里出现工具调用块后，执行器接手整批原始调用（<code>ToolBatchInput</code>：调用列表、取消信号、可选 Agent、步骤准入集合、可选日志步骤）。在执行任何策略之前，第一件被记录的事是 <code>tool/call</code> 会话事件，载荷包含 <code>turn</code>、<code>step</code>、<code>callId</code>、<code>name</code>、<code>arguments</code>。这个顺序是 DSH 的硬约定：<strong>模型可见即已记录，已记录才可回放</strong>（事件日志与投影的细节见<a href="ch06-session-loop.html" class="link-internal">第 6 章</a>）。同时 UI 拿到 <code>presentCall(args)</code> 生成的待执行卡片。</p>
+<p><strong>第二站：参数快照与身份。</strong> 流水线把模型给的 <code>arguments</code> 解析后物化成无损 JSON、深冻结，并分配一个不透明的 <code>token</code> 作为调用身份。此后的策略层拿不到可变的参数——这不是洁癖，而是因为参数已经写进日志、已经呈现给用户，任何改写都会让“审计里的调用”和“真正执行的调用”变成两个东西。参数无法无损序列化时，直接产生错误结果。</p>
+<p><strong>第三站：pre-execute 瀑布。</strong> 这是第一个策略层，钩子返回 <code>PreToolDecision</code>：<code>allow</code>、<code>deny</code>（可带用户可见原因与结构化错误身份 <code>info</code>）、<code>cancel</code>，或 <code>ask</code>。监听器收到 <code>(exec, next)</code>，调用 <code>next()</code> 表示委托给下一个监听器，直接返回决策则短路。这里最容易被忽略的是它的定位：pre-execute 是<strong>可扩展、可重排</strong>的策略层，不是最终裁决。</p>
+<p><strong>第四站：ask 分支的审批。</strong> 如果 pre-execute 返回 <code>ask</code>，流水线通过 <code>ctx.approval</code> 发起一次一次性审批。注意顺序——审批发生在单调守卫之前（源码 <code>pipeline.ts</code> 的 <code>prepare()</code> 里，先拿到 waterfall 决策，<code>ask</code> 时调用审批服务，最后才 <code>checkGuards</code>）。很多二手资料把守卫写在审批前面，那是不准确的：守卫是<strong>最后一道预分发策略</strong>，只有审批已放行或本就不需要审批的调用才会走到它。</p>
+<p><strong>第五站：单调守卫。</strong> <code>ToolGuard</code> 的返回类型里<strong>没有 allow</strong>：返回 <code>undefined</code> 表示弃权（维持前序决策），返回拒绝原因或 <code>ToolGuardDenial</code> 表示拒绝。这个不对称设计是整个安全模型的地基——因为守卫只能收窄权限，所以监听器的注册顺序无法把一次拒绝翻回允许。当不变式必须永远成立时（比如“这个 Agent 不许写工作区之外的文件”），应该用 <code>ctx.tools.guard()</code> 而不是 pre-execute：后者可被后续监听器重排，前者不能被撤销。</p>
+<p><strong>第六站：execute 瀑布。</strong> 这是分发前后的包裹层，用于超时、重试、指标。它拿到的 <code>ToolDispatchExecution</code> 允许替换 <code>exec.signal</code>，但不能移除；注册表在调用工具体之前会把调用方的原始信号重新融合回去。换句话说：包裹层可以施加更紧的截止时间，但不能切断取消。<code>timeoutMs</code> 字段产生的 <code>TOOL_TIMEOUT</code> 就是这样一个包裹层（<code>@deepseek-ai/dsh-tool-call-timeout-policy</code>），而不是工具体内部的一次 <code>setTimeout</code>。</p>
+<p><strong>第七站：工具体。</strong> <code>execute(args, exec)</code> 只返回规范 JSON 值。它可以调用 <code>exec.deferContext()</code> 把一条上下文推迟到本次结果之后注入（组合工具用它转运子调用上下文），也可以调用 <code>exec.concludeTurn()</code> 把成功结果标记为“本回合到此为止”。它必须观测 <code>exec.signal</code>；注册表不能硬杀同进程代码，只能等它自己停稳。</p>
+<p><strong>第八站：文件写意图。</strong> 对会修改文件的工具来说，触碰文件系统之前还有一道 <code>fs/write-intent</code> 或 <code>fs/edit-intent</code> 瀑布。它不在通用流水线里，而在文件工具的实现内部——决定“是否允许这次写”以及“先读出当前版本”。先读后编辑（compare-and-swap）就是靠这一站落地：工具把读到的版本作为写入前提，版本不一致就失败而不是覆盖。</p>
+<p><strong>第九站：projectContent。</strong> 结果归一化之后、后置策略之前，定义自带的 <code>projectContent(exec, result)</code> 可以安装“执行准备好的内容”。它的定位是展示准备，不是策略：策略层的替换仍然覆盖它；而绕过 post-execute 的流水线失败也不会跑它。</p>
+<p><strong>第十站：post-execute 瀑布。</strong> 这里只有三类决策、四个可组合动作：<code>accept</code> 分为替换内容与替换值两种，<code>block</code> 把纠正反馈变成一条 <code>isError</code> 结果；附加上下文（<code>additionalContexts</code>）不是独立决策，而是可与 <code>accept</code> 组合的附加动作。规则很细但值得记：替换内容保留规范值与元数据；替换值会重新校验并重算内容；内容替换是<strong>展示策略而非保密策略</strong>——想隐藏程序化值必须阻止或替换值。异步监听器必须观测 <code>exec.signal</code>，否则取消会卡在这里。</p>
+<p><strong>第十一站：finalizeContent。</strong> 这是最后一道、也是唯一保证会被调用的内容变换：同步、仅内容、必须全能且不抛。它连“绕过 post-execute 的流水线失败”也会执行，因为它的职责是让工具自己的内容限制在最坏路径上依然成立。</p>
+<p><strong>第十二站：结果落地。</strong> 注册表先物化再冻结，然后发出 <code>tools/result</code> 同步通知（观察者只能看，不能改，观察者抛错会被隔离），再把唯一的模型可见结果写成 <code>tool/result</code> 会话事件。批次的 <code>additionalContexts</code> 会按先入先出，在已记录的工具结果之后作为用户消息注入。UI 用 <code>presentResult(args, result)</code> 把待执行卡片换成完成卡片。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 500" role="img" aria-label="工具调用全链路：记录、pre-execute、审批、守卫、execute、工具体、写意图、projectContent、post-execute、finalizeContent、结果与 UI">
+      <defs>
+        <marker id="arr-7-3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g font-size="12" fill="var(--ink)">
+        <rect x="20" y="8" width="250" height="46" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="145" y="27" text-anchor="middle">① tool/call 先落日志</text>
+        <text x="145" y="44" text-anchor="middle" font-size="11" fill="var(--muted)">turn / step / callId / name / arguments</text>
+
+        <rect x="20" y="78" width="250" height="46" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="145" y="97" text-anchor="middle">② tools/pre-execute 瀑布</text>
+        <text x="145" y="114" text-anchor="middle" font-size="11" fill="var(--muted)">allow · deny · cancel · ask</text>
+
+        <rect x="20" y="148" width="250" height="46" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="145" y="167" text-anchor="middle">③ 审批 ctx.approval（仅 ask）</text>
+        <text x="145" y="184" text-anchor="middle" font-size="11" fill="var(--muted)">只有 allowed-once 放行</text>
+
+        <rect x="20" y="218" width="250" height="46" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="145" y="237" text-anchor="middle">④ 单调守卫</text>
+        <text x="145" y="254" text-anchor="middle" font-size="11" fill="var(--muted)">只 deny 或弃权，没有 allow</text>
+
+        <rect x="20" y="288" width="250" height="46" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="145" y="307" text-anchor="middle">⑤ tools/execute 包裹层</text>
+        <text x="145" y="324" text-anchor="middle" font-size="11" fill="var(--muted)">超时 · 重试 · 指标（只换 signal）</text>
+
+        <rect x="20" y="358" width="250" height="46" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="145" y="377" text-anchor="middle">⑥ 工具体 execute(args, exec)</text>
+        <text x="145" y="394" text-anchor="middle" font-size="11" fill="var(--muted)">只返回规范 JSON 值</text>
+
+        <rect x="20" y="428" width="250" height="46" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="145" y="447" text-anchor="middle">⑦ fs/write-intent · edit-intent</text>
+        <text x="145" y="464" text-anchor="middle" font-size="11" fill="var(--muted)">先读后编辑，写前过闸</text>
+
+        <rect x="470" y="8" width="270" height="46" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="605" y="27" text-anchor="middle">⑧ projectContent</text>
+        <text x="605" y="44" text-anchor="middle" font-size="11" fill="var(--muted)">安装执行准备好的内容</text>
+
+        <rect x="470" y="78" width="270" height="46" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="605" y="97" text-anchor="middle">⑨ tools/post-execute 瀑布</text>
+        <text x="605" y="114" text-anchor="middle" font-size="11" fill="var(--muted)">accept（换内容/值/带上下文）· block</text>
+
+        <rect x="470" y="148" width="270" height="46" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="605" y="167" text-anchor="middle">⑩ finalizeContent</text>
+        <text x="605" y="184" text-anchor="middle" font-size="11" fill="var(--muted)">同步 · 仅内容 · 必定执行</text>
+
+        <rect x="470" y="218" width="270" height="46" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="605" y="237" text-anchor="middle">⑪ tools/result → tool/result</text>
+        <text x="605" y="254" text-anchor="middle" font-size="11" fill="var(--muted)">冻结的权威结果 · 唯一模型可见结果</text>
+
+        <rect x="470" y="288" width="270" height="46" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="605" y="307" text-anchor="middle">⑫ UI 卡片 · additionalContexts</text>
+        <text x="605" y="324" text-anchor="middle" font-size="11" fill="var(--muted)">presentResult · 结果之后按序注入</text>
+
+        <path d="M 145 54 L 145 74" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-3)"/>
+        <path d="M 145 124 L 145 144" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-3)"/>
+        <path d="M 145 194 L 145 214" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-3)"/>
+        <path d="M 145 264 L 145 284" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-3)"/>
+        <path d="M 145 334 L 145 354" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-3)"/>
+        <path d="M 145 404 L 145 424" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-3)"/>
+        <path d="M 270 451 L 380 451 L 380 31 L 466 31" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-3)"/>
+        <path d="M 605 54 L 605 74" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-3)"/>
+        <path d="M 605 124 L 605 144" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-3)"/>
+        <path d="M 605 194 L 605 214" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-3)"/>
+        <path d="M 605 264 L 605 284" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-3)"/>
+        <path d="M 605 334 L 605 364" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-3)"/>
+        <path d="M 270 101 L 350 101 L 350 20 L 466 20" stroke="var(--danger)" stroke-dasharray="4 4" fill="none" marker-end="url(#arr-7-3)"/>
+        <text x="20" y="492" font-size="11" fill="var(--danger)">红色虚线：拒绝 → post-result：跳过 ⑤⑥⑦，仍经 ⑧⑨ 到 ⑩ 产生 isError 结果（轮次不中断）</text>
+      </g>
+    </svg>
+  </div>
+  <figcaption>图 7-3　一次工具调用的十二站：三处策略瀑布把“允许/拒绝/询问”与“执行”分开，拒绝产生的是结果而不是异常（来源：docs/tool-execution-pipeline.zh.md、packages/core/tools/src/pipeline.ts）</figcaption>
+</figure>
+<p>把十二站放在一起看，会发现一个结构性事实：前三站（记录、快照、策略）和后三站（投影、后置、定稿）都是<strong>纯策略</strong>，只有第六到第八站真正接触外部世界。于是“给系统加一条合规规则”就不需要改循环，只需要在策略层挂一个监听器。这也是本章开头那个问题的答案：<strong>安全策略之所以能不改循环插进来，是因为流水线把“决策”和“执行”拆成了两段，并把拒绝表达成结果。</strong></p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="demo" id="demo-tool-journey">
+  <div class="demo-bar"><strong>交互演示：一行 tool_call 走过的关卡</strong><span class="demo-hint">点击“下一关”逐站查看“这一关能做什么 / 不能做什么”</span></div>
+  <div class="demo-stage">
+    <div class="demo-line" data-step="1">① 记录：tool/call 先进日志，UI 同时出待执行卡片；此后参数不可改写。</div>
+    <div class="demo-line" data-step="2">② 快照：参数物化为无损 JSON 并深冻结，调用身份 token 分配完成。</div>
+    <div class="demo-line" data-step="3">③ pre-execute：钩子只能 allow / deny / cancel / ask，不能改参数。</div>
+    <div class="demo-line" data-step="4">④ 审批：只有 allowed-once 放行；rejected / cancelled / unavailable 一律拒绝。</div>
+    <div class="demo-line" data-step="5">⑤ 守卫：只能拒绝或弃权，没有 allow 分支，注册顺序无法翻转拒绝。</div>
+    <div class="demo-line" data-step="6">⑥ execute 包裹：可以替换 exec.signal 施加截止时间，但不能移除取消。</div>
+    <div class="demo-line" data-step="7">⑦ 工具体：只返回规范 JSON 值；观测 signal，并让自有工作停稳。</div>
+    <div class="demo-line" data-step="8">⑧ 写意图：fs/write-intent 在触碰文件前决定是否允许，并先读当前版本。</div>
+    <div class="demo-line" data-step="9">⑨ projectContent + post-execute：装内容 / 接受、替换、阻止、附加上下文。</div>
+    <div class="demo-line" data-step="10">⑩ finalizeContent：同步、仅内容、不抛；连流水线失败路径也会执行。</div>
+    <div class="demo-line" data-step="11">⑪ tools/result → tool/result → UI：冻结的权威结果，观察者只能看不能改。</div>
+  </div>
+  <div class="demo-controls">
+    <button type="button" data-act="next">下一关</button>
+    <button type="button" data-act="reset">重置</button>
+  </div>
+</div>
+<script>
+(function () {
+  var root = document.getElementById('demo-tool-journey');
+  if (!root) return;
+  var lines = root.querySelectorAll('[data-step]');
+  var i = 0;
+  function render() {
+    for (var k = 0; k < lines.length; k++) {
+      lines[k].classList.toggle('is-on', k < i);
+    }
+  }
+  root.querySelector('[data-act="next"]').addEventListener('click', function () {
+    i = (i + 1) % (lines.length + 1); render();
+  });
+  root.querySelector('[data-act="reset"]').addEventListener('click', function () { i = 0; render(); });
+  render();
+})();
+</script>
+  </div>
+  <figcaption>图 7-4　交互式流水线：每一站只允许特定的决策集合，越靠后的站越接近不可撤销的真实世界（来源：docs/tool-execution-pipeline.zh.md）</figcaption>
+</figure>
+<p><strong>先预测再点图：</strong> 仅读取一份合成班级名册。给编辑看全表、只显示人数、禁止读取，三种结果各能证明什么？选一条路径，再说出如何核对工具是否真的运行过。</p>
+<div id="mechanism-ch07" data-mechanism="ch07">按原样给编辑：工具运行，程序调用方拿规范值，模型看到渲染内容。只显示人数：后置策略只替换 content，模型只读人数，程序调用方仍可拿到原规范值。读取前拒绝：工具体未运行，模型仍收到 isError 结果；有结果卡不等于读过名册。示意依据：本机 DSH 0.2.2-rc.5，dsh-tools README 与 src/pipeline.ts 的 prepare、postExecute。</div>
+<h2 id="75-审批把不确定性收敛成四种子结果">7.5 审批：把不确定性收敛成四种子结果<a class="anchor" href="#75-审批把不确定性收敛成四种子结果" aria-label="本节锚点" title="锚点">#</a></h2>
+<blockquote>
+<p>来源：docs/subsystems/approval.zh.md（审批 seam 的完整结果词汇与策略语义）</p>
+</blockquote>
+<p>审批（approval）是流水线上唯一会引入人类延迟的一站，因此它最需要被设计成“闭合”的；决策树如图 7-5 所示。DSH 的审批 seam 只有一个问题：<strong>这个具体操作是否继续？</strong> 它用一个请求、一个闭集合的结果回答，并把每次询问与裁决作为一对只写日志的审计事件（<code>approval/asked</code> 与 <code>approval/decided</code>）记录下来。</p>
+<p>结果集合是闭合的四种：<code>allowed-once</code>、<code>rejected</code>、<code>cancelled</code>、<code>unavailable</code>。调用方对后三种一律按拒绝处理。这条失败即关闭（fail closed）的规则在实现里被反复加固：没有应答者、应答者不负责该请求、应答者抛异常、应答者返回了词表外的值，全部归一化为 <code>unavailable</code>；请求信号中止则当场 <code>cancelled</code>，之后到达的迟答复会被丢弃。更要紧的是一句约定：<strong>只有 <code>allowed-once</code> 是授权，而且它只授权被询问的那一次操作</strong>——不存在“以后都行”的隐含语义。</p>
+<p>审批之前还有一层策略，它决定这次询问会不会发生。<code>ApprovalPolicy</code> 有两个值：<code>ask</code> 把请求交给组合的应答者链（链上无人应答即 <code>unavailable</code>）；<code>never</code> 不问任何人，确定性地返回 <code>rejected</code>。<code>never</code> 在服务内部、waterfall 分发之前强制执行，所以即使是后来以更高优先级注册的应答者也无法绕过它——这是无人值守场景（CI、批处理、夜间任务）的正确默认。审批请求本身还要求发起会话处在一个尚未结束的轮次内：审计对必须被日志的提交与回放边界包住，空闲时发起询问会在写入任何内容之前被拒绝。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 330" role="img" aria-label="审批决策树：pre-execute 的四类决策、会话策略、审批结果与守卫">
+      <defs>
+        <marker id="arr-7-5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g font-size="12" fill="var(--ink)">
+        <rect x="280" y="8" width="200" height="40" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="380" y="33" text-anchor="middle">pre-execute 返回的决策</text>
+
+        <rect x="20" y="76" width="150" height="36" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="95" y="99" text-anchor="middle">allow</text>
+        <rect x="190" y="76" width="150" height="36" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="265" y="99" text-anchor="middle">deny</text>
+        <rect x="360" y="76" width="150" height="36" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="435" y="99" text-anchor="middle">cancel</text>
+        <rect x="530" y="76" width="200" height="36" rx="8" fill="var(--paper-2)" stroke="var(--accent-2)"/>
+        <text x="630" y="99" text-anchor="middle">ask</text>
+
+        <rect x="20" y="144" width="150" height="36" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="95" y="167" text-anchor="middle">单调守卫</text>
+        <rect x="20" y="212" width="150" height="36" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="95" y="235" text-anchor="middle">分发执行</text>
+
+        <rect x="530" y="144" width="200" height="36" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="630" y="167" text-anchor="middle">会话策略 ask / never</text>
+        <rect x="530" y="212" width="200" height="36" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="630" y="235" text-anchor="middle">ctx.approval 应答者链</text>
+
+        <rect x="360" y="280" width="370" height="42" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="545" y="298" text-anchor="middle">allowed-once → 守卫；其余三种 → 拒绝</text>
+        <text x="545" y="314" text-anchor="middle" font-size="11" fill="var(--muted)">rejected · cancelled · unavailable 一律 fail closed</text>
+
+        <rect x="20" y="280" width="300" height="42" rx="8" fill="var(--paper-2)" stroke="var(--danger)"/>
+        <text x="170" y="298" text-anchor="middle">拒绝结果：isError + ApprovalError</text>
+        <text x="170" y="314" text-anchor="middle" font-size="11" fill="var(--muted)">模型看到原因；审计看到裁决</text>
+
+        <path d="M 380 48 L 380 62 L 95 62 L 95 72" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-5)"/>
+        <path d="M 380 48 L 380 62 L 265 62 L 265 72" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-5)"/>
+        <path d="M 380 48 L 380 62 L 435 62 L 435 72" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-5)"/>
+        <path d="M 380 48 L 380 62 L 630 62 L 630 72" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-5)"/>
+        <path d="M 95 112 L 95 140" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-5)"/>
+        <path d="M 95 180 L 95 208" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-5)"/>
+        <path d="M 630 112 L 630 140" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-5)"/>
+        <path d="M 630 180 L 630 208" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-5)"/>
+        <path d="M 630 248 L 630 276" stroke="var(--muted)" fill="none" marker-end="url(#arr-7-5)"/>
+        <path d="M 265 112 L 265 250 L 172 250 L 172 276" stroke="var(--danger)" stroke-dasharray="4 4" fill="none" marker-end="url(#arr-7-5)"/>
+        <path d="M 435 112 L 435 250 L 220 250 L 220 276" stroke="var(--danger)" stroke-dasharray="4 4" fill="none" marker-end="url(#arr-7-5)"/>
+      </g>
+    </svg>
+  </div>
+  <figcaption>图 7-5　审批决策树：ask 只有在会话策略为 ask、应答者存在且返回 allowed-once 时才通向守卫，其余全部收敛为一条 isError 结果（来源：docs/subsystems/approval.zh.md、packages/core/tools/src/pipeline.ts）</figcaption>
+</figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>产生的结果</th>
+<th>模型看到什么</th>
+<th>轮次是否继续</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>allow</code> → 守卫无拒绝</td>
+<td>正常成功/失败结果</td>
+<td>结果内容</td>
+<td>继续</td>
+</tr>
+<tr>
+<td><code>deny</code></td>
+<td><code>isError</code>，可带结构化 <code>info</code></td>
+<td>拒绝原因</td>
+<td>继续（下一步可换策略）</td>
+</tr>
+<tr>
+<td><code>cancel</code></td>
+<td>规范化取消结果</td>
+<td>取消原因</td>
+<td>继续</td>
+</tr>
+<tr>
+<td><code>ask</code> → 非 <code>allowed-once</code></td>
+<td><code>isError</code> + <code>ApprovalError</code></td>
+<td>未获批准的原因</td>
+<td>继续</td>
+</tr>
+</tbody></table></div>
+<p><strong>文件</strong>：<code>packages/my-plugin/src/gate.ts</code>（示例插件包，非仓库内文件；一个 pre-execute 门禁与一条单调守卫，API 名取自 docs/cookbook/extension-cookbook.zh.md 与 packages/core/tools/src/events.ts）</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/my-plugin/src/gate.ts">packages/my-plugin/src/gate.ts</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">import</span> <span class="hljs-keyword">type</span> { <span class="hljs-title class_">Context</span> } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;@deepseek-ai/cordis&#x27;</span>
+<span class="hljs-keyword">import</span> <span class="hljs-keyword">type</span> { <span class="hljs-title class_">PreToolDecision</span>, <span class="hljs-title class_">ToolExecution</span> } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;@deepseek-ai/dsh-tools&#x27;</span>
+
+<span class="hljs-keyword">declare</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">isAllowed</span>(<span class="hljs-params"><span class="hljs-attr">exec</span>: <span class="hljs-title class_">ToolExecution</span></span>): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-built_in">boolean</span>&gt;
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> name = <span class="hljs-string">&#x27;permission-gate&#x27;</span>
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">apply</span>(<span class="hljs-params"><span class="hljs-attr">ctx</span>: <span class="hljs-title class_">Context</span></span>) {
+  <span class="hljs-comment">// 可扩展策略层：返回决策即短路，调用 next() 则交给下一个监听器</span>
+  ctx.<span class="hljs-title function_">on</span>(<span class="hljs-string">&#x27;tools/pre-execute&#x27;</span>, <span class="hljs-title function_">async</span> (exec, next): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-title class_">PreToolDecision</span>&gt; =&gt; {
+    <span class="hljs-keyword">if</span> (exec.<span class="hljs-property">name</span> === <span class="hljs-string">&#x27;billing_query&#x27;</span> &amp;&amp; !(<span class="hljs-keyword">await</span> <span class="hljs-title function_">isAllowed</span>(exec))) {
+      <span class="hljs-keyword">return</span> { <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;deny&#x27;</span>, <span class="hljs-attr">reason</span>: <span class="hljs-string">&#x27;该账号没有查询计费数据的权限。&#x27;</span> }
+    }
+    <span class="hljs-keyword">return</span> <span class="hljs-title function_">next</span>()
+  })
+
+  <span class="hljs-comment">// 单调守卫：只能拒绝或弃权；之后的监听器无法把它翻回允许</span>
+  ctx.<span class="hljs-property">tools</span>.<span class="hljs-title function_">guard</span>(<span class="hljs-function"><span class="hljs-params">exec</span> =&gt;</span> exec.<span class="hljs-property">name</span> === <span class="hljs-string">&#x27;billing_query&#x27;</span> &amp;&amp; exec.<span class="hljs-property">agent</span> === <span class="hljs-literal">undefined</span>
+    ? <span class="hljs-string">&#x27;计费查询必须绑定到具体 Agent。&#x27;</span>
+    : <span class="hljs-literal">undefined</span>)
+}</code></pre></div>
+<p>这两个扩展点常被混用，区别可以用一句话记住：<strong>pre-execute 是政策，守卫是不变式。</strong> 政策可以被重排、被更宽的策略覆盖；不变式不允许被任何顺序翻转。所以“某类操作必须有人批准”适合 pre-execute（不同部署可以收紧或放宽），而“计费数据不能被无主 Agent 读取”适合守卫。</p>
+<p>权限预设、沙箱与纵深防御的系统设计见<a href="ch12-security-sandbox.html" class="link-internal">第 12 章</a>。注意最后一行：<strong>审批不通过不是异常。</strong> 它产生一条失败的工具结果，模型会看到原因并据此换一种做法。这解释了为什么 DSH 的轮次不会因为一次拒绝而中断——拒绝是对话的一部分，而不是运行时故障。</p>
+<h2 id="76-并发调度barrier-与滚动池">7.6 并发调度：barrier 与滚动池<a class="anchor" href="#76-并发调度barrier-与滚动池" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>工具调用天然是一批一批来的：模型在一个助手消息里可能同时发出四个调用。串行执行会让一次简单检索耗时翻倍，全并行又会让写文件的两个调用互相踩踏。DSH 的解法是把“能不能并行”变成一个由工具声明的属性，再由调度器统一决定。</p>
+<p>工具通过 <code>isConcurrencySafe(args)</code> 声明自己是否可以与兄弟调用重叠。判定是严格失败即关闭的：<strong>只有精确返回 <code>true</code> 才算并行</strong>；省略该方法、抛异常、返回非 <code>true</code> 或参数非法，一律视为独占（<code>exclusive</code>）。这条规则把“忘了声明”的默认后果设为安全侧。</p>
+<p>调度器（<code>executeToolBatch</code>）的做法是逐段扫描：</p>
+<ol>
+<li>对第一个待执行调用分类。若是 <code>parallel</code>，把<strong>其后所有未执行调用</strong>作为一个候选组；若是 <code>exclusive</code>，只取它自己。</li>
+<li>在组内维护滚动池：只要在飞调用数小于并发上限（批次可覆盖，否则用执行器配置），就启动下一个；<strong>启动前会重新分类下一个调用</strong>，一旦它变成独占，就停止填充，把剩下的留给调用方形成下一道屏障。</li>
+<li><code>pre-execute</code> 按模型顺序逐个 await（策略评估是串行的），只有分发与工具体允许重叠。</li>
+<li>提交同样按模型顺序：只有连续的、已结算的槽位才能提交，因此结果的顺序永远等于模型发起调用的顺序，即使完成顺序是乱的。</li>
+<li>取消到达时停止启动新调用，等待已启动的调用停稳并提交，再为被跳过的调用合成有序结果。</li>
+</ol>
+<p>一批调用的时间线如图 7-6 所示。第 2 点里有一个容易被忽略的细节：<strong>屏障优先于并行</strong>。如果模型发出的顺序是“并行 A、并行 C、独占 B、并行 D”，A 和 C 可以重叠，B 单独跑，D 等到 B 之后。但如果第一个之后紧跟独占 B，那么 A 虽然声明并行，也只能一个人跑完——因为滚动池只看得到下一个调用。这不是实现缺陷，而是“保持模型顺序语义”的代价：模型按顺序表达意图，执行按顺序解释意图。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 330" role="img" aria-label="并发调度时间线：并行调用重叠、独占调用构成屏障、结果按模型顺序提交">
+      <g font-size="12" fill="var(--ink)">
+        <text x="100" y="20" fill="var(--muted)" font-size="11">行：模型顺序 A、C、B、D（并发上限 2）</text>
+
+        <text x="92" y="62" text-anchor="end">A 并行安全</text>
+        <text x="92" y="112" text-anchor="end">C 并行安全</text>
+        <text x="92" y="162" text-anchor="end">B 独占</text>
+        <text x="92" y="212" text-anchor="end">D 并行安全</text>
+
+        <rect x="100" y="48" width="40" height="20" rx="4" fill="var(--paper-2)" stroke="var(--line)"/>
+        <rect x="140" y="48" width="120" height="20" rx="4" fill="var(--accent)"/>
+        <text x="200" y="63" text-anchor="middle" font-size="11" fill="var(--paper)">body</text>
+        <circle cx="268" cy="58" r="6" fill="var(--accent-2)"/>
+        <text x="280" y="62" font-size="11" fill="var(--muted)">提交 A</text>
+
+        <rect x="140" y="98" width="40" height="20" rx="4" fill="var(--paper-2)" stroke="var(--line)"/>
+        <rect x="180" y="98" width="150" height="20" rx="4" fill="var(--accent)"/>
+        <text x="255" y="113" text-anchor="middle" font-size="11" fill="var(--paper)">body</text>
+        <circle cx="338" cy="108" r="6" fill="var(--accent-2)"/>
+        <text x="350" y="112" font-size="11" fill="var(--muted)">提交 C</text>
+
+        <rect x="340" y="148" width="40" height="20" rx="4" fill="var(--paper-2)" stroke="var(--line)"/>
+        <rect x="380" y="148" width="130" height="20" rx="4" fill="var(--danger)"/>
+        <text x="445" y="163" text-anchor="middle" font-size="11" fill="var(--paper)">body（独占屏障）</text>
+        <circle cx="518" cy="158" r="6" fill="var(--accent-2)"/>
+        <text x="530" y="162" font-size="11" fill="var(--muted)">提交 B</text>
+
+        <rect x="520" y="198" width="40" height="20" rx="4" fill="var(--paper-2)" stroke="var(--line)"/>
+        <rect x="560" y="198" width="110" height="20" rx="4" fill="var(--accent)"/>
+        <text x="615" y="213" text-anchor="middle" font-size="11" fill="var(--paper)">body</text>
+        <circle cx="678" cy="208" r="6" fill="var(--accent-2)"/>
+        <text x="690" y="212" font-size="11" fill="var(--muted)">提交 D</text>
+
+        <line x1="100" y1="244" x2="720" y2="244" stroke="var(--line)"/>
+        <text x="100" y="262" font-size="11" fill="var(--muted)">t=0</text>
+        <text x="700" y="262" font-size="11" fill="var(--muted)">时间 →</text>
+        <text x="100" y="292" font-size="11" fill="var(--muted)">浅色块 = pre-execute（按模型顺序串行）；深色块 = 工具体（可重叠）；圆点 = 按模型顺序提交</text>
+        <text x="100" y="312" font-size="11" fill="var(--muted)">B 是独占调用：它前面的池必须排空，它自己单独构成屏障，之后的 D 才能启动</text>
+      </g>
+    </svg>
+  </div>
+  <figcaption>图 7-6　并发调度时间线：策略串行、执行重叠、提交按模型顺序，独占调用把一批调用切成两段（来源：packages/core/tools/src/batch.ts、docs/subsystems/tools.zh.md）</figcaption>
+</figure>
+<p>这套设计把“并发”从工具的私有实现提升为调度层的属性。对工具作者的直接含义是：声明 <code>isConcurrencySafe</code> 不只是说“我很快”，而是承诺“我不会改动父级拥有的状态，共享状态要么可交换要么失败关闭”。没做好这个承诺就声明并行，结果是竞态出现在最难复现的地方。</p>
+<h2 id="77-ptc-模式程序即传输">7.7 PTC 模式：程序即传输<a class="anchor" href="#77-ptc-模式程序即传输" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>到这里，工具调用的粒度还是“一次模型往返一次调用”。PTC 模式（Programmatic Tool Calling）换了一个粒度：模型写一段程序，程序里循环调用工具。DSH 用一个保留的工具名 <code>run_code</code> 承载这条通道，由 PTC 执行器负责生成 TypeScript 的 SDK 绑定。</p>
+<p>在 PTC 模式下，模型能直接调用的只有 <code>run_code</code>；其余工具全部变成程序里的 <code>tools.&lt;name&gt;(args)</code> 绑定。这个限制是刻意的：<strong>通告面与可调用面必须一致</strong>。如果模型直接发出对某个 SDK 专用工具的调用，执行器会在策略流水线之前就把它判为 <code>UNKNOWN_TOOL</code>——不是“不推荐”，而是不可能。</p>
+<p>每个子调用仍然走完整的流水线：审批、守卫、派发日志、截图、延后上下文、轮次结束，一样不少。区别在身份的携带方式：子调用带一个父执行的不透明 token（<code>parent</code>），子调用 id 使用 <code>&lt;parent&gt;:ptc:&lt;n&gt;</code> 命名，结算时写 <code>tool/ptc-dispatch</code> 事件；只有外层 <code>run_code</code> 产生面向模型的 <code>tool/result</code>。子调用有意省略 <code>additionalContexts</code>，以保持“调用与结果相邻”的读法。</p>
+<p>“把拒绝变成有约束力的驳回”是 PTC 最值得学的一处设计。当子调用被拒绝时，程序里收到的是一个真正的 <code>ToolCallError</code> 异常，它带着 <code>name</code>、<code>toolName</code> 与可读的 <code>message</code>；程序可以 <code>catch</code> 它，但那只是程序语言里的错误处理，<strong>拒绝在流水线和日志里仍然是拒绝</strong>，不会因为程序捕获而变成一次成功调用。同时，调用额度与超时不属于可捕获的错误：额度耗尽（每程序默认 <code>floor(timeoutMs / 60000 × maxSubCallsPerMinute)</code>，两分钟超时、每分钟 1024 次给出 2048 次）会通过运行时取消路径终止整个程序，捕获绑定错误也无法让它继续跑，保留状态会被丢弃，已完成的操作仍然生效。这条“拒绝有约束力、额度不可绕过”的规则，把 PTC 从“批量调用优化”变成了可以放心交给模型的执行模型。</p>
+<p>并发也是分层的：根 <code>run_code</code> 调用是独占调用、串行执行；程序内部的并行安全子调用另有上限（<code>maxParallelSubCalls</code>，默认 10）。两套上限分开，是因为它们回答两个不同的问题：外层是“同一时刻允许几个程序在跑”，内层是“一个程序允许同时压几个下游”。</p>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title">把这条流水线翻译成管理语言，它其实是一张成本与责任表。每新增一个工具，就新增一个审计面、一个供应商接口、一份 schema token 开销；每写一条守卫，就买下一次“不用改主干就能上合规”的期权；每次审批，都要付出真实人天，而审批疲劳会让授权率虚高——所以审批应当只留给“撤不回”的操作。并发上限则是下游系统的承压阈值：把它当成技术参数写在配置里，就等于把供应商的容量上限写进了你的系统。最后，<code>tools/result</code> 的观察者只能看不能改，这条限制保证了“审计用的数据”和“模型看到的数据”不会被某个业务插件悄悄改成两个版本。</span></div><div class="callout-body">
+</div></div>
+<h2 id="78-四类失败模式">7.8 四类失败模式<a class="anchor" href="#78-四类失败模式" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>失败模式一：描述不清导致误选。</strong> 模型能看到的只有 <code>name</code>、<code>description</code>、<code>parameters</code>。如果描述写成“查询订单”，而系统里同时有“查订单列表”“查订单详情”“查订单物流”三个工具，模型只能靠猜。防线不是加一句“请选择正确的工具”，而是把描述写成“什么情况下用它、什么情况下不用它、返回什么”。DSH 的 PTC 说明文字甚至会给出一段完整的调用示例，因为示例比形容词更能锚定模型的行为。</p>
+<p><strong>失败模式二：schema 过宽。</strong> 引子里的 <code>{ query: string }</code> 是典型形态：schema 没有表达任何约束，于是模型承担了解析职责，工具里出现第二套解析器，两套解析器对同一句话给出不同答案。更隐蔽的一种是隐式开放对象根——参数根是开放对象，模型多塞的字段会被静默忽略，而工具作者以为“它没传”。防线是：能枚举的用 <code>enum</code>，能必填的标 <code>required</code>，显式对象一律声明 <code>additionalProperties</code>，schema 表达不了的用带码的 <code>HarnessError</code> 拒绝。</p>
+<p><strong>失败模式三：后置改写导致模型无法理解。</strong> 这是最难排查的一类，因为工具成功、日志正常、UI 也正常，只有模型“看不懂”。根因是把展示策略当成了数据策略：<code>tools/post-execute</code> 替换内容会保留规范值与元数据，模型看到的是被改写后的内容；如果改写抹掉了模型完成任务所必需的信息，它只能重复调用。防线有三条：脱敏要发生在值或来源层，而不是展示内容层；改写后的文本必须仍然能独立回答“这次调用发生了什么”；对改写做回归测试——把“模型是否会重复调用”当成一个可测的指标。</p>
+<p><strong>失败模式四：审批死锁。</strong> 具体形态是：某个工具在 pre-execute 里返回 <code>ask</code>，但部署里没有挂应答者（或 UI 通道断了、批处理没有人类），于是每次调用都等到超时变成 <code>unavailable</code>；更糟的是应答者存在但等待无上限，一轮对话被一个悬挂的审批卡住，而取消信号又没能传进应答者。DSH 用三层机制降低这种风险：<code>never</code> 策略让无人值守场景确定性地拒绝；审批要求开放轮次，空闲询问在写入前就被拒；请求信号中止会把请求当场结算为 <code>cancelled</code>，迟到的答复被丢弃。工程上还应该加一层：审批必须有超时，超时按 <code>unavailable</code> 处理，并把“审批等待时长”当成可观测指标。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">前三类失败会浪费 token，第四类会浪费人。审批死锁最隐蔽的地方在于它<strong>看起来像模型卡住</strong>：日志里只有一条迟迟不结束的 <code>tool/call</code>，没有错误、没有异常。上线前请专门做一次“没有应答者”的演练，并确认取消信号能从 UI 一路传到审批请求。</span></div><div class="callout-body">
+</div></div>
+<p>四类失败模式共享一个结论：<strong>工具系统的故障很少表现为“工具报错”，更多表现为“模型行为变差”。</strong> 这正是为什么需要流水线级的可观测性（<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>），而不是只给单个工具打日志。</p>
+<h2 id="源码考古">源码考古<a class="anchor" href="#源码考古" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>一些二手资料引用的 <code>packages/core/tools/src/definition.ts</code> 在仓库中不存在；真实的类型定义在 <code>packages/core/tools/src/contracts.ts</code>。引用源码以仓库为准：路径先在仓库里 <code>grep</code> 一遍，再写进书里。</p>
+<p><strong>文件</strong>：<code>packages/core/tools/src/contracts.ts</code>（一个已注册工具的类型，节选自第 27–103 行）</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/core/tools/src/contracts.ts（节选，注释有压缩）">packages/core/tools/src/contracts.ts（节选，注释有压缩）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">/** A registered tool: its schema plus the execution function. */</span>
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">ToolDefinition</span> <span class="hljs-keyword">extends</span> <span class="hljs-title class_">ToolSchema</span> {
+  <span class="hljs-comment">/** Mandatory canonical output declaration. */</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">output</span>: <span class="hljs-title class_">ToolOutputDefinition</span>
+  <span class="hljs-comment">/** Run one accepted call and return only its canonical lossless-JSON value. */</span>
+  <span class="hljs-title function_">execute</span>(<span class="hljs-attr">args</span>: <span class="hljs-built_in">unknown</span>, <span class="hljs-attr">exec</span>: <span class="hljs-title class_">ToolRunContext</span>): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-built_in">unknown</span>&gt;
+  <span class="hljs-comment">/** Install execution-prepared content before tools/post-execute policies. */</span>
+  projectContent?(<span class="hljs-attr">exec</span>: <span class="hljs-title class_">Readonly</span>&lt;<span class="hljs-title class_">ToolExecution</span>&gt;, <span class="hljs-attr">result</span>: <span class="hljs-title class_">Readonly</span>&lt;<span class="hljs-title class_">ToolExecutionResult</span>&gt;): <span class="hljs-title class_">ContentBlock</span>[] | <span class="hljs-literal">undefined</span>
+  <span class="hljs-comment">/** Synchronous last-mile transform for model-facing content. */</span>
+  finalizeContent?(<span class="hljs-attr">exec</span>: <span class="hljs-title class_">Readonly</span>&lt;<span class="hljs-title class_">ToolExecution</span>&gt;, <span class="hljs-attr">result</span>: <span class="hljs-title class_">Readonly</span>&lt;<span class="hljs-title class_">ToolExecutionResult</span>&gt;): <span class="hljs-title class_">ContentBlock</span>[] | <span class="hljs-literal">undefined</span>
+  <span class="hljs-comment">/** Cooperative tool-call timeout budget in milliseconds. Never sent to the model. */</span>
+  timeoutMs?: <span class="hljs-built_in">number</span>
+  <span class="hljs-comment">/** Pure synchronous classifier for overlap with sibling tool calls. */</span>
+  isConcurrencySafe?(<span class="hljs-attr">args</span>: <span class="hljs-built_in">unknown</span>): <span class="hljs-built_in">boolean</span>
+  <span class="hljs-comment">/** Optional: how to present the PENDING state of one call in a UI. */</span>
+  presentCall?(<span class="hljs-attr">args</span>: <span class="hljs-built_in">unknown</span>): <span class="hljs-title class_">ToolCallView</span> | <span class="hljs-literal">undefined</span>
+  <span class="hljs-comment">/** Optional: how to present the COMPLETED state. */</span>
+  presentResult?(<span class="hljs-attr">args</span>: <span class="hljs-built_in">unknown</span>, <span class="hljs-attr">result</span>: <span class="hljs-title class_">ToolResult</span>): <span class="hljs-title class_">ToolResultView</span> | <span class="hljs-literal">undefined</span>
+}</code></pre></div>
+<p>这段类型自己就说明了三件事。第一，继承关系 <code>extends ToolSchema</code> 精确划出了模型可见的边界：父接口只有 <code>name</code>/<code>description</code>/<code>parameters</code>/<code>deferLoading</code>，子接口新增的都是宿主字段。第二，<code>output</code> 是必填而 <code>projectContent</code>/<code>finalizeContent</code> 是可选——说明“规范值”是工具的最低义务，“内容投影”是可选增强。第三，每个回调的注释里都在强调<strong>纯度与时机</strong>：<code>presentCall</code> 会被实时流和日志回放调用两次，所以必须无副作用；<code>finalizeContent</code> 会在最坏路径上执行，所以必须全能且不抛。</p>
+<p><strong>文件</strong>：<code>packages/core/tools/src/pipeline.ts</code>（pre-execute、审批与守卫的实际顺序，节选自第 191–234 行）</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/core/tools/src/pipeline.ts（节选）">packages/core/tools/src/pipeline.ts（节选）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">async</span> <span class="hljs-title function_">prepare</span>(<span class="hljs-attr">input</span>: <span class="hljs-title class_">ToolExecutionInput</span>): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-title class_">ScheduledToolPreparation</span>&gt; {
+  <span class="hljs-keyword">const</span> created = <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">createExecution</span>(input)
+  <span class="hljs-keyword">if</span> (created.<span class="hljs-property">kind</span> !== <span class="hljs-string">&#x27;ready&#x27;</span>) <span class="hljs-keyword">return</span> created
+  <span class="hljs-keyword">const</span> exec = created.<span class="hljs-property">exec</span>
+  <span class="hljs-keyword">if</span> (<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">callerCancelled</span>(exec)) <span class="hljs-keyword">return</span> { <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;final-result&#x27;</span>, exec, <span class="hljs-attr">result</span>: <span class="hljs-title function_">toolAbortedBeforeDispatchResult</span>() }
+  <span class="hljs-keyword">try</span> {
+    <span class="hljs-keyword">const</span> carrier = <span class="hljs-title function_">scopeTarget</span>(<span class="hljs-variable language_">this</span>.<span class="hljs-property">tools</span>, exec.<span class="hljs-property">agent</span>)
+    <span class="hljs-keyword">const</span> gate = <span class="hljs-keyword">await</span> <span class="hljs-variable language_">this</span>.<span class="hljs-property">ctx</span>.<span class="hljs-title function_">waterfall</span>(
+      carrier, <span class="hljs-string">&#x27;tools/pre-execute&#x27;</span>, exec,
+      <span class="hljs-function">() =&gt;</span> <span class="hljs-title class_">Promise</span>.<span class="hljs-property">resolve</span>&lt;<span class="hljs-title class_">PreToolDecision</span>&gt;({ <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;allow&#x27;</span> }),
+    )
+    <span class="hljs-keyword">const</span> askResolution = gate.<span class="hljs-property">kind</span> === <span class="hljs-string">&#x27;ask&#x27;</span>
+      ? <span class="hljs-keyword">await</span> <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">serviceAsk</span>(exec, gate)
+      : { <span class="hljs-attr">decision</span>: gate, <span class="hljs-attr">approvalCancelled</span>: <span class="hljs-literal">false</span> }
+    <span class="hljs-keyword">const</span> { decision } = askResolution
+    <span class="hljs-keyword">if</span> (decision.<span class="hljs-property">kind</span> === <span class="hljs-string">&#x27;cancel&#x27;</span>) {
+      <span class="hljs-keyword">return</span> { <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;post-result&#x27;</span>, exec, <span class="hljs-attr">result</span>: <span class="hljs-title function_">toolAbortedBeforeDispatchResult</span>() }
+    }
+    <span class="hljs-keyword">const</span> denial = decision.<span class="hljs-property">kind</span> === <span class="hljs-string">&#x27;allow&#x27;</span> ? <span class="hljs-variable language_">this</span>.<span class="hljs-property">tools</span>.<span class="hljs-title function_">checkGuards</span>(exec) : decision
+    <span class="hljs-keyword">if</span> (denial !== <span class="hljs-literal">undefined</span>) {
+      <span class="hljs-keyword">const</span> { <span class="hljs-attr">reason</span>: denialReason, <span class="hljs-attr">info</span>: denialInfo } = denial
+      <span class="hljs-keyword">return</span> {
+        <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;post-result&#x27;</span>,
+        exec,
+        <span class="hljs-attr">result</span>: <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">materializeFinalResult</span>({
+          <span class="hljs-attr">content</span>: [{ <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;text&#x27;</span>, <span class="hljs-attr">text</span>: <span class="hljs-string">&#x27;Error: &#x27;</span> + denialReason }],
+          <span class="hljs-attr">isError</span>: <span class="hljs-literal">true</span>,
+          <span class="hljs-attr">error</span>: { <span class="hljs-attr">message</span>: denialReason, ...denialInfo === <span class="hljs-literal">undefined</span> ? {} : { <span class="hljs-attr">info</span>: denialInfo } },
+        }),
+      }
+    }
+    <span class="hljs-keyword">return</span> { <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;dispatch&#x27;</span>, exec }
+  } <span class="hljs-keyword">catch</span> (<span class="hljs-attr">error</span>: <span class="hljs-built_in">unknown</span>) {
+    <span class="hljs-keyword">return</span> { <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;final-result&#x27;</span>, exec, <span class="hljs-attr">result</span>: <span class="hljs-title function_">toolErrorResult</span>(error) }
+  }
+}</code></pre></div>
+<p>节选说明：为排版省略了两处 <code>callerCancelled</code> 取消分支（审批取消后、守卫之后各一处）与部分注释，并把源码的模板字符串插值改成字符串拼接（避免与构建脚本的模板语法冲突）；逻辑顺序不变。</p>
+<p>这 30 行把本章的几个关键结论钉死了。第一，<code>pre-execute</code> 是 waterfall，默认决策是 <code>allow</code>，所以“没有钩子”等于“全部允许”——安全默认不在这里，而在注册侧与守卫侧。第二，<code>ask</code> 的分支在 <code>checkGuards</code> <strong>之前</strong>：审批通过之后仍要过守卫，而守卫拒绝时走的是一条 <code>post-result</code>，也就是说它还会经过 <code>projectContent</code> 与 <code>tools/post-execute</code>——审计钩子能看到一次被守卫拒绝的调用。第三，拒绝的结果是 <code>isError</code> 内容而不是抛异常，所以轮次继续、模型能看到原因。第四，只有 <code>dispatch</code> 才会走到工具体；其余分支都在这一站收敛成结果。</p>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>工具定义分三读者：模型看 <code>ToolSchema</code>，宿主读执行与治理字段，界面读展示字段。混读者的字段迟早会泄漏。</li>
+<li><code>output</code> 必填是流水线设计的前提：规范值给程序，渲染结果给模型，展示元数据给回放。</li>
+<li>作用域注册、<code>ToolRestriction</code> 与步骤准入三层叠加，任何一层都不能扩大另一层的权限；准入的所有权属于步骤。</li>
+<li>一次调用要过十二站：记录、快照、pre-execute、审批、守卫、execute、工具体、写意图、projectContent、post-execute、finalizeContent、结果落地。</li>
+<li>审批是闭集合：只有 <code>allowed-once</code> 放行，其余三种都按拒绝处理；不通过产生结果，不产生异常。</li>
+<li>并发是调度层属性：只有精确 <code>true</code> 才并行，独占调用构成屏障，策略串行、执行重叠、提交按模型顺序。</li>
+<li>PTC 把多次往返压成一次程序执行，但每个子调用仍走同一条流水线；拒绝在程序里是有约束力的异常。</li>
+<li>工具故障的主要表现形式不是报错，而是模型行为变差——所以要在流水线层做可观测性。</li>
+</ol>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span><span class="callout-title">如果希望某条规则<strong>永不被后续插件推翻</strong>，那么用 <code>ctx.tools.guard()</code>，不要用 pre-execute。</span></div><div class="callout-body"><p>如果操作<strong>撤不回</strong>（对外发送、删除、付款），那么让它返回 <code>ask</code>，并把审批超时按 <code>unavailable</code> 处理。
+如果工具<strong>会改动父级状态</strong>，那么不要声明 <code>isConcurrencySafe</code>；默认独占是安全侧。
+如果参数<strong>需要模型做领域解析</strong>，那么先改 schema，别在工具里写第二套解析器。
+如果工具结果<strong>必须保密</strong>，那么在 post-execute 里阻止或替换值，不要只替换内容。
+如果排查“模型为什么重复调用”，那么先看后置策略改写了什么，再看模型。</p>
+</div></div>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>★ 为什么 <code>ToolGuard</code> 的返回类型里没有“allow”？如果没有这个限制，会出现什么具体的攻击或误配置场景？</li>
+<li>★★ 一个批次里有 A（并行安全）、B（独占）、C（并行安全）三个调用，模型的发出顺序是 A、B、C。请画出调度时间线，并解释“屏障优先于并行”带来了什么代价、换来了什么保证。</li>
+<li>★★★ 设计一个“写文件前必须确认目标路径在工作区之内”的策略。它应该用 pre-execute、<code>ctx.tools.guard()</code> 还是沙箱层实现？三者分别能拦住什么、拦不住什么？</li>
+<li>★ 动手题：写一个结构化查询工具（参数 <code>input</code>、<code>expr</code>），要求 schema 把表达式限制在明确子集内、输出声明为对象，并写一个 <code>finalizeContent</code> 让超长结果被截断后仍带一句“已截断”提示。再用一个 pre-execute 钩子统计每个工具名的调用次数。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><code>docs/tool-execution-pipeline.zh.md</code>：官方对十二条流水线的权威描述，尤其值得读它对“三个瀑布可以转换调用”与“拒绝变成有约束力驳回”的措辞。</li>
+<li><code>docs/subsystems/tools.zh.md</code>：<code>ToolDefinition</code> 每个字段的完整契约，以及原始 JSON Schema 子集的边界。</li>
+<li><code>packages/core/tools/src/contracts.ts</code>：本章源码考古的出处；建议对照 <code>pipeline.ts</code> 与 <code>batch.ts</code> 各读一遍，流水线与调度是分开实现的。</li>
+<li><code>packages/core/tools/README.zh.md</code>：扩展点清单（pre/execute/post/result 各自适合什么），选错扩展点是本章失败模式的主要来源。</li>
+<li><code>docs/cookbook/adding-a-tool.zh.md</code>：注册工具与 UI 卡片的最小可用写法，照抄即可跑通。</li>
+<li><code>docs/cookbook/extension-cookbook.zh.md</code>：权限门禁、UI 插件、协议驱动的完整示例，本章 pre-execute 示例的原型。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch06-session-loop.html"><span class="pager-label">上一章</span><span class="pager-title">会话与循环</span></a>
+<a class="pager-slot pager-next" href="ch08-context-engineering.html"><span class="pager-label">下一章</span><span class="pager-title">上下文工程</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子一个真实的问题">引子：一个真实的问题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#71-工具是一份契约不是一个函数">7.1 工具是一份契约，不是一个函数</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#72-一套-schema两种角色">7.2 一套 schema，两种角色</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#73-作用域注册与条件准入">7.3 作用域注册与条件准入</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#74-一次工具调用的完整旅程">7.4 一次工具调用的完整旅程</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#75-审批把不确定性收敛成四种子结果">7.5 审批：把不确定性收敛成四种子结果</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#76-并发调度barrier-与滚动池">7.6 并发调度：barrier 与滚动池</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#77-ptc-模式程序即传输">7.7 PTC 模式：程序即传输</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#78-四类失败模式">7.8 四类失败模式</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#源码考古">源码考古</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+<script src="assets/js/mechanisms-a.js" defer></script><script src="assets/js/mechanisms-b.js" defer></script><script src="assets/js/mechanism-view.js" defer></script>
+</body>
+</html>

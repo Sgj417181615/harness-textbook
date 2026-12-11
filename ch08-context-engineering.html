@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 8 章 上下文工程 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 8 章 上下文工程 一次长会话跑到第 60 步时，模型突然违反了一条它一开始就知道的约束——“不要改数据库 schema”。你翻日志，发现那条约束确实写过，也确实发过；但它躺在三十万 token 之前的一条用户消息里，而中间只隔了一次压缩。上下文工程要解决的正是这类问题：模型每一步能看到的那段文本，既不是“全部历史”，也不是“当前一句话”，而是被一套装配与裁剪机制拼出来的临时产物。本章回答两个问题：这段上下文是怎么拼出来的？塞不下时，Harness 按什么顺序、牺牲什么、保住什么？ 本章学习目标 能画出系统提示词从“多个贡献者”到“模型请求的一串文本”的装配流水线，并说明 waterfall 与 complete 段的作用边界。 能区分系统提示词、动态运行时上下文与对话历史这三类输入，并解释它们为什么不能混成一段。 能用“固定开销 + 保留尾部 + 可压缩历史”的预算模型估算一次请求的成本，并算出压缩阈值。 能描述压缩的四步：压力检测、工具结果剪枝、摘要、surface replacement，并说明每一步失败时的行为。 能解释 Skills 的渐进披露为什么是“常驻目录 + 按需正文”，以及技能目录为什么会变成一种常驻税。 能按“静态层 → 半静态层 → 动态层 → 易变尾部”排布一次请求的上下文，并说明每一层放错会导致什么缓存后果（成本影响见第 19 章 19.4）。 引子：一个真实的问题 某数据团队的 Agent 负责“按需求改报表 SQL”。任务开始时，用户明确说了一句：“这次只加指标，不要动 schema。”Agent 照做了，前二十步都很稳。第 41 步，上下文压力越过阈值，压缩引擎把第 1 到第 28 步的消息收敛成一段摘要；摘要由另一个模型调用生成，它忠实地概括了“用户要加三个指标”，却把“不要动 schema”归到了“约束”一栏的一句话里。第 57 步">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+<link rel="stylesheet" href="assets/css/mechanism.css">
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第二篇　机制：解剖 DeepSeek Harness</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item is-current"><a href="ch08-context-engineering.html" aria-current="page"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 8 章</span>
+<span class="doc-part">第二篇　机制：解剖 DeepSeek Harness</span>
+<span class="doc-reading">约 40 分钟 · 16,820 字</span></div>
+<div class="doc-body">
+<h1 id="第-8-章-上下文工程">第 8 章　上下文工程<a class="anchor" href="#第-8-章-上下文工程" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>一次长会话跑到第 60 步时，模型突然违反了一条它一开始就知道的约束——“不要改数据库 schema”。你翻日志，发现那条约束确实写过，也确实发过；但它躺在三十万 token 之前的一条用户消息里，而中间只隔了一次压缩。上下文工程要解决的正是这类问题：模型每一步能看到的那段文本，既不是“全部历史”，也不是“当前一句话”，而是被一套装配与裁剪机制拼出来的临时产物。本章回答两个问题：这段上下文是怎么拼出来的？塞不下时，Harness 按什么顺序、牺牲什么、保住什么？</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能画出系统提示词从“多个贡献者”到“模型请求的一串文本”的装配流水线，并说明 waterfall 与 complete 段的作用边界。</li>
+<li>能区分系统提示词、动态运行时上下文与对话历史这三类输入，并解释它们为什么不能混成一段。</li>
+<li>能用“固定开销 + 保留尾部 + 可压缩历史”的预算模型估算一次请求的成本，并算出压缩阈值。</li>
+<li>能描述压缩的四步：压力检测、工具结果剪枝、摘要、surface replacement，并说明每一步失败时的行为。</li>
+<li>能解释 Skills 的渐进披露为什么是“常驻目录 + 按需正文”，以及技能目录为什么会变成一种常驻税。</li>
+<li>能按“静态层 → 半静态层 → 动态层 → 易变尾部”排布一次请求的上下文，并说明每一层放错会导致什么缓存后果（成本影响见第 19 章 19.4）。</li>
+</ul>
+<h2 id="引子一个真实的问题">引子：一个真实的问题<a class="anchor" href="#引子一个真实的问题" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>某数据团队的 Agent 负责“按需求改报表 SQL”。任务开始时，用户明确说了一句：“这次只加指标，不要动 schema。”Agent 照做了，前二十步都很稳。第 41 步，上下文压力越过阈值，压缩引擎把第 1 到第 28 步的消息收敛成一段摘要；摘要由另一个模型调用生成，它忠实地概括了“用户要加三个指标”，却把“不要动 schema”归到了“约束”一栏的一句话里。第 57 步，Agent 为了让指标算得更快，给一张表加了物化视图——严格说不是 schema 变更，但用户认为这就是违约。</p>
+<p>复盘时团队发现两个事实。第一，那条约束从一开始就只存在于对话历史里，而不是系统提示词或运行时上下文——于是它天然是“可被压缩”的。第二，压缩并没有“丢失”这条约束，它写在摘要的 Critical Context 一栏里；但摘要是一段叙事，模型读到它时的注意力权重，远低于一条每次请求都在系统头里的硬约束。这不是模型的失误，而是上下文架构的失误：<strong>把不该被压缩的东西放在了会被压缩的位置。</strong></p>
+<p>（这个案例按 DSH 的真实压缩与提示词机制构造，用于说明机制，不是某家公司的复盘记录。）本章把上下文拆成三层输入、一条装配流水线、一套预算与压缩机制，最后落到 Skills——一种“目录常驻、正文按需”的渐进披露机制。读完你应该能判断：某个事实该放在哪一层，以及当窗口不够时，系统会先牺牲谁。</p>
+<h2 id="81-三段输入而不是一段">8.1 三段输入，而不是一段<a class="anchor" href="#81-三段输入而不是一段" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>直觉上，模型请求就是“系统提示词 + 对话历史 + 工具定义”。DSH 把它拆得更细，因为这三类东西的<strong>生命周期与可见性</strong>完全不同。</p>
+<p><strong>第一段：系统提示词（system prompt）。</strong> 它由多个注册的提示词段（<code>PromptSection</code>）拼装而成，每段有稳定的名字、数值顺序和文本（静态或按组装上下文求值）。关键设计是：系统提示词不作为请求的独立字段发送，而是作为一条 <code>system/message</code> 的 surface 节点写进会话历史。首次组装把它作为 surface 第 0 号节点追加；之后只有渲染文本变化时才原地替换，或在特定模式下追加增量。压缩之后的下一次请求会重建这个头节点。这样做的直接后果是：<strong>系统提示词也是“模型可见即已记录”的一部分</strong>，可以回放、可以审计。</p>
+<p><strong>第二段：动态运行时上下文（runtime context）。</strong> 工作目录、沙箱策略、审批策略、子代理委派规则这类事实，变化频率高于系统提示词，又不适合塞进提示词正文。DSH 把它们渲染成一份带来源的 <code>user</code> 角色快照，以 <code>&lt;system-reminder&gt;</code> 包裹写入历史；首份快照介绍当前会话，后续快照明确声明“本快照覆盖此前的运行时上下文快照”。它们不参与提示词段落排序，也不受 <code>complete</code> 段的影响。</p>
+<p><strong>第三段：对话历史。</strong> 用户消息、助手消息、工具结果，按 surface 顺序投影成消息列表（投影机制见<a href="ch06-session-loop.html" class="link-internal">第 6 章</a>）。这是唯一会被压缩的部分。</p>
+<p>为什么必须分开？因为它们回答不同的问题：系统提示词回答“你是谁、守什么规则”；运行时上下文回答“现在在哪、允许做什么”；对话历史回答“刚刚发生了什么”。把三者混成一段，会出现两个具体故障：约束随历史一起被摘要掉（本章引子），以及运行时事实的变化触发整个系统提示词重写、把 KV 缓存全部打穿。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>输入</th>
+<th>谁贡献</th>
+<th>存在哪</th>
+<th>变化频率</th>
+<th>会被压缩吗</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>系统提示词</td>
+<td>提示词段提供方（section）</td>
+<td><code>system/message</code> surface 节点</td>
+<td>低（注册表或配置变化时）</td>
+<td>否，压缩后重建头节点</td>
+</tr>
+<tr>
+<td>运行时上下文</td>
+<td>运行时事实提供方（context）</td>
+<td>带来源的 <code>user/message</code> 快照</td>
+<td>中（策略、目录变化时）</td>
+<td>否，随历史投影但独立成条</td>
+</tr>
+<tr>
+<td>工具声明</td>
+<td>工具 schema 提供方（tools）</td>
+<td>请求的 tools 字段（组装输出）</td>
+<td>低（工具集合变化时）</td>
+<td>否，属于每请求固定开销</td>
+</tr>
+<tr>
+<td>对话历史</td>
+<td>循环与工具</td>
+<td>surface 节点序列</td>
+<td>高</td>
+<td>是，压缩的唯一目标</td>
+</tr>
+</tbody></table></div>
+<p>结论：<strong>上下文的第一个工程决策不是“放什么”，而是“放在哪一层”。</strong> 放错层的代价，往往在几十步之后才显现。</p>
+<h2 id="82-装配流水线贡献排序waterfall渲染">8.2 装配流水线：贡献、排序、waterfall、渲染<a class="anchor" href="#82-装配流水线贡献排序waterfall渲染" aria-label="本节锚点" title="锚点">#</a></h2>
+<blockquote>
+<p>来源：docs/subsystems/system-prompt.zh.md（系统提示词组装的确切跨包类型）</p>
+</blockquote>
+<p>一次组装（assemble）是一条确定性流水线，输入是注册表与组装上下文，输出是这一段提示词的文本、运行时上下文、工具声明和一组“写入指令”。</p>
+<p><strong>第一步：收集贡献者。</strong> 提示词段、运行时上下文、工具 schema、提示词变量四类注册表各自合并“全局层 + 当前作用域链”。同名段以最近作用域为准，同一作用域内最后一个活跃注册优先。工具 schema 提供方返回 <code>ToolProviderResult</code>：<code>schemas</code> 是本次组装对模型可见的集合，<code>knownNames</code> 是限制前的名称全集——后者用来区分“配置里把工具名拼错了”与“这个工具在该作用域被有意隐藏”，这两种错误在运维时的处置完全不同。</p>
+<p><strong>第二步：排序。</strong> 段先按 <code>order</code> 升序，同序再按名字的代码单元顺序。order 不是随手填的数字，而是仓库集中分配的具名位置（<code>getSectionOrder()</code>）。这套编号本身就是一份架构说明：越靠前越基础、越不该被动摇。下面摘录几个真实位置，可以看到“身份 → 部署 persona → 策略 → 工具指引 → 部署 persona 后缀”的层次。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>order</th>
+<th>段名</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>−1000</td>
+<td><code>HARNESS_IDENTITY</code></td>
+<td>第一方固定开场白（可用配置关闭）</td>
+</tr>
+<tr>
+<td>0</td>
+<td><code>DEPLOYMENT_PERSONA_PREFIX</code></td>
+<td>部署 persona 前缀</td>
+</tr>
+<tr>
+<td>500 / 600</td>
+<td><code>PLAN_POLICY</code> / <code>TEAM_POLICY</code></td>
+<td>计划模式与团队协作规则</td>
+</tr>
+<tr>
+<td>800</td>
+<td><code>PTC_ONLY</code></td>
+<td>PTC 模式下“哪些工具可以直接调”的说明</td>
+</tr>
+<tr>
+<td>1000–1500</td>
+<td><code>TOOL_BASH</code> … <code>TOOL_GREP</code></td>
+<td>各工具的写作指引</td>
+</tr>
+<tr>
+<td>3100</td>
+<td><code>MCP_SERVERS</code></td>
+<td>MCP 服务器说明</td>
+</tr>
+<tr>
+<td>5000</td>
+<td><code>TOOLS_SDK</code></td>
+<td>PTC 生成的工具 SDK 说明</td>
+</tr>
+<tr>
+<td>10200</td>
+<td><code>DEPLOYMENT_PERSONA_SUFFIX</code></td>
+<td>部署 persona 后缀</td>
+</tr>
+</tbody></table></div>
+<p><strong>第三步：求值。</strong> 每一段的文本可以是静态字符串，也可以是接收 <code>AssembleContext</code> 的函数。组装上下文里除了作用域和取消信号，还带着这一步骤捕获的模型选择（<code>modelSelection</code>）。这里的“快照”语义很关键：模型选择在步骤准备时确定，该步骤的所有请求尝试（包括重试）都复用它；重试会复用已经完成的组装，<strong>不重新求值段回调</strong>。这既省成本，也保证了“同一步骤内模型看到的东西不变”。</p>
+<p><strong>第四步：waterfall。</strong> 组装结果会经过 <code>system-prompt/assemble</code> 这个 waterfall，监听器可以改写展示内容（例如统一格式、补一条通知）。它有一个明确的边界：<strong>工具声明仍归提供方所有</strong>，waterfall 改不了工具集合；而被注册为 <code>complete: true</code> 的段会在 waterfall 之后被还原为唯一的提示词段——也就是说，声明了完整提示词的部署，不允许任何中间件往里加东西或替换内容。多个生效的 complete 段会让组装直接失败。</p>
+<p><strong>第五步：渲染与写入。</strong> 渲染（<code>renderPrompt</code>）做三件事：对未关闭插值的段解析 <code>{{variable}}</code> 引用、去掉每段首尾空白、丢掉空段并用空行连接。组装同时算出“这次该往历史里写什么”：普通情况下是增量（只写新出现或有变化的段），压缩之后是重建整个头节点。这个“只发变化”的策略是提示词开销能被摊薄的原因。</p>
+<p><strong>第六步：刷新。</strong> 步骤前与路由准备之后，系统会用当前运行时事实刷新已接纳的组装：保留段、工具、变量与已认可的上下文，应用当前的上下文抑制状态，并恢复标记为 <code>required</code> 的缺失条目。变化的事实放在上下文提供方里，段的提供方和 waterfall 不会重跑。整条装配流水线见图 8-1。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">1</span><strong>收集</strong><small>段 / 上下文 / 工具 schema / 变量，按作用域合并</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">2</span><strong>排序</strong><small>order 升序，同序按名字代码单元</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">3</span><strong>求值</strong><small>用本步骤的模型选择快照求段文本</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">4</span><strong>waterfall</strong><small>展示层可改写；complete 段随后还原</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">5</span><strong>渲染</strong><small>插值、去空白、丢空段、空行连接</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">6</span><strong>写历史</strong><small>增量追加，或压缩后重建头节点</small></div>
+    </div>
+  </div>
+  <figcaption>图 8-1　系统提示词装配流水线：六步都是确定性的，唯一的可编程点是第 4 步 waterfall，而它连工具声明都改不了（来源：docs/subsystems/system-prompt.zh.md、packages/core/system-prompt/src/index.ts）</figcaption>
+</figure>
+<p>一个常被问的问题：为什么要有 waterfall，既然它连工具都改不了？因为“展示”本身确实需要策略——统一的标题格式、按语言插入的提醒、给某个租户追加的合规声明。把这些放进 waterfall，比让每个段提供方各自处理要好；而把工具声明挡在外面，避免了“提示词说有三个工具、请求里却有五个”这种不可回放的分裂。</p>
+<p><strong>文件</strong>：<code>packages/my-plugin/src/prompt.ts</code>（注册一段提示词与一个变量，API 取自 packages/core/system-prompt/README.zh.md）</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/my-plugin/src/prompt.ts">packages/my-plugin/src/prompt.ts</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">import</span> <span class="hljs-keyword">type</span> { <span class="hljs-title class_">Context</span> } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;@deepseek-ai/cordis&#x27;</span>
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> name = <span class="hljs-string">&#x27;my-prompt&#x27;</span>
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">apply</span>(<span class="hljs-params"><span class="hljs-attr">ctx</span>: <span class="hljs-title class_">Context</span></span>) {
+  ctx.<span class="hljs-property">systemPrompt</span>.<span class="hljs-title function_">section</span>({
+    <span class="hljs-attr">name</span>: <span class="hljs-string">&#x27;tenant:compliance&#x27;</span>,
+    <span class="hljs-attr">order</span>: <span class="hljs-number">600</span>,
+    <span class="hljs-comment">// 静态文本；需要动态事实时改成 (context) =&gt; string</span>
+    <span class="hljs-attr">text</span>: <span class="hljs-string">&#x27;涉及客户数据时必须引用数据来源编号。&#x27;</span>,
+  })
+
+  ctx.<span class="hljs-property">systemPrompt</span>.<span class="hljs-title function_">variable</span>(<span class="hljs-string">&#x27;response_language&#x27;</span>, <span class="hljs-function">() =&gt;</span> <span class="hljs-string">&#x27;简体中文&#x27;</span>)
+
+  <span class="hljs-comment">// 运行时会变化的事实放 context，不放 section：避免每次变化都重写系统头</span>
+  ctx.<span class="hljs-property">systemPrompt</span>.<span class="hljs-title function_">context</span>({
+    <span class="hljs-attr">name</span>: <span class="hljs-string">&#x27;workspace:facts&#x27;</span>,
+    <span class="hljs-attr">order</span>: <span class="hljs-number">110</span>,
+    <span class="hljs-attr">text</span>: <span class="hljs-string">&#x27;当前工作目录只读。&#x27;</span>,
+    <span class="hljs-attr">required</span>: <span class="hljs-literal">true</span>,
+  })
+}</code></pre></div>
+<p>注意最后一段的 <code>required: true</code>：当部署显式抑制可选运行时上下文时，标记为 required 的贡献仍会保留。这是“运维需要关掉噪音，但不能关掉保命事实”的落点。</p>
+<h2 id="83-工具-schema每次请求都在付的固定开销">8.3 工具 schema：每次请求都在付的固定开销<a class="anchor" href="#83-工具-schema每次请求都在付的固定开销" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>工具 schema 是组装的输出之一，不是系统提示词文本的一部分。模型请求里有一组 <code>ToolSchema</code>，它们的成本特征与提示词段不同：<strong>每个请求都重复发送</strong>。</p>
+<p>这带来两个工程后果。第一，工具集合的规模直接决定固定开销。一个描述 200 字的工具，按每次请求都发计算，在 60 步会话里就是 60 次重复。把工具限制到某个 Agent 实际需要的子集，省下的是它全部 schema 成本；但要注意，限制不会移除该工具独立的提示词段——如果某段指引还在，那部分文本照样占位。第二，工具集合与顺序的变化会打穿前缀缓存：只要可见集合、渲染内容或顺序变了，复用就从第一个变化的 schema token 开始失效。所以“按需增删工具”在缓存上是有代价的，不能当成免费的优化。</p>
+<p>一个容易忽略的细节是 <code>deferLoading</code>。这是 <code>ToolSchema</code> 上的一个标记，请求把这个工具的定义延迟加载进模型上下文，与“工具新增块是否记录该工具”相互独立。它给长工具列表提供了一条中间路线：声明存在，但不占满描述。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>开销类型</th>
+<th>内容</th>
+<th>是否每请求重复</th>
+<th>优化手段</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>固定</td>
+<td>系统提示词（头节点）</td>
+<td>否，只发增量</td>
+<td>段合并、压缩后重建</td>
+</tr>
+<tr>
+<td>固定</td>
+<td>工具 schema 全集</td>
+<td>是</td>
+<td>作用域限制、<code>deferLoading</code>、拆分工具</td>
+</tr>
+<tr>
+<td>半固定</td>
+<td>运行时上下文快照</td>
+<td>变化时才追加</td>
+<td>抑制可选上下文、减少变化频率</td>
+</tr>
+<tr>
+<td>可变</td>
+<td>对话历史</td>
+<td>是（增长）</td>
+<td>剪枝、摘要、压缩</td>
+</tr>
+<tr>
+<td>可变</td>
+<td>单次工具结果</td>
+<td>是</td>
+<td>结果剪枝、大输出落盘</td>
+</tr>
+</tbody></table></div>
+<p>结论：<strong>先算固定开销，再决定历史能留多少。</strong> 很多团队在调压缩阈值，实际问题却是工具列表塞了 40 个 schema——压缩再努力，也压不掉固定开销。</p>
+<h2 id="84-上下文是预算不是仓库">8.4 上下文是预算，不是仓库<a class="anchor" href="#84-上下文是预算不是仓库" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>资料 1 用一张曲线讲了一个反直觉的结论：上下文塞得越满，模型越容易漏看关键信息、跑偏，业内称为“上下文腐化”；因此上下文要当预算管，而不是当仓库用（据资料 1 转引，曲线为示意）。这个判断在 DSH 里有可验证的工程对应物：压缩后端根本不问“还能不能塞”，它直接按一个算出来的阈值决定何时压缩。</p>
+<blockquote>
+<p>来源：packages/compaction/compaction-basic/README.zh.md（阈值、余量与保留比例的默认值）</p>
+</blockquote>
+<p>把默认配置写出来，预算模型就清楚了。设上下文窗口为 <code>W</code>，生效请求的输出预留为 <code>O</code>，额外余量为 <code>B</code>，则默认触发阈值为：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">阈值 = floor( min( W × 0.8 , W − O − B ) )        其中 B = 65,536 tokens
+保留尾部 = ( W − O ) × 16%                          逐字保留的近期历史</code></pre></div>
+<p>这个公式里有两层“先扣再算”：先扣掉输出预留，因为模型要生成；再扣掉 65,536 token 的余量，因为估算会错、工具结果会突然变大。剩下的才是可以拿来装历史的预算，而其中的 16% 又被划给“逐字保留的近期尾部”——压缩只对更早的部分动手。以 20 万 token 的窗口、8,192 的输出预留为例：阈值取 <code>min(160000, 126272) = 126272</code>，保留尾部约 30,689，固定开销（系统提示词 + 工具 schema）假设 9,000，那么真正留给“可压缩历史”的空间约为 86,583 token。（<code>O = 8,192</code> 为示例假设；<code>B = 65,536</code> 取 compaction-basic 默认值；固定开销 9,000 亦为示例。）</p>
+<p>这个账有三点值得管理者记住。</p>
+<p>其一，<strong>窗口不是可用预算。</strong> 标称 20 万，实际可装历史不到 9 万——接近一半被输出预留和余量吃掉了。销售材料上的窗口数字与工程上的可用空间是两回事。</p>
+<p>其二，<strong>固定开销先扣。</strong> 系统提示词与工具 schema 每请求都发，它们不参与压缩。工具列表膨胀是“永久税”，压缩再勤也退不回来。</p>
+<p>其三，<strong>保留尾部是刚需。</strong> 逐字保留的近期历史决定了模型“记不记得上一句话”。把这部分调小，压缩频率会下降，但模型开始在步骤之间失忆；调大，则压缩更频繁、成本更高。这是一个可调参数，不是常数。把这笔预算画成堆叠条，就是图 8-2。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="demo" id="demo-budget">
+      <div class="demo-bar"><strong>交互演示：一次请求的上下文预算</strong><span class="demo-hint">切换上下文窗口，看阈值线与各段占用如何变化</span></div>
+      <div class="demo-stage">
+        <svg viewBox="0 0 740 220" role="img" aria-label="上下文预算堆叠条：固定开销、保留尾部、可压缩历史、剩余空间与压缩阈值线">
+          <g font-size="12" fill="var(--ink)">
+            <text id="budget-w" x="100" y="34">窗口 W = 200,000 tokens</text>
+            <text x="450" y="34" font-size="11" fill="var(--muted)">O = 8,192　B = 65,536　固定 = 9,000</text>
+
+            <rect x="100" y="62" width="600" height="44" rx="6" fill="none" stroke="var(--line)"/>
+            <rect id="seg-fixed" x="100" y="62" width="27" height="44" fill="var(--accent-2)"/>
+            <rect id="seg-retain" x="127" y="62" width="92" height="44" fill="var(--accent)"/>
+            <rect id="seg-history" x="219" y="62" width="208" height="44" fill="var(--muted)" opacity="0.55"/>
+            <rect id="seg-free" x="427" y="62" width="273" height="44" fill="none" stroke="var(--line)" stroke-dasharray="4 4"/>
+
+            <line id="thr-line" x1="479" y1="50" x2="479" y2="118" stroke="var(--danger)" stroke-dasharray="5 4"/>
+            <text id="thr-label" x="486" y="52" font-size="11" fill="var(--danger)">压缩阈值</text>
+
+            <text x="100" y="132" font-size="11" fill="var(--muted)">■ 固定开销（系统提示词 + 工具 schema）　■ 保留尾部（逐字）　■ 可压缩历史　▨ 余量</text>
+            <text id="readout-1" x="100" y="158" font-size="11">阈值 = min(0.8W, W − O − B) = 126,272</text>
+            <text id="readout-2" x="100" y="180" font-size="11">保留尾部 = 0.16 × (W − O) = 30,689</text>
+            <text id="readout-3" x="100" y="202" font-size="11">留给可压缩历史 ≈ 86,583 token；条内已用 80%</text>
+          </g>
+        </svg>
+      </div>
+      <div class="demo-controls">
+        <button type="button" data-w="128000">128K 窗口</button>
+        <button type="button" data-w="200000">200K 窗口</button>
+        <button type="button" data-w="1000000">1M 窗口</button>
+        <button type="button" data-act="reset">重置</button>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 8-2　上下文预算堆叠条：阈值由 min(0.8W, W−O−B) 决定，保留尾部按 16% 划走，剩下的才是可压缩历史（来源：packages/compaction/compaction-basic/README.zh.md 的默认配置；示例值仅用于演示）</figcaption>
+</figure>
+<script>
+(function () {
+  var root = document.getElementById('demo-budget');
+  if (!root) return;
+  var OUTPUT = 8192;
+  var HEADROOM = 65536;
+  var FIXED = 9000;
+  var current = 200000;
+  var fixedW = document.getElementById('seg-fixed');
+  var retainW = document.getElementById('seg-retain');
+  var historyW = document.getElementById('seg-history');
+  var freeW = document.getElementById('seg-free');
+  var thrLine = document.getElementById('thr-line');
+  var thrLabel = document.getElementById('thr-label');
+  var wText = document.getElementById('budget-w');
+  var r1 = document.getElementById('readout-1');
+  var r2 = document.getElementById('readout-2');
+  var r3 = document.getElementById('readout-3');
+  function px(tokens, w) { return Math.round(tokens / w * 600); }
+  function num(n) { return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function render() {
+    var w = current;
+    var threshold = Math.floor(Math.min(w * 0.8, w - OUTPUT - HEADROOM));
+    var retain = Math.floor((w - OUTPUT) * 0.16);
+    var historyBudget = Math.max(0, threshold - retain - FIXED);
+    var history = Math.round(historyBudget * 0.8);
+    var xFixed = px(FIXED, w);
+    var xRetain = px(retain, w);
+    var xHistory = px(history, w);
+    var xThr = 100 + px(threshold, w);
+    fixedW.setAttribute('width', String(xFixed));
+    retainW.setAttribute('x', String(100 + xFixed));
+    retainW.setAttribute('width', String(xRetain));
+    historyW.setAttribute('x', String(100 + xFixed + xRetain));
+    historyW.setAttribute('width', String(xHistory));
+    freeW.setAttribute('x', String(100 + xFixed + xRetain + xHistory));
+    freeW.setAttribute('width', String(Math.max(0, 600 - xFixed - xRetain - xHistory)));
+    thrLine.setAttribute('x1', String(xThr));
+    thrLine.setAttribute('x2', String(xThr));
+    thrLabel.setAttribute('x', String(Math.min(660, xThr + 8)));
+    wText.textContent = '窗口 W = ' + num(w) + ' tokens';
+    r1.textContent = '阈值 = min(0.8W, W − O − B) = ' + num(threshold);
+    r2.textContent = '保留尾部 = 0.16 × (W − O) = ' + num(retain);
+    r3.textContent = '留给可压缩历史 ≈ ' + num(historyBudget) + ' token；条内已用 80%';
+  }
+  var buttons = root.querySelectorAll('[data-w]');
+  for (var i = 0; i < buttons.length; i++) {
+    buttons[i].addEventListener('click', function (event) {
+      current = Number(event.currentTarget.getAttribute('data-w'));
+      render();
+    });
+  }
+  root.querySelector('[data-act="reset"]').addEventListener('click', function () { current = 200000; render(); });
+  render();
+})();
+</script>
+<p>把预算观念再用一句话落到工程上：<strong>先算固定开销，再算阈值，最后才谈历史保留多少。</strong> 顺序反过来，就会像很多团队那样，一边把压缩阈值调来调去，一边让工具 schema 占掉四分之一窗口。</p>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">“上下文是预算不是仓库”这句话的真正含义不是“少放点”，而是“每种内容都有不同的记账方式”。系统提示词是<strong>资本支出</strong>（一次装配、增量发送），工具 schema 是<strong>每请求的固定税</strong>，历史是<strong>可变成本</strong>，工具结果是<strong>突发流量</strong>。用同一套“能塞就塞”的逻辑管理这四类开销，必然在某一类上失控。</span></div><div class="callout-body">
+</div></div>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title">用成本语言重述这张预算表：一次请求的单价 ≈ 固定开销（系统提示词 + 工具 schema）+ 历史（随步数增长）+ 本轮工具结果。系统提示词是<strong>一次性投入、增量维护</strong>的资产；工具 schema 是<strong>按请求征收的固定税</strong>，工具越多税越重；历史是<strong>可变成本</strong>，压缩是把它折价的唯一手段，而压缩本身还要付一次额外的模型调用。管理者最该盯的两个指标是固定开销占比与压缩频率：前者决定单次请求的地板价，后者决定长会话的成本曲线。技能目录则是一笔容易被忽略的“常驻订阅费”——不上线时看不见，上线后每次请求都在付。</span></div><div class="callout-body">
+</div></div>
+<h2 id="85-压缩从压力到-surface-replacement">8.5 压缩：从压力到 surface replacement<a class="anchor" href="#85-压缩从压力到-surface-replacement" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>压缩（compaction）不是“把旧消息删掉”，而是一次带事务的 surface 改写。DSH 把它做成了一个可选能力 seam（<code>ctx.compaction</code> 是 Service Definition，后端是可替换的 Provider），因为“何时压、压多少、摘要怎么写”是部署策略，不是循环主干。</p>
+<p><strong>先预测再点图：</strong> 假定旧校样里写着精确页码，而成功生成的摘要没有写。让审计员查旧记录，再让接班模型读派生历史；两者一定能报出同一页码吗？</p>
+<div id="mechanism-ch08" data-mechanism="ch08">查完整事件：旧校样仍在当前会话日志中。派生历史若未发生替换，原校样仍可见，但纯日志事件不会变成消息。若成功的摘要替换覆盖了它，派生历史呈现摘要，未必保留页码；原事件并未被删。这个对照不保证未配置持久化时重启后还能读取日志。示意依据：本机 DSH 0.2.2-rc.5，dsh-session README 的 Append and derive 与 dsh-compaction-basic README。</div>
+<h3 id="851-三条触发路径">8.5.1 三条触发路径<a class="anchor" href="#851-三条触发路径" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>压缩入口有三个，差别在“依据什么判断”：</p>
+<ul>
+<li><strong><code>agent/pre-step</code></strong>：请求派生前，用已提交请求头里的压力与目标模型的阈值比较。它按模型顺序串行执行，所以不会与前一次压缩并发。</li>
+<li><strong><code>agent/request</code></strong>：在请求路由选定目标、新请求头写入日志<strong>之前</strong>，按“即将使用的模型”的容量与策略检查现有历史。这是切换模型时能及时压缩的原因。</li>
+<li><strong><code>agent/request-error</code></strong>：提供方确认 <code>CONTEXT_WINDOW_EXCEEDED</code> 后触发。它绕过常规阈值与保留策略，只尝试一次“最大平衡头部缩减”，并且<strong>只有在 surface replacement generation 前进时才授权重试</strong>——避免把同一个必然失败的请求重放一遍。</li>
+</ul>
+<p>还有一条人工路径：<code>/compact</code> 命令调用 <code>compactNow()</code>，在空闲会话上强制压缩一次，“空闲”的标记是 <code>turn: null</code>。</p>
+<h3 id="852-压缩的四个阶段">8.5.2 压缩的四个阶段<a class="anchor" href="#852-压缩的四个阶段" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>阶段一：压力检测。</strong> 压力由 <code>ctx.tokenMeter</code> 测量，而不是由后端自己估算。这一点很重要：压缩、保留、范围选择、缩减退让都读同一份测量，避免“压缩器觉得够了、模型还是报溢出”。测量单位是表层节点（surface node），按位置定价。</p>
+<p><strong>阶段二：工具结果剪枝（可选）。</strong> 阈值达标后，后端先调用可选的 <code>ctx.toolResultPruner</code>：它对当前表层的工具结果做确定性的“头 / 中 / 尾”剪枝，文本按 Unicode code point 计数（不会切坏代理对），每个替换都保留原事件数据、只改内容，并记录被遮蔽的节点。剪枝不发模型调用，因此有时能完全省掉摘要——剪完再测一次，如果已经不超阈值，压缩就到此为止。</p>
+<p><strong>阶段三：摘要。</strong> 仍然超阈值时，选一段“最旧的、工具调用与结果配对的”范围（范围不能包含初始系统消息，两端都必须保持工具调用/结果配对），用一次独立的模型调用生成摘要。这个调用有一些很讲究的细节：它把 surface 第 0 个节点上的系统提示词、被遮蔽区域的消息、最新请求头的工具声明一起回放，让这次辅助调用成为会话真正的热前缀，只有末尾的压缩指令与摘要输出是冷的；它把 <code>purpose</code> 设为 <code>compaction</code>；它只接收返回文本（推理与工具调用都被排除），图片输出会以 <code>UNSUPPORTED_CONTENT</code> 失败而不是静默消失；摘要与选区之间还要过一次“缩减检查”——框定后的摘要必须小于被替换的范围，否则这次压缩不算成功。</p>
+<p><strong>阶段四：surface replacement。</strong> 成功后，后端追加 <code>compaction/summary</code> 事件（记录安全摘要投影、被遮蔽范围、估值与被遮蔽 seq）与一条带 <code>surfaceOp: { op: &#39;replace&#39;, startSeq, endSeq }</code> 的 <code>user/message</code>——摘要文本包在 <code>&lt;compacted-summary&gt;</code> 标签里，前面有一段固定前导，要求后续模型把它当作既定背景、不要复述、直接从后面的消息继续。这是整个压缩过程<strong>唯一的 surface 变更</strong>。</p>
+<h3 id="853-事务与锁">8.5.3 事务与锁<a class="anchor" href="#853-事务与锁" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>一次压缩被一对只写日志的事件括起来：先追加 <code>compaction/start</code>（携带轮次号，手动压缩用 <code>null</code>），完成摘要、写 <code>compaction/summary</code>、写替换消息，最后追加 <code>compaction/end</code>。锁在操作全程持有，最后才释放——于是中途崩溃会表现为“有 start 无 end”的可检测遗留锁，而不是一条虚假声称压缩已完成的 <code>compaction/end</code>。较新的 <code>session/end-seed</code> 之前的未匹配 start 被视为上一个生命周期的陈旧证据，直接忽略。</p>
+<p>失败也被分类：手动压缩的预期失败有 <code>busy</code>、<code>cancelled</code>、<code>changed</code>、<code>summary</code>、<code>commit</code>、<code>persistence</code> 六种码，其中 <code>changed</code> 与 <code>summary</code> 会闭合失败尝试但不写摘要替换，而 <code>commit</code> 可能发生在部分变更之后。取消独立于这些失败，并在清理完成后抛出原始中止原因。把触发、剪枝、摘要与失败收尾放在一起，就是图 8-3 的压缩决策树。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 430" role="img" aria-label="压缩决策树：触发、压力判定、剪枝、摘要、缩减检查与 surface replacement">
+      <defs>
+        <marker id="arr-8-3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g font-size="12" fill="var(--ink)">
+        <rect x="220" y="6" width="320" height="40" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="380" y="31" text-anchor="middle">触发：pre-step / request / request-error</text>
+
+        <rect x="220" y="72" width="320" height="40" rx="8" fill="var(--paper-2)" stroke="var(--accent-2)"/>
+        <text x="380" y="97" text-anchor="middle">压力 ≥ 阈值？（request-error 跳过）</text>
+
+        <rect x="20" y="72" width="180" height="40" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="110" y="97" text-anchor="middle">不压缩，继续请求</text>
+
+        <rect x="220" y="138" width="320" height="40" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="380" y="163" text-anchor="middle">剪枝超大工具结果（可选，不发模型调用）</text>
+
+        <rect x="220" y="204" width="320" height="40" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="380" y="229" text-anchor="middle">重新测量：仍超阈值？</text>
+
+        <rect x="20" y="204" width="180" height="40" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="110" y="229" text-anchor="middle">结束（已省下摘要调用）</text>
+
+        <rect x="220" y="270" width="320" height="40" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="380" y="295" text-anchor="middle">选最旧平衡范围（保持工具配对）</text>
+
+        <rect x="220" y="336" width="320" height="40" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="380" y="361" text-anchor="middle">摘要 + 缩减检查（摘要 &lt; 选区）</text>
+
+        <rect x="220" y="392" width="320" height="34" rx="8" fill="var(--paper-2)" stroke="var(--accent)"/>
+        <text x="380" y="414" text-anchor="middle">compaction/summary + surface replacement</text>
+
+        <rect x="560" y="270" width="180" height="62" rx="8" fill="var(--paper-2)" stroke="var(--danger)"/>
+        <text x="650" y="292" text-anchor="middle">失败：changed / summary</text>
+        <text x="650" y="310" text-anchor="middle">闭合尝试，不写替换</text>
+        <text x="650" y="326" text-anchor="middle" font-size="11" fill="var(--muted)">取消优先</text>
+
+        <path d="M 380 46 L 380 68" stroke="var(--muted)" fill="none" marker-end="url(#arr-8-3)"/>
+        <path d="M 220 92 L 204 92" stroke="var(--muted)" fill="none" marker-end="url(#arr-8-3)"/>
+        <path d="M 380 112 L 380 134" stroke="var(--muted)" fill="none" marker-end="url(#arr-8-3)"/>
+        <path d="M 380 178 L 380 200" stroke="var(--muted)" fill="none" marker-end="url(#arr-8-3)"/>
+        <path d="M 220 224 L 204 224" stroke="var(--muted)" fill="none" marker-end="url(#arr-8-3)"/>
+        <path d="M 380 244 L 380 266" stroke="var(--muted)" fill="none" marker-end="url(#arr-8-3)"/>
+        <path d="M 380 310 L 380 332" stroke="var(--muted)" fill="none" marker-end="url(#arr-8-3)"/>
+        <path d="M 380 376 L 380 388" stroke="var(--muted)" fill="none" marker-end="url(#arr-8-3)"/>
+        <path d="M 540 290 L 556 290" stroke="var(--danger)" stroke-dasharray="4 4" fill="none" marker-end="url(#arr-8-3)"/>
+      </g>
+    </svg>
+  </div>
+  <figcaption>图 8-3　压缩决策树：剪枝可能直接省掉摘要；摘要必须比被替换的范围更小才算成功；失败与取消各有明确的收尾（来源：docs/subsystems/compaction.zh.md、packages/compaction/compaction-basic/README.zh.md）</figcaption>
+</figure>
+<p>把四个阶段连起来看，压缩的正确读法是：<strong>它是一次“有事务、有校验、可回放”的缩减操作，而不是一次删除。</strong> 剪枝只改内容、保留事件；摘要替换保留被遮蔽节点的 seq 列表；surface 替换只有一处；锁最后释放。这些约束让“压缩之后到底模型看到了什么”可以被重建出来——这正是压缩能进入生产的前提（一次压缩事务的六个时点见图 8-4）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <ol class="timeline">
+  <li><span class="tl-time">T+0</span><div><strong>compaction/start</strong><p>追加锁事件，携带轮次号；手动压缩为 null。此时其他入口被阻塞。</p></div></li>
+  <li><span class="tl-time">T+1</span><div><strong>剪枝</strong><p>可选的工具结果剪枝：就地替换内容、保留事件、记录被遮蔽节点；不再超阈值则终止。</p></div></li>
+  <li><span class="tl-time">T+2</span><div><strong>摘要调用</strong><p>回放系统头 + 被遮蔽消息 + 工具声明，最后追加压缩指令；purpose 标记为 compaction。</p></div></li>
+  <li><span class="tl-time">T+3</span><div><strong>缩减检查</strong><p>框定后的摘要必须小于选区，否则这次压缩视为失败。</p></div></li>
+  <li><span class="tl-time">T+4</span><div><strong>写入替换</strong><p>追加 compaction/summary 与一条 surfaceOp=replace 的 user/message（带摘要标签与前导）。</p></div></li>
+  <li><span class="tl-time">T+5</span><div><strong>compaction/end</strong><p>释放锁；崩溃留下的未闭合 start 是可检测的遗留锁，而不是虚假完成。</p></div></li>
+</ol>
+  </div>
+  <figcaption>图 8-4　一次压缩事务的六个时点：锁包住整个过程，唯一的 surface 变更发生在替换那一步（来源：docs/subsystems/compaction.zh.md）</figcaption>
+</figure>
+<p>压缩后端的实现形态也值得看一眼。下面是一个<strong>示意</strong>版本：它保留了 seam 的决策骨架（按什么判、按什么选范围、失败返回什么），省略了锁、事务、错误分类与持久化——那些恰恰是后端真正复杂的地方。</p>
+<p><strong>文件</strong>：<code>packages/my-plugin/src/mini-compaction.ts</code>（示意：省略了锁与错误分类，只保留 compactIfNeeded 的决策骨架）</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/my-plugin/src/mini-compaction.ts">packages/my-plugin/src/mini-compaction.ts</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">// 示意：省略了锁、事务、错误分类与持久化</span>
+<span class="hljs-comment">// 示意：tokenMeter 由构造注入，真实取数实现见 compaction-basic</span>
+<span class="hljs-keyword">import</span> <span class="hljs-keyword">type</span> { <span class="hljs-title class_">CompactionAgentContext</span>, <span class="hljs-title class_">CompactionResult</span>, <span class="hljs-title class_">CompactionTrigger</span> } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;@deepseek-ai/dsh-compaction&#x27;</span>
+
+<span class="hljs-keyword">declare</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">measureTotalTokens</span>(<span class="hljs-params"><span class="hljs-attr">agent</span>: <span class="hljs-title class_">CompactionAgentContext</span></span>): <span class="hljs-built_in">number</span>
+<span class="hljs-keyword">declare</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">thresholdFor</span>(<span class="hljs-params"><span class="hljs-attr">agent</span>: <span class="hljs-title class_">CompactionAgentContext</span>, <span class="hljs-attr">totalTokens</span>: <span class="hljs-built_in">number</span></span>): <span class="hljs-built_in">number</span>
+<span class="hljs-keyword">declare</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">retainBudget</span>(<span class="hljs-params"><span class="hljs-attr">agent</span>: <span class="hljs-title class_">CompactionAgentContext</span></span>): <span class="hljs-built_in">number</span>
+<span class="hljs-keyword">declare</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">selectOldestBalancedRange</span>(<span class="hljs-params"><span class="hljs-attr">agent</span>: <span class="hljs-title class_">CompactionAgentContext</span>, <span class="hljs-attr">budget</span>: <span class="hljs-built_in">number</span></span>): { <span class="hljs-attr">start</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">end</span>: <span class="hljs-built_in">number</span> } | <span class="hljs-literal">null</span>
+<span class="hljs-keyword">declare</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">summarize</span>(<span class="hljs-params"><span class="hljs-attr">agent</span>: <span class="hljs-title class_">CompactionAgentContext</span>, <span class="hljs-attr">start</span>: <span class="hljs-built_in">number</span>, <span class="hljs-attr">end</span>: <span class="hljs-built_in">number</span></span>): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-built_in">string</span>&gt;
+<span class="hljs-keyword">declare</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">shrinks</span>(<span class="hljs-params"><span class="hljs-attr">agent</span>: <span class="hljs-title class_">CompactionAgentContext</span>, <span class="hljs-attr">start</span>: <span class="hljs-built_in">number</span>, <span class="hljs-attr">end</span>: <span class="hljs-built_in">number</span>, <span class="hljs-attr">summary</span>: <span class="hljs-built_in">string</span></span>): <span class="hljs-built_in">boolean</span>
+<span class="hljs-keyword">declare</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">commitReplacement</span>(<span class="hljs-params"><span class="hljs-attr">agent</span>: <span class="hljs-title class_">CompactionAgentContext</span>, <span class="hljs-attr">start</span>: <span class="hljs-built_in">number</span>, <span class="hljs-attr">end</span>: <span class="hljs-built_in">number</span>, <span class="hljs-attr">summary</span>: <span class="hljs-built_in">string</span></span>): <span class="hljs-title class_">CompactionResult</span>
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">class</span> <span class="hljs-title class_">MiniCompactionEngine</span> {
+  <span class="hljs-keyword">async</span> <span class="hljs-title function_">compactIfNeeded</span>(
+    <span class="hljs-attr">agent</span>: <span class="hljs-title class_">CompactionAgentContext</span>,
+    <span class="hljs-attr">trigger</span>: <span class="hljs-title class_">CompactionTrigger</span>,
+    <span class="hljs-attr">signal</span>: <span class="hljs-title class_">AbortSignal</span>,
+  ): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-title class_">CompactionResult</span> | <span class="hljs-literal">null</span>&gt; {
+    <span class="hljs-keyword">if</span> (signal.<span class="hljs-property">aborted</span>) <span class="hljs-keyword">return</span> <span class="hljs-literal">null</span>
+    <span class="hljs-comment">// 示意：tokenMeter 由构造注入，真实实现见 compaction-basic</span>
+    <span class="hljs-keyword">const</span> totalTokens = <span class="hljs-title function_">measureTotalTokens</span>(agent)
+    <span class="hljs-comment">// context-overflow 触发不做阈值判断：直接尝试一次最大平衡头部缩减</span>
+    <span class="hljs-keyword">if</span> (trigger === <span class="hljs-string">&#x27;pressure&#x27;</span>
+      &amp;&amp; totalTokens &lt; <span class="hljs-title function_">thresholdFor</span>(agent, totalTokens)) <span class="hljs-keyword">return</span> <span class="hljs-literal">null</span>
+    <span class="hljs-keyword">const</span> range = <span class="hljs-title function_">selectOldestBalancedRange</span>(agent, <span class="hljs-title function_">retainBudget</span>(agent))
+    <span class="hljs-keyword">if</span> (range === <span class="hljs-literal">null</span>) <span class="hljs-keyword">return</span> <span class="hljs-literal">null</span>
+    <span class="hljs-keyword">const</span> summary = <span class="hljs-keyword">await</span> <span class="hljs-title function_">summarize</span>(agent, range.<span class="hljs-property">start</span>, range.<span class="hljs-property">end</span>)
+    <span class="hljs-keyword">if</span> (!<span class="hljs-title function_">shrinks</span>(agent, range.<span class="hljs-property">start</span>, range.<span class="hljs-property">end</span>, summary)) <span class="hljs-keyword">return</span> <span class="hljs-literal">null</span>
+    <span class="hljs-keyword">return</span> <span class="hljs-title function_">commitReplacement</span>(agent, range.<span class="hljs-property">start</span>, range.<span class="hljs-property">end</span>, summary)
+  }
+}</code></pre></div>
+<p>骨架之外，真实后端至少还要做四件示意没写的事：用一对只在日志里存在的标记事件加锁、把摘要调用的 purpose 标记为 <code>compaction</code>、用 <code>compactCheckpointSource(compactionId, sourceCommandId?)</code> 生成替换消息的来源、以及在替换前重新验证选区稳定性。这四件事都没有“聪明”的部分，全是正确性要求——压缩的难点不在摘要写得好不好，而在任何一步失败后系统是否还能解释自己看到了什么。</p>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title">回到引子：如果那条“不要动 schema”的约束一开始就写进部署 persona 段或运行时上下文，它根本不会进入压缩的候选范围。DSH 的压缩在生成摘要时<strong>不会求值当前系统来源</strong>，但下一次模型请求会依据当前来源重建系统头节点。换句话说：系统提示词在压缩中是“不参与、但会被重建”的；历史是“参与、且会被替换”的。把长生命周期约束放在前者，是把“会不会被压缩掉”这个风险直接消除，而不是靠摘要写得更好来缓解。</span></div><div class="callout-body">
+</div></div>
+<h2 id="86-skills把按需做成机制">8.6 Skills：把“按需”做成机制<a class="anchor" href="#86-skills把按需做成机制" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>如果压缩解决的是“历史太多”，Skills 解决的是“指令太多”。企业里的 Agent 常常需要几十套操作手册：报销流程、合同评审、SQL 规范、周报模板……把它们全部写进系统提示词，固定开销直接爆炸；全部丢掉，模型又不知道有这些能力。</p>
+<p>Skills 的答案是渐进披露（progressive disclosure）：<strong>常驻的只有目录，正文按需加载</strong>（图 8-5）。</p>
+<p>目录的形状被严格限制过：每个技能只贡献 <code>name</code> 与经规范化的 <code>description</code>（XML 转义，默认上限 500 字符，由消费方配置 <code>catalogDescriptionMaxLength</code> 控制），<strong>不包含正文、绝对路径、来源或路由提示</strong>。目录以一条持久的 <code>user</code> 角色 <code>&lt;system-reminder&gt;</code> 在会话第一个观察到可用技能的 pre-step 注入；之后每次 pre-step 前，消费方把最新条目与会话日志里最后一条可识别的目录消息比较，变化时提交一条替换目录；所有技能都消失时提交一条显式的空替换。发现不完整（某个提供方失败或目录在发现期间变化）时，会发布可用子集并附带警告与可选的 <code>incomplete</code> 标记——宁可给部分目录，也不要假装没有技能。</p>
+<p>加载是另一条路径。模型调用 <code>skill({ name })</code> 工具（参数只有 kebab-case 名字），工具校验名称、在不含调用策略的目录里查找、用 <code>isModelInvocable</code> 拒绝无权访问的技能，然后按调用方 cwd <strong>重新读取</strong>完整定义——注册表不缓存完整定义，所以只改正文会改变后续调用，但不会生成新的目录消息。返回内容是三段结构：<code>&lt;skill_content name=&quot;...&quot;&gt;</code>、<code>&lt;skill_resources&gt;</code>（相对资源引导，按需解析）与 <code>&lt;skill_instructions&gt;</code>。</p>
+<p>发现优先级是固定 rank 的六层，靠前的赢重名。这张表本身值得记住——它决定了“同一个技能名在项目里和用户目录里各有一份时，用哪一份”：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Rank</th>
+<th>来源</th>
+<th>根目录</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>100</td>
+<td>project-dsh</td>
+<td><code>&lt;project&gt;/.dsh/skills</code></td>
+</tr>
+<tr>
+<td>200</td>
+<td>project-agents</td>
+<td><code>&lt;project&gt;/.agents/skills</code></td>
+</tr>
+<tr>
+<td>300</td>
+<td>custom</td>
+<td>配置的自定义目录</td>
+</tr>
+<tr>
+<td>400</td>
+<td>user-dsh</td>
+<td><code>&lt;dshHome&gt;/skills</code></td>
+</tr>
+<tr>
+<td>500</td>
+<td>user-agents</td>
+<td><code>&lt;agentsHome&gt;/skills</code></td>
+</tr>
+<tr>
+<td>600</td>
+<td>bundled</td>
+<td>配置的随包目录</td>
+</tr>
+</tbody></table></div>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">1</span><strong>发现</strong><small>按 rank 扫描六层根目录，得到排序摘要</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">2</span><strong>目录</strong><small>只发 name + description，作为 system-reminder 注入</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">3</span><strong>命中</strong><small>模型判断需要某技能，调用 skill({ name })</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">4</span><strong>加载</strong><small>校验调用策略，重新读取 SKILL.md 全文</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">5</span><strong>使用</strong><small>按需解析脚本、参考资料与资产</small></div>
+    </div>
+  </div>
+  <figcaption>图 8-5　Skills 渐进披露：常驻成本只有目录（名字 + 描述），正文与资源都在命中之后才进入上下文（来源：docs/subsystems/skills.zh.md、packages/skill/tool-skill/README.zh.md）</figcaption>
+</figure>
+<p>Skills 与工具的区别，可以用“谁在什么时候决定加载”来概括：工具的 schema 每次请求都在，模型随时可调；技能的正文只有在模型明确调用加载工具后才进入上下文。这个差别带来两种成本结构：工具越多，固定开销越高；技能越多，目录越长。<strong>两者都会膨胀，只是膨胀的位置不同。</strong></p>
+<h2 id="87-缓存友好的上下文布局">8.7 缓存友好的上下文布局<a class="anchor" href="#87-缓存友好的上下文布局" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>前面几节反复出现同一个副作用：工具集合一变、技能目录一更新、运行时上下文一刷新，前缀缓存就可能整段失效。这一节把它讲透——<strong>上下文怎么排，直接决定缓存能不能命中</strong>；能省多少钱的账见<a href="ch19-cost-performance.html" class="link-internal">第 19 章 19.4 节</a>，这里只讲布局机制。</p>
+<p>前缀缓存的命中条件很苛刻：从第 0 个 token 起完全相同。因此布局的第一原则是“稳定内容在前、易变内容在后”。DSH 的装配流水线天然提供了确定性——段按 <code>order</code> 排序、工具用 <code>orderTools</code> 固定顺序、渲染后不再重排——但<strong>确定性不等于稳定性</strong>：如果一段稳定文本里插入了当前时间、请求 ID、随机种子，或者工具列表按用户权限动态裁剪，那么每个请求的前缀都不同，命中率会接近零。</p>
+<p>按变化频率，一次请求的上下文可以分四层（图 8-6）：</p>
+<ol>
+<li><strong>静态层（每次请求都不变）</strong>：身份与硬规则所在的系统提示词段、工具 schema 的固定集合与固定顺序、技能目录。这一层是缓存的主要可复用区，越厚越省钱，但也越贵——它是每请求的固定税。</li>
+<li><strong>半静态层（按租户、按场景变化）</strong>：运行时上下文里的策略版本、租户配置、目录与权限快照。它变化不频繁，但一变就是“整段换掉”。正确做法是按租户或场景分桶、提前预热，而不是把所有租户拼进同一条前缀。</li>
+<li><strong>动态层（每步都在变）</strong>：对话历史、工具结果、检索片段。这一层天然是缓存最先失效的部分，只能靠“增长而不是改写”维持前缀稳定：新内容追加在尾部，不回头修改前面的消息。</li>
+<li><strong>易变尾部（每次请求都不同）</strong>：本轮用户输入、时间戳、请求 ID、随机化参数。把它们放在最后，让缓存失效的范围尽可能小。</li>
+</ol>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer arch-hl">
+        <span class="arch-label">静态层</span>
+        <div class="arch-items"><span>身份与硬规则</span><span>工具 schema 固定集</span><span>技能目录</span></div>
+      </div>
+      <div class="arch-layer arch-hl">
+        <span class="arch-label">半静态层</span>
+        <div class="arch-items"><span>租户配置</span><span>策略版本</span><span>运行时上下文快照</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">动态层</span>
+        <div class="arch-items"><span>对话历史</span><span>工具结果</span><span>检索片段</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">易变尾部</span>
+        <div class="arch-items"><span>本轮用户输入</span><span>时间戳</span><span>请求 ID</span></div>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 8-6　缓存友好的上下文布局：静态层与半静态层是可复用前缀，动态层只能追加、不改写，易变尾部放在最后；高亮的两层越稳定、越完整，命中率越高（来源：本章按 DSH 装配流水线的段排序与工具排序机制整理）</figcaption>
+</figure>
+<p>工具 schema 的顺序要特别小心。按字典序排、按权限动态增删、按最近使用排序，都会让命中率随用户与会话漂移。正确的做法是：<strong>声明固定的工具全集与固定顺序，把权限判断挪到调用时</strong>——schema 写的是“这个工具存在、参数是什么”，能不能调由守卫决定（<a href="ch07-tools-pipeline.html" class="link-internal">第 7 章</a>）。确实太长时，用 <code>deferLoading</code> 把定义延迟加载，或按场景拆成多个 Agent，而不是在同一前缀里按需增删。</p>
+<p>半静态层的常见错误是把“按租户变化的内容”拼进全局前缀。比如把租户名写进系统提示词第一段，结果每个租户各有一条冷缓存；正确的位置是半静态区，按租户分桶预热。技能目录也属于这一类：它由独立机制注入、按项目与用户目录变化，更新频率远高于静态层，应当按半静态内容来做预算与监控，而不是当成一劳永逸的头节点。</p>
+<p>布局规则可以验证：在事件日志里按请求头统计“前缀 hash 相同的请求比例”，就是命中率的上界；如果前缀 hash 每条都不同，缓存配置再对也没用。更便宜的检查是在 code review 里问三个问题：这段文本会随时间变化吗？会随用户或租户变化吗？它必须在历史之前出现吗？三个答案都是“否”，才放进静态层。</p>
+<p>小节结论：<strong>缓存友好布局不是玄学，而是把“变化频率”变成“位置”</strong>。同一份信息放在静态层、半静态层还是动态层，决定了它是资产还是负债——静态层每请求都在付利息，动态层决定缓存能复用多长。布局错了，压缩、换模型、加缓存开关都不会有效；布局对了，缓存是质量中性、几乎免费的降本。（这套布局对账单的具体影响——写一次读一次的回收条件、四种布局的月输入成本——见<a href="ch19-cost-performance.html" class="link-internal">第 19 章 19.4 节</a>。）</p>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span><span class="callout-title">如果某段文本每次请求都会变（时间、请求 ID、随机种子），那么不要放在前缀区；如果工具集合按权限或场景变化，那么固定 schema 全集、把权限校验挪到调用时；如果租户配置要进前缀，那么按租户分桶预热，不要拼进全局前缀；如果命中率上不去，那么先算“前缀 hash 相同的请求比例”，再决定要不要动压缩。</span></div><div class="callout-body">
+</div></div>
+<h2 id="88-token-meter没有度量就没有预算">8.8 Token meter：没有度量就没有预算<a class="anchor" href="#88-token-meter没有度量就没有预算" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>压缩阈值、预算告警、成本归因都建立在一个组件上：<code>ctx.tokenMeter</code>。它暴露两类东西。</p>
+<p><strong>计量快照（<code>TokenMeasurement</code>）</strong>：记录消费到哪一条日志（<code>logRevision</code>）、基线是“提供方报告的 usage”还是“启发式估算”（<code>baseline</code>）、表层相对基线的有符号增量（<code>surfaceDeltaTokens</code>）、当前请求与响应压力（<code>totalTokens</code>）、表层路由定价总量（<code>surfaceTokens</code>），以及按表单位置排列的节点价格（<code>nodes</code>）。它有一个关键约定：<strong>表层顺序具有权威性，节点的持久 seq 可能不单调</strong>——因为替换节点会带着新的高 seq 落在旧位置。任何按 seq 排序来算预算的实现都会算错。</p>
+<p><strong>压力投影（<code>contextPressure</code>）</strong>：给状态栏用的近似占用，包含最近一次提供方报告的请求大小（<code>pressureTokens</code>）、下一请求的预估（<code>projectedTokens</code> = 上次报告 + 之后表层变化的启发式重定价）与最新记录的窗口容量（<code>contextWindow</code>）。文档特意说明这三个字段<strong>不是同一时刻的原子快照</strong>：切换模型时，可能短暂出现“新容量 + 旧路由压力”的错配。因此它是用户可见的参考值，不是计费或门控输入。</p>
+<p>这条边界值得强调：<strong>会花钱的决策要用 <code>measure()</code>，不要用状态栏数字。</strong> 压缩阈值判定读的是 <code>measure()</code> 的结果；把 UI 上的百分比当成阈值输入，会在模型切换与压缩刚发生时给出错误判断。</p>
+<h2 id="89-四类失败模式">8.9 四类失败模式<a class="anchor" href="#89-四类失败模式" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>失败模式一：上下文污染。</strong> 工具结果、网页、文件内容里可能夹带指令（提示词注入）。它们进入历史后，与用户的真实指令在形式上无法区分——都是“上下文里的文字”。防线不是让模型“别听”,而是结构性的：外部内容用来源标记包裹、危险操作走审批（<a href="ch07-tools-pipeline.html" class="link-internal">第 7 章</a>）、把“谁能改哪些事实”写进权限层（<a href="ch12-security-sandbox.html" class="link-internal">第 12 章</a>）。上下文工程能做的，是不给不可信内容与系统指令同等的呈现位置。</p>
+<p><strong>失败模式二：关键约束被埋。</strong> 约束写在一条几十步之前的用户消息里，或者写进了某段冗长的工具指引中段。模型不是没看到，而是“看到但不突出”。防线是分层：硬约束进系统提示词或标记 <code>required</code> 的运行时上下文；软提示进工具指引；一次性要求留在对话里。</p>
+<p><strong>失败模式三：压缩丢约束。</strong> 这是引子的复现版。即使摘要提示词明确要求保留“约束与偏好”，摘要仍是叙事，注意力权重低于硬约束；而且摘要会保留到下一次压缩再被替换。防线是本章的主结论：<strong>让不该被压缩的东西不出现在压缩候选里。</strong> 系统提示词在压缩后会被重建，运行时上下文是独立快照——它们才是长期约束的家。</p>
+<p><strong>失败模式四：技能目录膨胀。</strong> 目录本身是常驻成本。假设 100 个技能、平均 80 token 的描述，就是 8,000 token 的固定开销，而且它每次请求都在。更麻烦的是目录越长，模型越容易误选。防线有四条：描述写到 500 字符上限以内且只写“何时用”；用 rank 与作用域收敛可见集合（项目级技能不要出现在无关 Agent 的目录里）；把低频技能合并成一个“按需加载的技能包”；把技能目录也纳入预算监控。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">这四类失败有一个共同点：<strong>它们在单步里都看不出来。</strong> 污染要几步之后才产生后果，埋没要几十步才暴露，压缩要一次阈值穿越，膨胀要几百个会话才变成账单。所以上下文工程的验证手段必须是“长轨迹 + 成本指标”，而不是单元测试。</span></div><div class="callout-body">
+</div></div>
+<h2 id="源码考古">源码考古<a class="anchor" href="#源码考古" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>系统提示词的三个源文件分工明确：<code>index.ts</code> 是服务、装配流水线与渲染，<code>admission.ts</code> 负责按已提交的段生成“追加还是重建”的决策，<code>projection.ts</code> 从日志恢复每个会话的已提交段。下面的两段代码都出自 <code>index.ts</code>。</p>
+<p><strong>文件</strong>：<code>packages/core/system-prompt/src/index.ts</code>（渲染函数，第 348–354 行）</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/core/system-prompt/src/index.ts">packages/core/system-prompt/src/index.ts</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">renderPrompt</span>(<span class="hljs-params"><span class="hljs-attr">assembly</span>: <span class="hljs-title class_">PromptAssembly</span></span>): <span class="hljs-built_in">string</span> {
+  <span class="hljs-keyword">return</span> assembly.<span class="hljs-property">sections</span>.<span class="hljs-title function_">filter</span>(<span class="hljs-function"><span class="hljs-params">section</span> =&gt;</span> !section.<span class="hljs-property">retire</span>)
+    .<span class="hljs-title function_">map</span>(<span class="hljs-function"><span class="hljs-params">section</span> =&gt;</span> section.<span class="hljs-property">interpolate</span> === <span class="hljs-literal">false</span> ? section.<span class="hljs-property">text</span> : <span class="hljs-title function_">interpolate</span>(section, assembly.<span class="hljs-property">variables</span>, <span class="hljs-string">&#x27;section&#x27;</span>))
+    .<span class="hljs-title function_">map</span>(<span class="hljs-function"><span class="hljs-params">text</span> =&gt;</span> text.<span class="hljs-title function_">trim</span>())
+    .<span class="hljs-title function_">filter</span>(<span class="hljs-function"><span class="hljs-params">text</span> =&gt;</span> text.<span class="hljs-property">length</span> &gt; <span class="hljs-number">0</span>)
+    .<span class="hljs-title function_">join</span>(<span class="hljs-string">&#x27;\n\n&#x27;</span>)
+}</code></pre></div>
+<p>六行代码把“渲染”的语义说完了：退役的段被过滤；关闭插值的段原样保留（这对包含目录名或工具文档的文本很关键，否则文本里的花括号会被当成变量）；每段去首尾空白；空段被丢弃；段之间用空行连接。没有段落分隔符的选择、没有 heading 生成——这些留给适配器，因为不同模型的系统提示词格式不同。</p>
+<p><strong>文件</strong>：<code>packages/core/system-prompt/src/index.ts</code>（组装的收尾：排序、complete 段还原与上下文抑制，第 774–813 行节选，省略了错误分支）</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/core/system-prompt/src/index.ts">packages/core/system-prompt/src/index.ts</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">const</span> sectionDefinitions = [...sectionByName.<span class="hljs-title function_">values</span>()].<span class="hljs-title function_">sort</span>(comparePromptSections)
+<span class="hljs-keyword">const</span> completeSections = sectionDefinitions.<span class="hljs-title function_">filter</span>(<span class="hljs-function"><span class="hljs-params">section</span> =&gt;</span> section.<span class="hljs-property">complete</span> === <span class="hljs-literal">true</span>)
+<span class="hljs-comment">// ……多于一个生效的 complete 段会在这里抛错（略）</span>
+<span class="hljs-keyword">const</span> <span class="hljs-attr">sections</span>: <span class="hljs-title class_">AssembledSection</span>[] = []
+<span class="hljs-keyword">let</span> <span class="hljs-attr">completeSection</span>: <span class="hljs-title class_">AssembledSection</span> | <span class="hljs-literal">undefined</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> section <span class="hljs-keyword">of</span> sectionDefinitions) {
+  <span class="hljs-keyword">const</span> text = <span class="hljs-keyword">typeof</span> section.<span class="hljs-property">text</span> === <span class="hljs-string">&#x27;function&#x27;</span> ? section.<span class="hljs-title function_">text</span>(context) : section.<span class="hljs-property">text</span>
+  <span class="hljs-keyword">const</span> <span class="hljs-attr">assembled</span>: <span class="hljs-title class_">AssembledSection</span> = { <span class="hljs-attr">name</span>: section.<span class="hljs-property">name</span>, <span class="hljs-attr">order</span>: section.<span class="hljs-property">order</span>, text }
+  <span class="hljs-keyword">if</span> (section.<span class="hljs-property">complete</span> === <span class="hljs-literal">true</span>) completeSection = { ...assembled }
+  sections.<span class="hljs-title function_">push</span>(assembled)
+}
+<span class="hljs-keyword">const</span> tools = <span class="hljs-title function_">orderTools</span>(collected, <span class="hljs-variable language_">this</span>.<span class="hljs-property">toolOrder</span>, knownNames)
+<span class="hljs-keyword">const</span> <span class="hljs-attr">assembly</span>: <span class="hljs-title class_">PromptPresentation</span> = { sections, contexts, variables }
+<span class="hljs-keyword">const</span> transformed = <span class="hljs-keyword">await</span> <span class="hljs-variable language_">this</span>.<span class="hljs-property">ctx</span>.<span class="hljs-title function_">waterfall</span>(
+  <span class="hljs-title function_">scopeTarget</span>(<span class="hljs-variable language_">this</span>, scope), <span class="hljs-string">&#x27;system-prompt/assemble&#x27;</span>, assembly, context,
+  <span class="hljs-function">() =&gt;</span> <span class="hljs-title class_">Promise</span>.<span class="hljs-title function_">resolve</span>(assembly),
+)
+<span class="hljs-keyword">const</span> <span class="hljs-attr">presentation</span>: <span class="hljs-title class_">PromptPresentation</span> = {
+  ...transformed,
+  <span class="hljs-attr">sections</span>: [...transformed.<span class="hljs-property">sections</span>].<span class="hljs-title function_">sort</span>(comparePromptSections),
+}
+<span class="hljs-keyword">if</span> (completeSection !== <span class="hljs-literal">undefined</span>) {
+  <span class="hljs-comment">// A registered complete prompt cannot be altered or supplemented by middleware.</span>
+  presentation.<span class="hljs-property">sections</span> = [completeSection]
+}</code></pre></div>
+<p>这段代码解释了三个行为。第一，waterfall 拿到的是一份<strong>可变的组装结果</strong>，它可以改文本；但工具声明是另外算的（<code>orderTools</code>），所以 waterfall 改不了工具。第二，waterfall 之后还会<strong>再排序一次</strong>——监听器即使打乱了顺序，也不能改变最终顺序。第三，complete 段在 waterfall 之后被整体还原，所以“完整提示词”部署是真正独占的，中间件无法追加内容。</p>
+<p>还剩一个设计细节值得单独指出：为什么提示词要写成 <code>system/message</code> 而不是请求的 system 字段？因为一旦写进历史，它就自动获得回放、审计与压缩重建的能力；代价是它必须遵守“模型可见即已记录”的约束，任何能改变提示词文本的插件都必须通过注册段来做，而不是在请求前临时拼字符串。</p>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>上下文分三层：系统提示词（身份与硬规则）、运行时上下文（当前环境事实）、对话历史（发生过什么）。放错层早晚出问题。</li>
+<li>系统提示词由多个有序段装配而成，order 是集中分配的具名位置；组装是确定性的，唯一可编程点是 waterfall，且它改不了工具声明。</li>
+<li>组装输出不止是文本，还包括运行时上下文快照、工具声明与“这次该写增量还是重建”的写入指令。</li>
+<li>工具 schema 是每请求的固定开销；限制工具能省掉它的 schema 成本，但不会省掉对应的提示词段。</li>
+<li>预算公式：阈值 = min(0.8W, W−O−B)，B 默认 65,536，保留尾部为 (W−O) 的 16%；窗口不等于可用空间。</li>
+<li>压缩是带事务的 surface 改写：压力检测 → 剪枝 → 摘要（含缩减检查）→ surface replacement，全程由 start/end 标记对加锁。</li>
+<li>Skills 用“常驻目录 + 按需正文”把指令成本摊到命中之后；目录本身是常驻税，也会膨胀。</li>
+<li>Token meter 是预算的唯一度量来源；状态栏数字不是同一时刻的原子快照，不能用于门控。</li>
+<li>缓存友好布局把“变化频率”变成“位置”：静态层与半静态层是可复用前缀，动态层只能追加、不改写，易变字段放最后；布局错了，缓存、压缩、换模型都不会有效（账单换算见第 19 章 19.4）。</li>
+</ol>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span><span class="callout-title">如果某条约束<strong>跨几十步都不能丢</strong>，那么放进系统提示词或标记 <code>required</code> 的运行时上下文，不要只写在对话里。</span></div><div class="callout-body"><p>如果某个事实<strong>会频繁变化</strong>，那么放进运行时上下文，不要放进系统提示词段，否则每次变化都重写头节点。
+如果团队在调压缩阈值，那么先量固定开销：系统提示词 + 工具 schema 占了多少。
+如果要做长会话产品，那么先接 token meter 再做压缩策略，没有度量的阈值等于拍脑袋。
+如果技能超过 20 个，那么先做作用域收敛与描述上限，再考虑压缩。
+如果怀疑“模型忘了”，那么先确认那条信息在哪一层，再怀疑模型。
+如果缓存命中率上不去，那么先查前缀里有没有时间戳、请求 ID 或按权限动态排序的工具；布局修复通常比调压缩阈值更早见效。</p>
+</div></div>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>★ 为什么 DSH 把系统提示词写成 <code>system/message</code> surface 节点，而不是请求里的 system 字段？这个选择分别给回放、缓存和压缩带来什么影响？</li>
+<li>★★ 给定窗口 W = 128,000、输出预留 O = 8,192、余量 B = 65,536，按默认策略算出压缩阈值与保留尾部；如果系统提示词与工具 schema 合计 20,000 token，留给可压缩历史的空间还剩多少？这个部署合理吗？</li>
+<li>★★★ 设计一个“压缩后仍必须保留”的约束清单机制。你会把它放在系统提示词、运行时上下文，还是压缩摘要的固定栏目里？分别评估可靠性、成本与失效模式。</li>
+<li>★ 动手题：写一个最小的提示词段插件（注册两个段 + 一个变量），再用一个 <code>system-prompt/assemble</code> 监听器在末尾追加一行运行环境说明。然后回答：如果你把这个监听器改成往中间插入内容，会发生什么？为什么？</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><code>docs/subsystems/system-prompt.zh.md</code>：装配上下文、段落、上下文、工具提供方与 waterfall 的完整契约，本章 8.2 节的权威出处。</li>
+<li><code>docs/subsystems/compaction.zh.md</code>：压缩事件、事务、锁与结果类型的准确词汇；建议配合 <code>packages/compaction/compaction-basic/README.zh.md</code> 一起读默认策略。</li>
+<li><code>docs/subsystems/skills.zh.md</code>：发现优先级、目录约束、调用策略与加载路径；8.6 节的数字与规则都来自这里。</li>
+<li><code>docs/subsystems/token-meter.zh.md</code>：压力投影与表层定价的边界，尤其是“字段不是原子快照”这条警告。</li>
+<li><code>packages/core/system-prompt/README.zh.md</code>：注册段、变量、工具 schema 提供方的使用说明，以及模型体验与 KV 缓存影响。</li>
+<li><code>packages/core/system-prompt/src/index.ts</code>：本章源码考古的出处，重点看 <code>renderPrompt</code> 与 <code>assemble()</code> 的收尾十行。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch07-tools-pipeline.html"><span class="pager-label">上一章</span><span class="pager-title">工具系统与执行流水线</span></a>
+<a class="pager-slot pager-next" href="ch09-memory-goal-plan.html"><span class="pager-label">下一章</span><span class="pager-title">记忆、目标与计划</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子一个真实的问题">引子：一个真实的问题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#81-三段输入而不是一段">8.1 三段输入，而不是一段</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#82-装配流水线贡献排序waterfall渲染">8.2 装配流水线：贡献、排序、waterfall、渲染</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#83-工具-schema每次请求都在付的固定开销">8.3 工具 schema：每次请求都在付的固定开销</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#84-上下文是预算不是仓库">8.4 上下文是预算，不是仓库</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#85-压缩从压力到-surface-replacement">8.5 压缩：从压力到 surface replacement</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#851-三条触发路径">8.5.1 三条触发路径</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#852-压缩的四个阶段">8.5.2 压缩的四个阶段</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#853-事务与锁">8.5.3 事务与锁</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#86-skills把按需做成机制">8.6 Skills：把“按需”做成机制</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#87-缓存友好的上下文布局">8.7 缓存友好的上下文布局</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#88-token-meter没有度量就没有预算">8.8 Token meter：没有度量就没有预算</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#89-四类失败模式">8.9 四类失败模式</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#源码考古">源码考古</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+<script src="assets/js/mechanisms-a.js" defer></script><script src="assets/js/mechanisms-b.js" defer></script><script src="assets/js/mechanism-view.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>附录 A 术语表 · Agent Harness 原理与工程</title>
+<meta name="description" content="附录 A 术语表 附录体例 ：本附录不设学习目标、引子、本章小结与思考题；图、表以附录字母编号（如 图 A-1、表 E-1），不占用正文章号。 读完第二篇再回头翻前面的章节，你大概率会遇到这样一种卡顿：同一个词，在第 1 章是“一句话能解释清楚的概念”，到第 6 章变成了一个有状态机的机制，到第 12 章又变成了安全边界上的一道闸门。术语没有被重新定义，只是被逐层加厚了。本附录把全书反复出现的 58 个术语收进一张可查的地图：每个术语给出中英对照、一句在本书语境下成立的定义，以及它第一次被系统讲解的章节。它不替代正文，而是帮你在“读到一半忘了这个词指什么”时，用十秒钟找回上下文。 如何使用术语表 先按组找，再按字母找。 58 个术语分成四组：核心概念（A.1）、DSH 机制（A.2）、数据与评测（A.3）、产业与协议（A.4）。组内按英文术语的字母序排列，中文名词按 STYLEGUIDE 第 6 节的统一译法给出，不另造译名。 “首现”列不是词频统计。 它指该概念第一次被 系统讲解 的章节；有些词在更早章节有过一句带过式的提及（例如第 1 章就出现过“沙箱”“投影”），但那不构成定义。若同一概念在后文有专门展开，括号里会注明详解章节。 一条定义只回答一个问题：在本书里它指什么。 需要完整语义时，请回到“首现”章节；需要 DSH 官方口径时，以仓库中的 docs/glossary.zh.md 与对应子系统文档为准。本书与官方文档冲突时，按 STYLEGUIDE 第 7 节以官方文档为准，并在正文中说明差异。 标注“附录补”的条目 是产业侧常用、但本书正文尚未展开的协议或概念（如 A2A），收进表里是为了让你在读外部资料时能对上号；其余条目按正文核查过，可在“首现”章节找到落点。 中英对照检索提示 ：本表第一列是英文（或英文缩写），第二列是本书统一译名。在网页版中直接用浏览器查">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">附录</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item is-current"><a href="appendix-a-glossary.html" aria-current="page"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">附录</span>
+<span class="doc-part">附录</span>
+<span class="doc-reading">约 15 分钟 · 6,391 字</span></div>
+<div class="doc-body">
+<h1 id="附录-a-术语表">附录 A　术语表<a class="anchor" href="#附录-a-术语表" aria-label="本节锚点" title="锚点">#</a></h1>
+<blockquote>
+<p><strong>附录体例</strong>：本附录不设学习目标、引子、本章小结与思考题；图、表以附录字母编号（如 图 A-1、表 E-1），不占用正文章号。</p>
+</blockquote>
+<p>读完第二篇再回头翻前面的章节，你大概率会遇到这样一种卡顿：同一个词，在第 1 章是“一句话能解释清楚的概念”，到第 6 章变成了一个有状态机的机制，到第 12 章又变成了安全边界上的一道闸门。术语没有被重新定义，只是被逐层加厚了。本附录把全书反复出现的 58 个术语收进一张可查的地图：每个术语给出中英对照、一句在本书语境下成立的定义，以及它第一次被系统讲解的章节。它不替代正文，而是帮你在“读到一半忘了这个词指什么”时，用十秒钟找回上下文。</p>
+<h2 id="如何使用术语表">如何使用术语表<a class="anchor" href="#如何使用术语表" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><strong>先按组找，再按字母找。</strong> 58 个术语分成四组：核心概念（A.1）、DSH 机制（A.2）、数据与评测（A.3）、产业与协议（A.4）。组内按英文术语的字母序排列，中文名词按 STYLEGUIDE 第 6 节的统一译法给出，不另造译名。</li>
+<li><strong>“首现”列不是词频统计。</strong> 它指该概念第一次被<strong>系统讲解</strong>的章节；有些词在更早章节有过一句带过式的提及（例如第 1 章就出现过“沙箱”“投影”），但那不构成定义。若同一概念在后文有专门展开，括号里会注明详解章节。</li>
+<li><strong>一条定义只回答一个问题：在本书里它指什么。</strong> 需要完整语义时，请回到“首现”章节；需要 DSH 官方口径时，以仓库中的 <code>docs/glossary.zh.md</code> 与对应子系统文档为准。本书与官方文档冲突时，按 STYLEGUIDE 第 7 节以官方文档为准，并在正文中说明差异。</li>
+<li><strong>标注“附录补”的条目</strong>是产业侧常用、但本书正文尚未展开的协议或概念（如 A2A），收进表里是为了让你在读外部资料时能对上号；其余条目按正文核查过，可在“首现”章节找到落点。</li>
+</ul>
+<p><strong>中英对照检索提示</strong>：本表第一列是英文（或英文缩写），第二列是本书统一译名。在网页版中直接用浏览器查找（⌘F / Ctrl+F）英文词最快；查中文时注意一词多译的情况已尽量收敛，例如“压缩”统一指 compaction，“任务板”统一指 shared task board，“轮次/步骤”严格对应 turn/step，不混用。若你从外部资料带来了别名（如“上下文压缩”“智能体循环”“子智能体”），先回到本表确认它对应哪个标准词，再继续读正文，可以避免把两个机制当成一个。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="cards cards-4">
+      <div class="card">
+        <span class="card-kicker">01</span>
+        <h4>核心概念 · 15 条</h4>
+        <p>Harness、Agent、Turn、Step、会话事件……回答“这是什么”。</p>
+        <span class="card-tag">第 1–2 章</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">02</span>
+        <h4>DSH 机制 · 27 条</h4>
+        <p>插件、seam、投影、压缩、子代理……回答“它怎么运转”。</p>
+        <span class="card-tag">第 5–13 章</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">03</span>
+        <h4>数据与评测 · 7 条</h4>
+        <p>轨迹、遥测、评估、检索……回答“怎么证明它行”。</p>
+        <span class="card-tag">第 4、11 章</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">04</span>
+        <h4>产业与协议 · 9 条</h4>
+        <p>A2A、MCP、五层模型、语义层、ROI……回答“怎么接、企业怎么选”。</p>
+        <span class="card-tag">第 15–16 章</span>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 A-1　术语表按“是什么—怎么转—怎么证—怎么选”四层组织：读机制卡住时回第 1 组，读源码卡住时回第 2 组，做评估与选型时回第 3、4 组（来源：本书术语体系整理）</figcaption>
+</figure>
+<h2 id="a1-核心概念从-harness-到-turn">A.1 核心概念：从 Harness 到 Turn<a class="anchor" href="#a1-核心概念从-harness-到-turn" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>这一组是全书的地基。它们的共同特点是：定义很短，但每一次被使用都会带入新的约束。比如 Turn 只有一句话，但“什么时候打开、什么时候关闭”决定了第 6 章整章的状态机；Harness 只有一句话，但“包在模型外面的应用框架与运行时”决定了第 1 章三层职责的划分。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>英文术语</th>
+<th>中文译名</th>
+<th>一句话定义</th>
+<th>首现</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Agent</td>
+<td>智能体</td>
+<td>由模型与 Harness 共同构成、能感知输入、做决策并执行动作的系统；模型负责“会不会”，Harness 负责“怎么把活干对”。</td>
+<td>第 1 章</td>
+</tr>
+<tr>
+<td>Agent loop</td>
+<td>Agent 循环</td>
+<td>组织上下文 → 模型提议 → 过闸门 → 工具执行 → 验证结果，直到不再欠工作或触发终止条件的循环。</td>
+<td>第 1 章</td>
+</tr>
+<tr>
+<td>Agent platform</td>
+<td>智能体平台</td>
+<td>管“有哪些智能体、谁能用、怎么发布”的产品层，与管“一个智能体怎么把活干对”的 Harness 层职责不同。</td>
+<td>第 1 章</td>
+</tr>
+<tr>
+<td>Capability（five capabilities）</td>
+<td>能力（Harness 五件能力）</td>
+<td>Harness 必须补齐的五件事：上下文、工具、编排、护栏、验证与运营；它们与模型的五个短板一一对应。</td>
+<td>第 1 章</td>
+</tr>
+<tr>
+<td>Context engineering</td>
+<td>上下文工程</td>
+<td>决定模型每一步“看见什么、看见多少、以什么顺序看见”的工程：装配、预算、压缩与按需加载。</td>
+<td>第 8 章</td>
+</tr>
+<tr>
+<td>Context window</td>
+<td>上下文窗口</td>
+<td>一次模型请求可容纳的 token 上限；它是预算而不是仓库，窗口大小不等于可用空间。</td>
+<td>第 1 章（第 8 章详解）</td>
+</tr>
+<tr>
+<td>Guardrail</td>
+<td>护栏</td>
+<td>在动作执行前或执行中限制模型行为的机制总称，包括权限、审批、守卫、沙箱与拦截规则。</td>
+<td>第 1 章</td>
+</tr>
+<tr>
+<td>Harness</td>
+<td>Harness（挽具）</td>
+<td>包在模型外面的应用框架与运行时，负责上下文、工具、编排、护栏与验证；“挽具”一词强调它把模型的能力套住并导向任务。</td>
+<td>第 1 章</td>
+</tr>
+<tr>
+<td>Orchestration</td>
+<td>编排</td>
+<td>让多个步骤、工具与子任务按正确顺序推进的控制能力；在本书里它不是一个并列模块，而就是循环本身。</td>
+<td>第 1 章</td>
+</tr>
+<tr>
+<td>Session</td>
+<td>会话</td>
+<td>一段持续对话与执行的持久容器；在 DSH 中，一个会话对应一份仅追加的事件日志。</td>
+<td>第 2 章</td>
+</tr>
+<tr>
+<td>Session event</td>
+<td>会话事件</td>
+<td>写入会话日志的持久事实记录；遵循“模型可见即已记录”，是恢复、回放与审计的共同真源。</td>
+<td>第 2 章</td>
+</tr>
+<tr>
+<td>Step</td>
+<td>步骤</td>
+<td>一次模型请求，以及由该响应引发的工具执行；一个 Turn 包含 0 个或多个 Step。</td>
+<td>第 2 章</td>
+</tr>
+<tr>
+<td>System prompt</td>
+<td>系统提示词</td>
+<td>每次请求都携带的身份、规则与环境说明，由多个有序段装配而成，是上下文里最稳定的固定开销。</td>
+<td>第 2 章（第 8 章详解）</td>
+</tr>
+<tr>
+<td>Tool call</td>
+<td>工具调用</td>
+<td>模型以结构化参数请求 Harness 执行某个工具的一次动作；真正执行发生在 Harness 一侧，模型只提议。</td>
+<td>第 2 章</td>
+</tr>
+<tr>
+<td>Turn</td>
+<td>轮次</td>
+<td>会话中一次把已接纳输入排空的过程：在领取首条输入前打开，在模型与工具不再欠工作时关闭。</td>
+<td>第 2 章</td>
+</tr>
+</tbody></table></div>
+<h2 id="a2-dsh-机制从插件到子代理">A.2 DSH 机制：从插件到子代理<a class="anchor" href="#a2-dsh-机制从插件到子代理" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>这一组是第二篇的骨架。读 DSH 源码时最容易混淆的，不是类型名，而是“一个词到底横跨几个包”。例如 seam 不是某个包，而是一组角色约定；projection 不是某个函数，而是一类纯函数单元；sandbox 既是能力名，也是一个 <code>ctx</code> 键。本表把每个词锚定到它在机制里的位置，遇到不确定的实现细节时，回到“首现”章节或对应的 <code>docs/subsystems/*.zh.md</code>。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>英文术语</th>
+<th>中文译名</th>
+<th>一句话定义</th>
+<th>首现</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Activation</td>
+<td>激活</td>
+<td>子代理或目标续跑在执行期的运行权限与树成员关系记录；它不参与持久回放，恢复后需要显式重新授权。</td>
+<td>第 9 章（第 10 章详解）</td>
+</tr>
+<tr>
+<td>Agent Teams</td>
+<td>代理团队</td>
+<td>根会话开启后提供的共享任务板协作模式：任务带 owner、依赖与写域，由多个代理并行推进同一目标。</td>
+<td>第 10 章</td>
+</tr>
+<tr>
+<td>Approval</td>
+<td>审批</td>
+<td>敏感动作执行前向人征求一次性允许或拒绝的 seam；没有可用应答者时按拒绝处理。</td>
+<td>第 1 章（第 12 章详解）</td>
+</tr>
+<tr>
+<td>Bundle</td>
+<td>组合包</td>
+<td>声明 <code>dsh.bundle.patch</code> 的可安装补丁层；启动器把多个组合包按序叠成具名 profile。</td>
+<td>第 5 章</td>
+</tr>
+<tr>
+<td>Checkpoint</td>
+<td>检查点</td>
+<td>在下一步动作前把模型请求、顶层工具副作用与已完成步骤持久化的策略，用来界定崩溃后哪些工作算数。</td>
+<td>第 11 章</td>
+</tr>
+<tr>
+<td>Compaction</td>
+<td>压缩</td>
+<td>上下文压力升高时，把较早历史改写为一个摘要节点并替换原 surface 的机制；只遮蔽、不删除日志。</td>
+<td>第 8 章</td>
+</tr>
+<tr>
+<td>Cordis</td>
+<td>Cordis</td>
+<td>DSH 底层的插件框架：服务贡献到共享上下文、类型化事件分发、注册即副作用且可逆。</td>
+<td>第 5 章</td>
+</tr>
+<tr>
+<td>Effect</td>
+<td>副作用</td>
+<td>Cordis 中的注册约定：每次贡献都通过 <code>ctx.effect()</code> 或 <code>ctx.on()</code> 登记，返回 disposer，卸载即撤销。</td>
+<td>第 5 章</td>
+</tr>
+<tr>
+<td>Extension point</td>
+<td>扩展点</td>
+<td>官方允许插件挂接的稳定面：工具、命令、服务、事件、prompt section、Skill、MCP、UI slot 等。</td>
+<td>第 5 章（第 13 章详解）</td>
+</tr>
+<tr>
+<td>Fork</td>
+<td>派生</td>
+<td>从父代理已完成轮次复制上下文、另起一条执行线的委派方式；不继承当前 turn，也不持续同步。</td>
+<td>第 6 章（第 10 章详解）</td>
+</tr>
+<tr>
+<td>Generation</td>
+<td>代际</td>
+<td>会话日志的不可变版本化文件（v0→v4 等）；迁移只新增代际，不原地改旧文件。</td>
+<td>第 11 章</td>
+</tr>
+<tr>
+<td>Goal</td>
+<td>目标</td>
+<td>每个会话至多一个的持久完成目标，带 active/paused/blocked/complete 相位与 Round 上限；它是状态，不是调度器。</td>
+<td>第 9 章</td>
+</tr>
+<tr>
+<td>Guard</td>
+<td>守卫</td>
+<td>工具执行流水线中的单调策略钩子：只能返回拒绝原因或弃权，不能“放行”，因此后置策略无法推翻前置拒绝。</td>
+<td>第 2 章（第 7、12 章详解）</td>
+</tr>
+<tr>
+<td>Plugin</td>
+<td>插件</td>
+<td>DSH 里最小的可组合单元：向共享上下文贡献服务、事件或注册，并可被整体替换或卸载。</td>
+<td>第 1 章（第 5 章详解）</td>
+</tr>
+<tr>
+<td>Profile</td>
+<td>Profile（配置档）</td>
+<td><code>dsh</code> 的具名启动配置（web/headless/sdk/acp 等），由基础组合包与多层 patch 叠加而成。</td>
+<td>第 5 章</td>
+</tr>
+<tr>
+<td>Projection</td>
+<td>投影</td>
+<td>把已提交会话事件折叠为某个派生当前值的纯函数单元；同一份日志可投影出模型历史、UI 状态与统计。</td>
+<td>第 2 章（第 11 章详解）</td>
+</tr>
+<tr>
+<td>PTC</td>
+<td>程序化工具调用</td>
+<td>Programmatic Tool Calling：让模型写一段程序、由运行时执行并在其中调用工具，把多次往返压成一次程序执行。</td>
+<td>第 3 章（第 7 章详解）</td>
+</tr>
+<tr>
+<td>Sandbox</td>
+<td>沙箱</td>
+<td>把子进程限制在文件效果策略下的能力 seam，模式包括 read-only、workspace-write 与 danger-full-access。</td>
+<td>第 1 章（第 12 章详解）</td>
+</tr>
+<tr>
+<td>Scope</td>
+<td>作用域</td>
+<td>按 agent 划分的注册单位：一项贡献要么全局可见，要么归属恰好一个 scope key；子代理不继承父作用域。</td>
+<td>第 2 章（第 5 章详解）</td>
+</tr>
+<tr>
+<td>Seam</td>
+<td>seam（接缝）</td>
+<td>一种由 Service Definition、Service Provider 与 Consumer 三角色共同构成的可替换能力；缺任一角色都不算 seam。</td>
+<td>第 2 章（第 5 章详解）</td>
+</tr>
+<tr>
+<td>Session log</td>
+<td>会话日志</td>
+<td>一个会话一份的仅追加 JSONL 事件日志，按 seq 排序、按 generation 发布，是恢复与回放的唯一真源。</td>
+<td>第 1 章（第 6、11 章详解）</td>
+</tr>
+<tr>
+<td>Skill</td>
+<td>技能（Skill）</td>
+<td>按需加载的可复用任务指令：常驻一份轻量目录，命中后加载完整 <code>SKILL.md</code> 正文，以渐进披露控制成本。</td>
+<td>第 1 章（第 8、13 章详解）</td>
+</tr>
+<tr>
+<td>Spill</td>
+<td>溢写</td>
+<td>把超大文本移出模型上下文、落盘保存并返回定位与取回指引的机制；它不替代备份。</td>
+<td>第 11 章</td>
+</tr>
+<tr>
+<td>Subagent</td>
+<td>子代理</td>
+<td>由父代理委派、在隔离上下文中执行子任务的 agent；它本身是一条能力 seam，可接进程内或进程外提供方。</td>
+<td>第 1 章（第 10 章详解）</td>
+</tr>
+<tr>
+<td>Todo</td>
+<td>待办列表</td>
+<td>会话级任务列表：整表替换、单一所有者，是投影出来的执行进度，不是共享任务板。</td>
+<td>第 9 章</td>
+</tr>
+<tr>
+<td>Token meter</td>
+<td>Token 计量</td>
+<td>从持久会话日志测量请求量与上下文压力的服务，是压缩阈值与预算告警的唯一度量来源。</td>
+<td>第 8 章</td>
+</tr>
+<tr>
+<td>Waterfall</td>
+<td>瀑布钩子</td>
+<td>Cordis 的事件分发模式之一：监听器必须调用 <code>next()</code> 委托，因此可以拦截、改写或短路后续处理。</td>
+<td>第 5 章（第 6 章详解）</td>
+</tr>
+</tbody></table></div>
+<h2 id="a3-数据评测与协议">A.3 数据、评测与协议<a class="anchor" href="#a3-数据评测与协议" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>这一组回答“怎么证明它行”。注意两个容易混淆的边界：<strong>轨迹（Trace）是证据，评估（eval）是判决</strong>——轨迹记录发生了什么，评估用任务集判断好不好；<strong>基准（benchmark）是外部坐标，内部评估才是决策依据</strong>——公开基准能证明“Harness 值得投入”，但不能替你回答“这个场景能不能上线”。协议类的 MCP、ACP、A2A 放在下一组，因为它们的重点是“怎么接出去”，不是“怎么度量”。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>英文术语</th>
+<th>中文译名</th>
+<th>一句话定义</th>
+<th>首现</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Benchmark</td>
+<td>基准</td>
+<td>公开任务集的标准化度量（如 Terminal-Bench、SWE-bench）；能证明方向，不能替代你的内部评估集。</td>
+<td>第 4 章</td>
+</tr>
+<tr>
+<td>Evaluation</td>
+<td>评估</td>
+<td>用任务集、指标与判定规则度量 agent 能力与回归的系统工程；没有评估集就没有可持续的优化。</td>
+<td>第 4 章</td>
+</tr>
+<tr>
+<td>Observability</td>
+<td>可观测性</td>
+<td>通过日志、指标与轨迹回答“当时模型看到了什么、做了什么、为什么”的能力。</td>
+<td>第 2 章（第 11 章详解）</td>
+</tr>
+<tr>
+<td>RAG</td>
+<td>检索增强生成</td>
+<td>先从知识库检索、再把结果注入上下文供模型生成的方法；在本书里它属于“知识与上下文”层的能力。</td>
+<td>第 9 章</td>
+</tr>
+<tr>
+<td>Session query</td>
+<td>会话检索</td>
+<td>对实时与持久会话历史做精确读取、过滤、关系追踪与全文搜索的能力；检索命中只是线索，回读日志才是证据。</td>
+<td>第 9 章</td>
+</tr>
+<tr>
+<td>Telemetry</td>
+<td>遥测</td>
+<td>把运行事件与指标送出进程的通道（DSH 用 OTel）；出厂默认不带脱敏规则，开启前必须先挂规则。</td>
+<td>第 11 章</td>
+</tr>
+<tr>
+<td>Trace</td>
+<td>轨迹（Trace）</td>
+<td>一次运行的可回放记录：按序排列的会话事件、步骤、工具调用与结果；排障时先看轨迹，再怀疑模型。</td>
+<td>第 1 章（第 11 章详解）</td>
+</tr>
+</tbody></table></div>
+<h2 id="a4-产业与协议词汇">A.4 产业与协议词汇<a class="anchor" href="#a4-产业与协议词汇" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>最后一组分两类：<strong>协议</strong>（A2A、ACP、MCP）回答“能力怎么接出去”，<strong>产业与治理</strong>（五层模型、语义层、ROI、供应链、锁定）回答“企业怎么选、怎么算账”。它们不是 DSH 内部机制，但会出现在选型会、预算表与合规评审里。本书的用法有一个共同点：<strong>先问边界，再问能力</strong>——协议兼容性、供应链风险、锁定效应与语义口径，往往比“这个项目支持多少工具”更早决定项目成败。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>英文术语</th>
+<th>中文译名</th>
+<th>一句话定义</th>
+<th>首现</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>A2A</td>
+<td>智能体间协议</td>
+<td>Agent-to-Agent Protocol：让不同智能体互相发现、委派与协作的行业协议；本书正文尚未展开，仅作术语储备。</td>
+<td>附录补</td>
+</tr>
+<tr>
+<td>ACP</td>
+<td>Agent Client Protocol</td>
+<td>把持久 agent 以 JSON-RPC stdio 暴露给自动化客户端的协议；DSH 的 <code>acp</code> profile 即其服务端。</td>
+<td>第 5 章</td>
+</tr>
+<tr>
+<td>Five-layer model</td>
+<td>五层能力模型</td>
+<td>资料 3 提出的企业 AI 分层：AI 应用、Agent 与 Skills、知识与上下文、评测与观测、数据与素材，另有横切的基础支撑。</td>
+<td>第 15 章</td>
+</tr>
+<tr>
+<td>MCP</td>
+<td>模型上下文协议</td>
+<td>Model Context Protocol：把外部服务器的工具、资源与指令接入模型上下文的标准协议。</td>
+<td>第 2 章（第 13 章详解）</td>
+</tr>
+<tr>
+<td>Prompt injection</td>
+<td>提示词注入</td>
+<td>来自文件、网页或工具结果的指令性文本诱导模型越权或偏离任务；防线在执行侧，不能只靠提示词。</td>
+<td>第 3 章（第 12 章详解）</td>
+</tr>
+<tr>
+<td>ROI</td>
+<td>投资回报</td>
+<td>Harness 经济学的算账口径：这类场景里自动化率与返工率通常比 token 单价更敏感。</td>
+<td>第 4 章</td>
+</tr>
+<tr>
+<td>Semantic layer</td>
+<td>语义层</td>
+<td>把业务指标、维度与口径映射到数据查询的中间层；没有它，自然语言问数只能在字段名上碰运气。</td>
+<td>第 15 章（第 16 章详解）</td>
+</tr>
+<tr>
+<td>Supply chain</td>
+<td>供应链</td>
+<td>插件、MCP 服务器与第三方技能等外部依赖引入的风险面；权限、来源与版本都要审计。</td>
+<td>第 12 章（第 16 章详解）</td>
+</tr>
+<tr>
+<td>Vendor lock-in</td>
+<td>厂商锁定</td>
+<td>更换模型、框架或平台时被专有接口、数据格式与插件生态绑住的成本；选型时要预留退路。</td>
+<td>第 16 章</td>
+</tr>
+</tbody></table></div>
+<h2 id="a5-小结与延伸阅读">A.5 小结与延伸阅读<a class="anchor" href="#a5-小结与延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>术语的价值不在“背下来”，而在<strong>读到时能立刻判断它属于哪一层</strong>：概念层判断边界，机制层判断职责，评测层判断证据，产业层判断取舍。</li>
+<li>最容易混淆的三对词：<strong>Turn / Step</strong>（外层事务与内层循环）、<strong>轨迹（Trace）/ 评估（eval）</strong>（记录与判决）、<strong>子代理（subagent）/ Agent Teams</strong>（执行单元与协作机制）。</li>
+<li>看到一个新词，先问三个问题：它是一次性动作还是持久状态？它属于哪个 seam 角色？它出错时应该看哪份证据？答完这三个问题，多数术语就不用查表了。</li>
+</ul>
+<p>延伸阅读：</p>
+<ul>
+<li><code>research/dsh-repo/docs/glossary.zh.md</code>：DSH 官方术语表，seam、scope、turn、step、Round 的权威定义，本书译名与之对齐。</li>
+<li><a href="ch02-agent-anatomy.html" class="link-internal">第 2 章</a>：Agent、Turn、Step、ToolCall 四个词的第一次系统定义。</li>
+<li><a href="ch05-dsh-overview.html" class="link-internal">第 5 章</a>：插件、Cordis、seam、scope 的机制上下文。</li>
+<li><a href="ch08-context-engineering.html" class="link-internal">第 8 章</a>与<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>：压缩、投影、代际、检查点的完整展开。</li>
+<li><a href="appendix-b-source-map.html" class="link-internal">附录 B</a>：把本表第 2 组的术语落到具体包与文件。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="27-practicum.html"><span class="pager-label">上一章</span><span class="pager-title">项目经理实训</span></a>
+<a class="pager-slot pager-next" href="appendix-b-source-map.html"><span class="pager-label">下一章</span><span class="pager-title">附录 B　DSH 源码地图</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#如何使用术语表">如何使用术语表</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#a1-核心概念从-harness-到-turn">A.1 核心概念：从 Harness 到 Turn</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#a2-dsh-机制从插件到子代理">A.2 DSH 机制：从插件到子代理</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#a3-数据评测与协议">A.3 数据、评测与协议</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#a4-产业与协议词汇">A.4 产业与协议词汇</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#a5-小结与延伸阅读">A.5 小结与延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 15 章 企业 AI 的五层能力模型 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 15 章 企业 AI 的五层能力模型 一家制造企业用开源工具搭了个“自然语言问数”入口（构造案例，流程取自资料 3 的 WrenAI 教程）：老板问“上季度华东区毛利率”，屏幕几秒就给出数字，演示会上掌声一片。三个月后正式上线，同一个问题在两次会话里给出了两个不同的数字；再追问“这个数是怎么算的”，系统答不上来。复盘时团队才发现：演示库是干净的样例库，正式库有三套口径；模型没有语义层可依，只能猜字段；系统没有留下轨迹（Trace），无法复核。问题不在“AI 不够聪明”，而在应用层下面还缺着知识与上下文层、评测与观测层、数据与素材层。本章借助资料 3 的五层框架回答一个问题：企业要把 AI 用起来，除了“做一个 Agent”，还需要建哪些层，层与层之间如何咬合。 本章学习目标 能画出资料 3 的五层金字塔与横切基础支撑，并说清每一层解决什么问题、向上层提供什么接口、向下层提出什么要求。 能解释“评测与观测”为什么必须横切所有层，并说明资料 3 把它排成第 04 层的局限与本书的修正。 能用五层成熟度自评表给所在企业打分，并据此排出补层顺序，而不是按产品清单平铺。 能对五层分别判断“自建还是采购”，并列出各层的预算、组织与验收问题。 能说明 Harness 在第 2 层的位置、它与第 3/4/5 层的依赖关系，并把本书章节映射到五层上。 引子：一个真实的问题 资料 3 是杰哥 AI 实验室公开的“企业 AI 解决方案架构”页。它把企业 AI 分成五个解决方案层级：01 AI 应用、02 Agent 与 Skills、03 知识与上下文、04 评测与观测、05 数据与素材，另有一组横切的基础支撑（身份 Authentik、模型网关 New API、运维 1Panel）。每个产品只出现在一层，状态分“已部署 / 已接入 / 候选方案”三种，并写明“依据仓库部署记录，非实时健康状">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第四篇　产业：企业 AI 的五层能力模型</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item is-current"><a href="ch15-enterprise-five-layers.html" aria-current="page"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 15 章</span>
+<span class="doc-part">第四篇　产业：企业 AI 的五层能力模型</span>
+<span class="doc-reading">约 36 分钟 · 15,048 字</span></div>
+<div class="doc-body">
+<h1 id="第-15-章-企业-ai-的五层能力模型">第 15 章　企业 AI 的五层能力模型<a class="anchor" href="#第-15-章-企业-ai-的五层能力模型" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>一家制造企业用开源工具搭了个“自然语言问数”入口（构造案例，流程取自资料 3 的 WrenAI 教程）：老板问“上季度华东区毛利率”，屏幕几秒就给出数字，演示会上掌声一片。三个月后正式上线，同一个问题在两次会话里给出了两个不同的数字；再追问“这个数是怎么算的”，系统答不上来。复盘时团队才发现：演示库是干净的样例库，正式库有三套口径；模型没有语义层可依，只能猜字段；系统没有留下轨迹（Trace），无法复核。问题不在“AI 不够聪明”，而在应用层下面还缺着知识与上下文层、评测与观测层、数据与素材层。本章借助资料 3 的五层框架回答一个问题：企业要把 AI 用起来，除了“做一个 Agent”，还需要建哪些层，层与层之间如何咬合。</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能画出资料 3 的五层金字塔与横切基础支撑，并说清每一层解决什么问题、向上层提供什么接口、向下层提出什么要求。</li>
+<li>能解释“评测与观测”为什么必须横切所有层，并说明资料 3 把它排成第 04 层的局限与本书的修正。</li>
+<li>能用五层成熟度自评表给所在企业打分，并据此排出补层顺序，而不是按产品清单平铺。</li>
+<li>能对五层分别判断“自建还是采购”，并列出各层的预算、组织与验收问题。</li>
+<li>能说明 Harness 在第 2 层的位置、它与第 3/4/5 层的依赖关系，并把本书章节映射到五层上。</li>
+</ul>
+<h2 id="引子一个真实的问题">引子：一个真实的问题<a class="anchor" href="#引子一个真实的问题" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>资料 3 是杰哥 AI 实验室公开的“企业 AI 解决方案架构”页。它把企业 AI 分成五个解决方案层级：01 AI 应用、02 Agent 与 Skills、03 知识与上下文、04 评测与观测、05 数据与素材，另有一组横切的基础支撑（身份 Authentik、模型网关 New API、运维 1Panel）。每个产品只出现在一层，状态分“已部署 / 已接入 / 候选方案”三种，并写明“依据仓库部署记录，非实时健康状态”“内部组件不提供虚假的公网入口”。</p>
+<p>这页最值得学的地方，不是它列了哪些产品，而是它把三件事分开了：<strong>我能演示（已部署）、我接入了（已接入）、我考虑过（候选）</strong>。多数企业的架构图恰恰把这三件事混成一面“合作伙伴墙”。但它也有一个副作用：这页只回答“这类需求可以用什么产品”，不回答“我缺哪一层、先补哪一层、补到什么程度算合格”。而后者才是管理者真正要拍板的事。</p>
+<p>把视角拉回开头的制造企业，缺层顺序其实很清楚：问数不准，缺的是第 3 层的语义模型与第 5 层的口径治理；答不上“怎么算的”，缺的是第 4 层的轨迹；反复出现同一错误，缺的是评测集。应用层看起来是入口，实际上是五层里最后被“补齐”的那一层。本章要做的，就是把这五层从一张方案清单，变成一套可以检查、可以验收、可以排期的能力模型。</p>
+<h2 id="151-五层总览一张按解决什么问题划分的栈">15.1 五层总览：一张按“解决什么问题”划分的栈<a class="anchor" href="#151-五层总览一张按解决什么问题划分的栈" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>先把来源和边界说清楚。资料 3 是一个个人实验室的解决方案架构页与零基础教程站，不是行业标准，也不是厂商白皮书；它的层名、产品归类与状态定义都出自一个团队的部署清单。本书采用它，是因为它提供了一个罕见的角度：<strong>按“解决什么问题”分层，而不是按“谁调用谁”分层</strong>；一个产品只归一层，避免把同一个底层组件在多层重复罗列。这跟很多“能力全景图”（把数据库同时画在数据层、AI 层、应用中台）相比，更容易判断“我这一层缺什么”。</p>
+<p>五层与横切支撑的关系如图 15-1。金字塔的宽度有两重含义：越往下，越接近企业已有的数据与基础设施，越“通用”；越往上，越贴近业务入口，越“场景化”。宽度在底，意味着上层的变化频率高于下层，下层必须稳定到可以被多层复用。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="pyramid">
+      <div class="pyramid-row" data-level="1"><span class="p-label">AI 应用</span><span class="p-desc">业务入口 · 数据问答 · 智能交互（代表：Multica、WrenAI、Open WebUI）</span></div>
+      <div class="pyramid-row" data-level="2"><span class="p-label">Agent 与 Skills</span><span class="p-desc">Agent Harness · 技能目录 · 工具执行（代表：SkillHub、MCPHub、Codex、Pi）</span></div>
+      <div class="pyramid-row" data-level="3"><span class="p-label">知识与上下文</span><span class="p-desc">企业知识 · 记忆 · 关系图谱（代表：Semantica、Cognee、Mem0）</span></div>
+      <div class="pyramid-row" data-level="4"><span class="p-label">评测与观测</span><span class="p-desc">Eval · Prompt 回归 · 轨迹 · 质量分析（代表：Langfuse、Promptfoo）</span></div>
+      <div class="pyramid-row" data-level="5"><span class="p-label">数据与素材</span><span class="p-desc">对象存储 · SQL 分析 · 数据语义服务（代表：RustFS、ClickHouse、Wren Core）</span></div>
+    </div>
+  </div>
+  <figcaption>图 15-1　企业 AI 的五层金字塔：层名与顺序严格按资料 3，底层最通用、顶层最贴近业务；横切的基础支撑（身份 / 模型网关 / 运维）不在金字塔内，见图 15-3（来源：资料 3 首页，<a href="https://jai.minapp.xin/%EF%BC%89" target="_blank" rel="noopener noreferrer">https://jai.minapp.xin/）</a></figcaption>
+</figure>
+<p>五层的职责与接口可以压成一张表。读表时注意“接口”一列：每一层真正的工程边界不在它有什么功能，而在它向上一层承诺了什么。</p>
+<p><strong>表 15-1　五层能力、接口与成熟度总览</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>解决什么问题</th>
+<th>核心能力清单</th>
+<th>与上下层的接口</th>
+<th>成熟度</th>
+<th>代表产品（点到为止）</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>01 AI 应用</td>
+<td>让业务人员用得上、看得懂、敢签字</td>
+<td>会话入口、多租户与权限、数据问答、人机协作任务、引用与核查</td>
+<td>向上对接业务系统与用户；向下调用 Agent 层或模型网关，必须带租户与用户身份</td>
+<td>高（最容易采购）</td>
+<td>Multica、WrenAI、Open WebUI、LibreChat</td>
+</tr>
+<tr>
+<td>02 Agent 与 Skills</td>
+<td>让模型能多步执行、调工具、复用技能</td>
+<td>Harness 循环、工具调用、上下文装配、权限审批、技能目录、执行沙箱</td>
+<td>向上提供“可被派活、可被验收”的执行体；向下依赖知识检索、记忆、模型与数据工具</td>
+<td>中（形态分化大）</td>
+<td>SkillHub、MCPHub、Codex、Claude Code、Pi、OpenHands</td>
+</tr>
+<tr>
+<td>03 知识与上下文</td>
+<td>让模型懂企业的事实、口径、关系与历史</td>
+<td>文档知识、语义模型与指标口径、实体关系图谱、长期记忆、时序图谱</td>
+<td>向上供检索与图查询；向下读数据与素材，要求来源、状态与 ID 可追溯</td>
+<td>中低（RAG 成熟，图谱与记忆早期）</td>
+<td>Semantica、Cognee、Graphiti、Mem0、Neo4j</td>
+</tr>
+<tr>
+<td>04 评测与观测</td>
+<td>让团队知道“它到底行不行、错在哪”</td>
+<td>轨迹、评测集与断言、回归门禁、RAG / Agent 评测、成本与质量分析</td>
+<td>横切：为每层定义考题与指标；向上做发布门禁，向下回流失败样本</td>
+<td>中（强依赖工程纪律）</td>
+<td>Langfuse、Promptfoo、DeepEval、Ragas、Phoenix</td>
+</tr>
+<tr>
+<td>05 数据与素材</td>
+<td>让 AI 有可用的原始数据与可查询的语义服务</td>
+<td>对象存储、OLAP SQL、语义层与 MCP 查询、低代码台账、本地分析</td>
+<td>向上供知识层与 Agent 工具调用；向外接业务系统，权限与脱敏在此落地</td>
+<td>高（最可采购）</td>
+<td>RustFS、ClickHouse、Wren Core / MCP、NocoDB、DuckDB</td>
+</tr>
+</tbody></table></div>
+<p>一个容易误解的地方：五层不是“成熟度阶梯”，不是必须先做第 5 层再逐层向上。现实中几乎总是从第 1 层的一个场景切入，然后被问题逼着往下补层。金字塔表示的是<strong>依赖关系</strong>（上层规模化要以下层稳定为前提），不是<strong>施工顺序</strong>。施工顺序见 15.9 的四阶段。</p>
+<div class="callout callout-source"><div class="callout-head"><span class="callout-tag">出处</span><span class="callout-title">五层名称、层级顺序与代表产品归属来自资料 3 首页；“按解决的问题分类、一个产品只归一层”也是资料 3 的建模约定。本书在此基础上补了“接口、成熟度、自建/采购、误区”四列，并修正了评测层的层级位置（见 15.5）。资料 3 的部署状态只表示“有公网入口”，不表示健康或能力等级。</span></div><div class="callout-body">
+</div></div>
+<h2 id="152-01-ai-应用层入口验收与信任">15.2 01 AI 应用层：入口、验收与信任<a class="anchor" href="#152-01-ai-应用层入口验收与信任" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>应用层解决的是“业务人员怎么用、凭什么信”的问题。它至少包含四类能力：统一入口（Web / IM / 嵌入业务系统）、身份与租户隔离、任务或会话的协作界面、以及让答案可核查的展示层（引用、SQL 展开、来源与时间戳）。资料 3 把 JAI 自身、Multica、WrenAI Classic、培训系统、Open WebUI、LibreChat 都放在这一层，正好覆盖了“门户、协作、问数、教学、对话”五种入口形态。</p>
+<p>应用层对下层的接口，最容易被写漏的是三样：<strong>身份、轨迹 ID（Trace ID）、验收标准</strong>。身份决定“这次调用以谁的名义、用谁的数据”；轨迹 ID 决定出了问题能不能追到第 2 层的那次工具调用、第 3 层的那次检索；验收标准决定应用是“演示品”还是“生产件”。资料 3 的 Multica 教程把这件事讲得很硬：任务要写目标、范围、交付物、验收标准；“已分配”不等于“已完成”，状态与评论只证明协作过程，不证明外部系统执行成功；没有真实调用工具时必须写“依据示例整理，尚未连接系统验证”。这几乎就是应用层的验收清单。</p>
+<p>成熟度上，应用层是所有层里最高的一层：开源方案开箱即用，SaaS 随手可买，两三天能做出一个像样的入口。但这恰恰是最大的陷阱——<strong>入口的成熟度会被误当成系统的成熟度</strong>。一个漂亮的聊天框背后，可能没有语义层、没有权限分级、没有轨迹。演示越顺利，越要追问三个问题：答案来自哪张表？这次调用留下了哪条轨迹？错的时候谁按什么标准发现？</p>
+<p>自建还是采购？入口层建议“买或直接用开源”：Open WebUI、LibreChat 这类项目已经解决了多模型、多用户、MCP 接入的问题，自研前端是典型的重复建设。但两样东西必须自建：<strong>业务交互形态</strong>（比如工单式协作、审批式问数）与<strong>验收口径</strong>。前者决定用户愿不愿意用，后者决定出了问题谁负责。</p>
+<p>常见误区有三个：把应用当平台（以为有一个入口就有了 AI 能力）；把聊天框当 Agent（没有工具、没有循环、没有验收）；没有轨迹就上线（演示阶段看不出，出事后无法归因）。第 1 章讲过“模型之外的那一层”决定发挥，应用层则是“那一层”的脸面：脸面可以买，里面的骨架不能。</p>
+<h2 id="153-02-agent-与-skills-层执行体技能与工具">15.3 02 Agent 与 Skills 层：执行体、技能与工具<a class="anchor" href="#153-02-agent-与-skills-层执行体技能与工具" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>Agent 与 Skills 层解决的是“模型怎么把活干完”的问题。它的核心不是某个产品，而是四件事：一个 Harness（循环、上下文装配、工具调用、权限闸门、持久化）、一套技能目录与分发机制（Skill）、一套工具接入协议（MCP 及其网关）、以及一个执行环境（终端、IDE、VM 或沙箱）。资料 3 在这一层放了 SkillHub、MCPHub、Codex、WorkBuddy、Pi、Claude Code、OpenHands，覆盖了“技能分发、工具网关、终端 Agent、任务型 Agent、VM Agent”几种形态。</p>
+<p>为什么 Agent 层不是应用层？因为两者的“交付物”不同。应用交付的是<strong>入口与体验</strong>，Agent 交付的是<strong>可被派活、可被验收的执行过程</strong>。同一个 Agent 可以服务多个应用（客服应用、数据分析应用、代码仓库维护）；同一个应用也可以切换不同 Agent（今天用 Codex，明天换 Pi）。把两者混为一谈，就会出现“给每个业务做一个 Agent”的重复建设，以及“Agent 一改，所有应用跟着改”的耦合。</p>
+<p>这一层对下层的接口有三条硬要求。第一，<strong>模型网关</strong>：模型选择、额度、审计、供应商切换要收口，不能每个 Agent 各配一把 Key。第二，<strong>知识与记忆</strong>：Agent 需要按需检索企业知识、读写长期记忆，接口要能返回来源与置信信息，而不是一段无出处的文本。第三，<strong>工具与数据的权限</strong>：MCP 服务器或数据查询工具的授权要按人、按组分，而不是一个全公司共享的 Token。资料 3 的 MCPHub 教程给了反面教材：个人 Token 要存进 0700 目录、0600 文件，通过环境变量引用，不能进 Git、不能贴聊天；设备授权默认不自动到期，撤销后旧授权也不会自动失效——这些都是 Agent 层必须处理的授权细节。</p>
+<p>成熟度上，这一层最“热闹”也最不统一：终端型（Claude Code、Codex、Pi）、任务型（Multica 里接活的 Agent）、VM 型（OpenHands）、平台型（各类 Agent 平台）各有各的 Harness 形态，彼此之间没有统一标准；MCP 解决了工具连接，但没有解决权限、计费与审计。资料 3 的状态也印证了这一点：已部署的是 SkillHub、MCPHub 这类“目录与网关”，而 Claude Code、OpenHands 仍是候选——<strong>目录与网关容易落地，执行体本身反而难标准化</strong>。</p>
+<p>自建还是采购？Harness 可以买、可以用开源，但三样东西必须自建：本企业的工具清单、动作分级与审批矩阵、以及技能库（把公司流程写成可复用的 Skill）。第 1 章那句话在这里仍然成立：框架解决“从哪开始”，Harness 解决“能不能干对”。而第 2 层正是本书第二篇（第 5–13 章）逐层拆开的地方。</p>
+<p>常见误区：以为装了 MCP 就安全（MCP 只解决连接，不解决权限）；以为多智能体是升级（分工有 token 代价，据资料 1 第六节转引，单智能体约 4 倍、多智能体约 15 倍 token，且不等于成本倍数）；以为 Agent 越自主越好（没有闸门与验收的自主，只是把风险前移）。</p>
+<h2 id="154-03-知识与上下文层事实口径与关系">15.4 03 知识与上下文层：事实、口径与关系<a class="anchor" href="#154-03-知识与上下文层事实口径与关系" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>知识与上下文层解决的是“模型凭什么知道我们公司的事”。它至少有五种资产：文档知识（政策、手册、合同）、语义模型与指标口径（“毛利率”到底怎么算）、实体关系图谱（客户—订单—回款—系统之间的指向）、长期记忆（用户的偏好、项目的约定）、以及时序图谱（关系随时间怎么变）。资料 3 用 Semantica（业务知识图谱）、Cognee（知识构建与检索）、Graphiti（时序图谱）、Mem0（长期记忆）、Neo4j（图数据库）五件来覆盖，恰好是“图谱—构建—时序—记忆—存储”的五个切面。</p>
+<p>这一层最重要的工程原则不是“检索得准”，而是<strong>可追溯</strong>。资料 3 的系统建模教程把要求写得非常具体：每个对象要带唯一 ID、来源（如 <code>synthetic:training</code>）、状态（<code>draft</code>）；关系方向必须正确（“订单模块 → 写入 → 订单记录”，不能写反）；试点数据统一加 <code>pilot:</code> 前缀；写入必须显式确认（<code>confirmed: true</code>）；写完要用 search / get_node / neighbors / stats / export 复核，不能只凭 Agent 说“成功”。这五条其实定义了知识层的接口契约：<strong>返回事实时，必须同时返回它的来源与状态</strong>。没有这两样，上层拿到的只是“一段很像真的文本”。</p>
+<p>对下层的接口是“读数据与素材”，对上层的接口是“按问题返回可核查的上下文”。这里有一个经常被忽略的区别：向量库不是知识层。向量库解决“相似度检索”，知识层解决“这个事实是什么、从哪来、谁确认过、和谁有关系”。把切片（chunk）直接当知识，会得到“答得像但经不起核对”的系统——WrenAI 教程的教训正是如此：答案必须能追到具体的表与字段（<code>track</code> 表、<code>TrackId</code> 字段），结果不对时先查数据源，不要改答案凑数。</p>
+<p>成熟度上，RAG 已经相当成熟，图谱与记忆仍在早期。资料 3 的部署状态也反映了这个判断：Semantica、Cognee 已部署，Graphiti、Mem0、Neo4j 仍是候选。早期不等于不该做，而意味着<strong>要按“小范围、强校验、人工确认”的方式做</strong>：先建一个业务域的对象与关系，跑通“查询—核对—修正”的闭环，再扩域。</p>
+<p>自建还是采购？检索引擎、图数据库、记忆框架都可以采购或开源直接用；但<strong>语义模型与业务口径必须自建</strong>，因为那是企业独有的资产，也是“同一个问题两个答案”的根因。资料 3 的 WrenAI 教程给了正确的做法：在 Knowledge / Instructions 里配置业务口径，用 Question-SQL pairs 保存已核对的问法，把“人确认过的答案”沉淀成资产。</p>
+<p>常见误区：把向量库当知识层；把文档切片当语义模型；知识没有来源与状态；图谱建得很漂亮但没有版本与审批（资料 3 明确说图谱自身暂不提供完整的版本审批管理，这是要用流程补的）。第 9 章讨论的记忆与检索，正是这一层在单个 Harness 内部的最小实现。</p>
+<h2 id="155-04-评测与观测层本书对资料-3-的一处修正">15.5 04 评测与观测层：本书对资料 3 的一处修正<a class="anchor" href="#155-04-评测与观测层本书对资料-3-的一处修正" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>资料 3 把“评测与观测”排成第 04 层，夹在知识与数据之间。本书<strong>不照抄这个层级位置</strong>，原因不是排版偏好，而是评测的对象决定了它不能只待在一层：应用层要评“任务完成率与用户满意度”，Agent 层要评“轨迹是否正确、工具选对没有”，知识层要评“检索命中与口径一致”，数据层要评“字段与语义映射是否正确”。如果评测只作为第 4 层，它会天然只评“模型输出的质量”，而漏掉下面三层造成的大部分错误。</p>
+<p>所以本章的处理是：<strong>层号保留 04（尊重资料来源），但语义上把评测与观测当作横切带</strong>，与基础支撑一样贯穿五层。图 15-2 把这层意思画了出来：数据与能力向上供给，评测与运营结论向下回流。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 820 560" role="img" aria-label="五层之间的数据流与反馈回路：左侧箭头表示数据与能力向上，右侧箭头表示评测与运营结论向下回流，评测带横切五层">
+      <defs>
+        <marker id="arr15" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <text x="120" y="34" text-anchor="middle" font-size="12" fill="var(--accent)">数据与能力向上</text>
+      <line x1="120" y1="500" x2="120" y2="60" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr15)"/>
+      <rect x="152" y="64" width="480" height="56" fill="var(--paper)" stroke="var(--line-strong)"/>
+      <text x="172" y="87" font-size="13">01 AI 应用</text>
+      <text x="172" y="106" font-size="12" fill="var(--muted)">入口 · 问数 · 协作 · 验收与发布</text>
+      <rect x="152" y="148" width="480" height="56" fill="var(--paper)" stroke="var(--accent)" stroke-width="1.6"/>
+      <text x="172" y="171" font-size="13">02 Agent 与 Skills（Harness 在这一层）</text>
+      <text x="172" y="190" font-size="12" fill="var(--muted)">循环 · 工具 · 上下文 · 权限 · 技能 · 沙箱</text>
+      <rect x="152" y="232" width="480" height="56" fill="var(--paper)" stroke="var(--line-strong)"/>
+      <text x="172" y="255" font-size="13">03 知识与上下文</text>
+      <text x="172" y="274" font-size="12" fill="var(--muted)">知识 · 语义口径 · 图谱 · 记忆</text>
+      <rect x="152" y="316" width="480" height="56" fill="var(--paper)" stroke="var(--line-strong)"/>
+      <text x="172" y="339" font-size="13">04 评测与观测（层号照资料 3，能力横切）</text>
+      <text x="172" y="358" font-size="12" fill="var(--muted)">轨迹 · 评测集 · 回归 · 质量与成本</text>
+      <rect x="152" y="400" width="480" height="56" fill="var(--paper)" stroke="var(--line-strong)"/>
+      <text x="172" y="423" font-size="13">05 数据与素材</text>
+      <text x="172" y="442" font-size="12" fill="var(--muted)">对象存储 · SQL · 语义服务 · 台账</text>
+      <rect x="152" y="486" width="480" height="42" fill="var(--paper-2)" stroke="var(--line)" stroke-dasharray="4 5"/>
+      <text x="172" y="512" font-size="12" fill="var(--muted)">横切基础支撑：身份 / 模型网关 / 运维 / 密钥</text>
+      <line x1="670" y1="60" x2="670" y2="500" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#arr15)"/>
+      <text x="700" y="280" text-anchor="middle" font-size="12" fill="var(--muted)" transform="rotate(90 700 280)">反馈向下：失败样本与运营结论回流</text>
+      <rect x="742" y="64" width="58" height="434" fill="var(--paper-2)" stroke="var(--accent)" stroke-dasharray="5 5"/>
+      <text x="771" y="281" text-anchor="middle" font-size="12" fill="var(--accent)" transform="rotate(90 771 281)">评测与观测横切五层</text>
+    </svg>
+  </div>
+  <figcaption>图 15-2　层间关系是双向的：数据与能力向上供给，评测与运营结论向下回流；评测与观测不只是一层，而是横切五层的带（来源：据资料 3 五层重绘，并修正评测层只作第 04 层的层级位置）</figcaption>
+</figure>
+<p>横切之后，评测层的能力清单要按“对象”重写：对应用层，做任务级验收（业务完成率、人工接管率、用户满意度）；对 Agent 层，做轨迹评测（工具选对率、循环是否收敛、是否越权）；对知识层，做检索与口径评测（命中率、引用正确率、同问同答）；对数据层，做映射与新鲜度检查（字段、表、更新时间的正确性）。轨迹是贯穿这些评测的公共底座：没有轨迹，“错在哪一层”就只能靠猜。第 11 章讲的会话事件、投影与 OTel 遥测，就是第 2 层内部实现轨迹的工程基础。</p>
+<p>这一层最容易犯的错，是把“测试通过”当成“业务正确”。资料 3 的 Promptfoo 教程把这个坑写得很直白：包含字符串的断言只适合固定格式，一句完全错误但含有关键词的答案也可能通过；echo 基线只验证“题目 → 返回 → 检查”这条链路通，不验证智能；样例曾运行 3 passed / 0 failed，但那只是当时的基线。正确的做法是三层并用：<strong>链路测试</strong>（模型与工具是否连通）、<strong>回归测试</strong>（改 Prompt / 换模型后是否退化）、<strong>业务验收</strong>（人按标准判断任务是否真完成），三者互补，不是层层过滤。</p>
+<p>自建还是采购？轨迹与评测平台可以采购或开源自建（Langfuse、Phoenix、Promptfoo 等），但<strong>考题集与验收标准必须自建</strong>：它承载的是业务对“对”的定义，是任何工具都替代不了的资产。资料 3 的教训是“先有考题，再谈上线”，这与第 4 章的成本核算、第 14 章的测试策略是同一条工程纪律。</p>
+<h2 id="156-05-数据与素材层存储查询与语义服务">15.6 05 数据与素材层：存储、查询与语义服务<a class="anchor" href="#156-05-数据与素材层存储查询与语义服务" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>数据与素材层解决的是“AI 有没有可用的原料”。它至少有三段：原始存储（对象存储、文件系统、素材库）、分析查询（OLAP SQL、进程内分析、低代码台账）、以及数据语义服务（把物理表映射成业务可理解的模型与 MCP 查询接口）。资料 3 用 RustFS、ClickHouse、Wren Core / MCP、NocoDB、MinIO、DuckDB、SeaweedFS 覆盖了前两段与第三段的一部分。</p>
+<p>这一层的工程重点是“<strong>语义服务</strong>”，而不是“再建一个数据湖”。原始数据谁都有，缺的是“业务能问、模型能查、结果能核对”的那一层：表与字段的映射、指标口径、同义词、权限与脱敏规则，以及一个能被 Agent 通过 MCP 调用的查询端点。资料 3 的 WrenAI 教程展示了最小闭环：用户提问 → 生成 SQL → 展开 SQL 核对表与字段 → 结果不对先查数据源。这一步之所以能成立，是因为 Wren Core / MCP 在数据和模型之间提供了一层受治理的语义映射。</p>
+<p>向下，这一层要对接企业已有的业务系统与数仓；向上，它给知识层提供原始素材、给 Agent 层提供查询工具。接口的关键词是<strong>权限、脱敏、可审计</strong>：谁能查哪张表、哪些字段要打码、一次查询消耗多少资源，都应该在这一层收口。资料 3 的 MCPHub 教程在授权上给了一个可复用的做法：按分组授权（<code>company-model-access</code>）、按设备独立 Token、Token 存私有文件、写入需显式确认。数据层的授权若做不到这个粒度，上层再多的审批也只是形式。</p>
+<p>成熟度上，这是五层里最成熟、最可采购的一层：对象存储、OLAP 数据库、低代码表格都有成熟开源方案。但“部署≠可依赖”在这层尤其明显。资料 3 首页那句话值得反复读：Langfuse 条目写“已恢复唯一 ClickHouse”——这至少说明，它把“独立 SQL 与观测库共用一个实例”当成需要标注的风险：一旦这个实例出问题，两条链路会一起不可用；MinIO 标“仅供 Langfuse 内部存储使用”，说明实验室刻意不给内部组件造公网入口。企业里更常见的是把“部署成功”当成“可依赖”，直到单点故障把整条链路打穿。</p>
+<p>自建还是采购？存储、SQL 引擎、低代码界面直接采购或开源部署；<strong>语义模型与口径治理必须自建</strong>，并且要进 Git（定义即代码），否则它会退化成某个人脑子里的规则。第 16 章会逐个项目拆这层的许可证与运维成本，其中一个硬教训是：MinIO 社区版仓库已归档、进入维护模式，选型时只看“能跑”而不看“谁维护”，两三年后就会被迫迁移。</p>
+<p>常见误区：先建数据湖再找场景（顺序反了，应该从场景倒推需要哪些表与口径）；把数据层当纯 IT 项目（没有业务口径，交付的只是表和接口）；忽略许可证与维护状态（把“免费”当“可持续”）；把共享单点当高可用（唯一 ClickHouse 既是 SQL 库又是观测库）。</p>
+<h2 id="157-横切基础支撑身份网关运维与密钥">15.7 横切基础支撑：身份、网关、运维与密钥<a class="anchor" href="#157-横切基础支撑身份网关运维与密钥" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>资料 3 在五层之外单列了一组“基础支撑”：Authentik（已部署 SSO）、New API（已接入外部模型网关）、1Panel（已部署运维面板）。它特意说明“平台能力，仅列当前相关服务”，这提示了一个重要判断：<strong>基础支撑不是第六层</strong>。它不生产业务能力，而是给五层提供约束与公共设施，所以画在金字塔之外、以横切的方式出现（图 15-3）。</p>
+<p>这四件支撑各自解决一个横切问题：</p>
+<ul>
+<li><strong>身份与授权</strong>：Authentik 做 SSO，解决“人是谁”；但企业 AI 还需要解决“Agent 是谁、设备是谁”。资料 3 的 MCPHub 教程展示了三者的差别：个人 SSO 登录 → 生成个人接入提示词 → 设备独立授权 → Token 按分组授权。只做 SSO 不做 Agent/设备授权，等于只锁了大门、没锁机房。</li>
+<li><strong>模型网关</strong>：New API 这类网关解决模型路由、额度、审计与供应商切换。它让“换模型”从改代码变成改配置，也让成本可以被计量。但网关不是安全边界：它管的是调用，不管调用者拿这些输出去做什么。</li>
+<li><strong>运维</strong>：1Panel 这类面板解决部署、监控、备份与证书。五层里任何一层“部署了但没人运维”，都会在半年内变成技术债。</li>
+<li><strong>密钥与凭据</strong>：这一项资料 3 没有单列，但从教程里能提炼出来——Token 不进 YAML、不进 Git、不进命令行，存 0700 目录 / 0600 文件，用环境变量引用；设备授权要能撤销、要设到期。第 12 章把这套做法展开成权限与沙箱的机制。</li>
+</ul>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="cards cards-4">
+      <div class="card">
+        <span class="card-kicker">01</span>
+        <h4>身份与授权</h4>
+        <p>人、Agent、设备三种主体分别授权；SSO 只解决第一种。</p>
+        <span class="card-tag">Authentik / OIDC</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">02</span>
+        <h4>模型网关</h4>
+        <p>路由、额度、审计、供应商切换收口到一处，换模型不改代码。</p>
+        <span class="card-tag">New API / LiteLLM</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">03</span>
+        <h4>运维与备份</h4>
+        <p>部署、监控、证书、备份；没有运维的“已部署”等于定时炸弹。</p>
+        <span class="card-tag">1Panel / 监控告警</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">04</span>
+        <h4>密钥与凭据</h4>
+        <p>Token 不进 Git、不进聊天；设备授权可撤销、可到期。</p>
+        <span class="card-tag">环境变量 / 私有文件</span>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 15-3　基础支撑不是第六层，而是横切五层的四类公共设施：身份、网关、运维、密钥（来源：据资料 3 首页“基础支撑”与 MCPHub 教程整理）</figcaption>
+</figure>
+<p>管理者最容易在这里省错钱：应用层看得见，愿意投；基础支撑看不见，能省就省。结果是身份靠共享账号、网关靠每人一把 Key、运维靠“谁部署谁负责”、密钥靠聊天记录传。这四项欠账不会立刻爆炸，只会在第一次审计、第一次换模型、第一次人员离职时一起结算。</p>
+<h2 id="158-层间关系数据向上反馈向下harness-在第-2-层">15.8 层间关系：数据向上，反馈向下，Harness 在第 2 层<a class="anchor" href="#158-层间关系数据向上反馈向下harness-在第-2-层" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>把五层放在一起看，会发现它们的“接口方向”是高度一致的：数据与素材向上供给知识，知识向上供给 Agent，Agent 向上供给应用；而评测与运营结论向下回流，修正上面每一层的假设。图 15-2 已经画出了这个双向结构，这里补三条判断。</p>
+<p>第一，<strong>为什么“先有数据与知识层，应用层才稳”</strong>。应用层的承诺是“答案可信”，而可信来自两件事：答案能追到数据（第 5 层的语义映射）与口径一致（第 3 层的语义模型）。开头那个制造企业的例子就是反例：应用做得越好，错误答案传播得越快。资料 3 的 WrenAI 教程把“可核查”当成教学重点，原因也在这里——演示和生产的差别不在界面，而在“能不能展开 SQL、点开字段、追到数据源”。</p>
+<p>第二，<strong>为什么 Agent 层不是应用层</strong>。应用层回答“谁在用、用来干什么、怎么验收”，Agent 层回答“怎么把活干完”。资料 3 把 Multica 放在应用层、把 Codex / Pi / Claude Code 放在 Agent 层，是很准确的：Multica 交付的是任务看板与协作闭环（入口），Codex / Pi 交付的是执行体（能力）。这也解释了为什么“换一个 Agent”不该影响业务入口的验收口径——如果影响了，说明两层耦合了。</p>
+<p>第三，<strong>为什么评测必须横切</strong>。15.5 节已经论证，这里补一个组织视角：评测是唯一能让五层“对上账”的机制。没有评测，应用层说“用户满意”、Agent 层说“任务完成”、知识层说“检索命中”、数据层说“映射正确”，四套说法无法互相验证；有了统一的考题集与轨迹，才能回答“这个错误最早出现在哪一层”。这也是本书把第 4 章（成本与权衡）、第 11 章（持久化与可观测）放在机制篇的原因。</p>
+<p>接下来是本章最重要的一张位置图：<strong>Harness 在第 2 层，但它依赖第 3/4/5 层</strong>。图 15-4 同时把本书章节映射到五层上：第 5–13 章拆的是第 2 层内部；第 8、9 章伸到第 3 层；第 4、11 章覆盖第 4 层；第 15、16 章是整张图的产业视角。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer">
+        <span class="arch-label">01 AI 应用</span>
+        <div class="arch-items"><span>业务入口</span><span>数据问答</span><span>人机协作</span><span>验收与发布</span><span>第 15、16 章</span></div>
+      </div>
+      <div class="arch-layer arch-hl">
+        <span class="arch-label">02 Agent 与 Skills</span>
+        <div class="arch-items"><span>循环 · 第 6 章</span><span>工具 · 第 7 章</span><span>上下文 · 第 8 章</span><span>权限 · 第 12 章</span><span>子代理 · 第 10 章</span><span>持久化 · 第 11 章</span><span>插件与扩展 · 第 13 章</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">03 知识与上下文</span>
+        <div class="arch-items"><span>上下文装配 · 第 8 章</span><span>记忆与检索 · 第 9 章</span><span>知识图谱与语义层</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">04 评测与观测</span>
+        <div class="arch-items"><span>成本与权衡 · 第 4 章</span><span>事件日志与轨迹 · 第 11 章</span><span>考题集与回归 · 第 14 章</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">05 数据与素材</span>
+        <div class="arch-items"><span>对象存储</span><span>SQL 分析</span><span>语义模型与 MCP 查询</span><span>第 16 章逐项核实</span></div>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 15-4　Harness 位于第 2 层，但它的质量由第 3/4/5 层的接口决定；右列是本书章节与五层的映射，机制篇（第 5–13 章）主要拆第 2 层内部（来源：本书整理，层名来自资料 3）</figcaption>
+</figure>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title"><strong>Harness 是第 2 层的“操作系统”，不是第 2 层的“全部”</strong></span></div><div class="callout-body"><p>很多人把“自研 Harness”理解成“把工具、记忆、评测都自己写一遍”。看这张图会发现：Harness 的价值在于把第 3/4/5 层的能力用稳定的接口接进来，而不是重造它们。企业真正该自建的是接口契约、工具清单、权限矩阵与考题集；存储、SQL、图数据库、观测平台都可以采购。分清“接进来”与“造出来”，是五层模型对工程决策最直接的影响。</p>
+</div></div>
+<h2 id="159-落地路径四个阶段据资料-1">15.9 落地路径：四个阶段（据资料 1）<a class="anchor" href="#159-落地路径四个阶段据资料-1" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>到这里，五层的静态结构讲完了。企业真正关心的是顺序：先做什么、后做什么、每阶段怎么算过关。这里采用资料 1 第十一节的四阶段路径：<strong>单点试用 → 场景闭环 → 平台复用 → 持续运营</strong>。需要特别说明：这四个阶段出自资料 1《Harness 架构图解》第十一节，不是资料 3 的框架；资料 3 首页与五篇教程都没有“四个阶段”的表述。章前任务书曾把它误记为资料 3，本书在此更正。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <ol class="timeline">
+      <li><span class="tl-time">阶段 1</span><div><strong>单点试用：先证明一件事能做完</strong><p>只碰第 1、2 层。选一个边界清楚、结果可验的场景（如工单摘要、问数、代码修复），配 1 个 Agent、3–5 个工具、20–50 条任务集。过关信号：在固定任务集上稳定完成，人工接管率可解释。坑：把演示当成功，没有考题集。</p></div></li>
+      <li><span class="tl-time">阶段 2</span><div><strong>场景闭环：把“能跑”变成“能交付”</strong><p>补第 3、4 层。建立语义口径与知识来源、轨迹与回归门禁，明确“谁验收、按什么标准”。过关信号：业务完成率可统计、同一问题同答率达标、出错能归因到层。坑：只加功能不加验收。</p></div></li>
+      <li><span class="tl-time">阶段 3</span><div><strong>平台复用：从“一个场景”到“一类场景”</strong><p>补第 5 层与基础支撑。把工具、技能、知识、评测集抽成复用资产；身份、网关、运维、密钥收口。过关信号：新场景接入时间显著下降、复用率可测。坑：每个场景各建一套。</p></div></li>
+      <li><span class="tl-time">阶段 4</span><div><strong>持续运营：把能力变成制度</strong><p>五层联动运营。按周/月跑回归与成本复盘，失败样本回流到知识、工具与数据层；建立换模型演练与事故复盘。过关信号：回归通过率、单任务成本、MTTR 有趋势线。坑：没有 owner，飞轮空转。</p></div></li>
+    </ol>
+  </div>
+  <figcaption>图 15-5　四阶段落地路径：每阶段只补必要的层，用“过关信号”而不是“上线日期”推进（来源：据资料 1 第十一节重绘；该四阶段不属于资料 3）</figcaption>
+</figure>
+<p>图 15-5 把四个阶段的“先建什么、过关信号、坑”并排画出。四个阶段与五层的对应关系不必机械：阶段 1 通常只用到第 1、2 层，第 3 层用现成检索即可；阶段 2 必须把第 3、4 层补到“可核查”；阶段 3 才值得为第 5 层与基础支撑做平台化投入；阶段 4 的重点从“建”转向“运营”。这与第 14 章的 12 周实施计划是同一条路线在工程侧的具体化。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title"><strong>不要用“四阶段”给组织排名</strong></span></div><div class="callout-body"><p>四阶段是建设路径，不是成熟度评级。一个只做单点试用的团队，可能比一个“五层齐全但没人用”的团队更健康。判断标准是每阶段的“过关信号”是否真实达成，而不是层数多少、产品多少。</p>
+</div></div>
+<h2 id="1510-五层成熟度自评表可直接使用">15.10 五层成熟度自评表：可直接使用<a class="anchor" href="#1510-五层成熟度自评表可直接使用" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>下面这张表把五层各自拆成四档。用法有三条：<strong>逐层取最低档</strong>（短板决定上限，不取平均）；<strong>每季度复评一次</strong>；<strong>只把“下一档”写进季度目标</strong>，不要一次跳两档。四档的语义是：L1 临时可用（靠人盯）、L2 单场景可重复（有脚本与清单）、L3 平台化（有接口、有权限、有复用）、L4 持续运营（有指标、有回归、有 owner）。</p>
+<p><strong>表 15-2　五层成熟度自评表（每层选一档，取最低档为整体水平）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>L1 临时可用</th>
+<th>L2 单场景可重复</th>
+<th>L3 平台化</th>
+<th>L4 持续运营</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>01 AI 应用</td>
+<td>一个聊天入口，无权限、无引用</td>
+<td>单场景有验收清单与引用展示</td>
+<td>多场景共用入口，租户隔离、发布门禁</td>
+<td>业务指标（完成率/满意度）入运营看板</td>
+</tr>
+<tr>
+<td>02 Agent 与 Skills</td>
+<td>手工跑 Agent，工具写死</td>
+<td>固定工具集 + 审批规则 + 技能库雏形</td>
+<td>工具上架、技能分发、沙箱与预算统一</td>
+<td>轨迹评测、换模型演练、失败归因闭环</td>
+</tr>
+<tr>
+<td>03 知识与上下文</td>
+<td>文档切片直接塞上下文</td>
+<td>单域语义口径 + 来源标注</td>
+<td>多域图谱/记忆，ID、状态、版本可管</td>
+<td>知识新鲜度与口径一致性有监控</td>
+</tr>
+<tr>
+<td>04 评测与观测</td>
+<td>只有应用日志</td>
+<td>有 20–50 条考题与人工验收</td>
+<td>回归门禁 + 轨迹贯穿五层</td>
+<td>质量与成本趋势、失败样本自动回流</td>
+</tr>
+<tr>
+<td>05 数据与素材</td>
+<td>手工导出表格</td>
+<td>单库 SQL + 语义映射（可展开核对）</td>
+<td>对象存储/SQL/语义服务统一，权限脱敏</td>
+<td>数据新鲜度、口径变更、容量成本可运营</td>
+</tr>
+<tr>
+<td>横切基础支撑</td>
+<td>共享账号、Key 散落</td>
+<td>SSO + 网关收口</td>
+<td>人/Agent/设备三类授权，密钥托管</td>
+<td>审计、轮换、灾备演练常态化</td>
+</tr>
+</tbody></table></div>
+<p>评分之后不要急着“补最弱的一层”。更实用的做法是问三个问题：这一层的短板正在阻塞哪个业务场景？补到下一档需要谁、要多久、花多少？如果补了但场景不上，是否可以先绕过（例如用托管服务）？三个问题答完，补层顺序往往与“分数最低”并不一致。</p>
+<p>把自评结果登记成可执行的文件，比写在 PPT 里更有用。下面是一份示意登记表，字段来自资料 3 的状态语义与本章的接口约定；<code>state</code> 只允许“已部署 / 已接入 / 候选”三值，<code>interface_up</code> 写清向上层承诺什么，<code>acceptance</code> 写清验收问题。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="layers.registry.yaml（示意：五层资产登记表，省略了鉴权与变更流程）">layers.registry.yaml（示意：五层资产登记表，省略了鉴权与变更流程）</span><span class="code-lang">yaml</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-yaml"><span class="hljs-attr">version:</span> <span class="hljs-number">1</span>
+<span class="hljs-attr">layers:</span>
+  <span class="hljs-bullet">-</span> <span class="hljs-attr">id:</span> <span class="hljs-string">&quot;01&quot;</span>
+    <span class="hljs-attr">name:</span> <span class="hljs-string">&quot;AI 应用&quot;</span>
+    <span class="hljs-attr">owner:</span> <span class="hljs-string">&quot;业务产品组&quot;</span>
+    <span class="hljs-attr">state:</span> <span class="hljs-string">&quot;已部署&quot;</span>            <span class="hljs-comment"># 已部署 / 已接入 / 候选</span>
+    <span class="hljs-attr">assets:</span>
+      <span class="hljs-bullet">-</span> <span class="hljs-attr">name:</span> <span class="hljs-string">&quot;Open WebUI&quot;</span>
+        <span class="hljs-attr">state:</span> <span class="hljs-string">&quot;已部署&quot;</span>
+        <span class="hljs-attr">interface_up:</span> [<span class="hljs-string">&quot;SSO 登录&quot;</span>, <span class="hljs-string">&quot;会话审计&quot;</span>]
+        <span class="hljs-attr">interface_down:</span> [<span class="hljs-string">&quot;Agent 调用&quot;</span>, <span class="hljs-string">&quot;模型网关&quot;</span>]
+        <span class="hljs-attr">acceptance:</span> <span class="hljs-string">&quot;用户能在无人工兜底下完成任务&quot;</span>
+  <span class="hljs-bullet">-</span> <span class="hljs-attr">id:</span> <span class="hljs-string">&quot;02&quot;</span>
+    <span class="hljs-attr">name:</span> <span class="hljs-string">&quot;Agent 与 Skills&quot;</span>
+    <span class="hljs-attr">owner:</span> <span class="hljs-string">&quot;平台工程组&quot;</span>
+    <span class="hljs-attr">state:</span> <span class="hljs-string">&quot;候选&quot;</span>
+    <span class="hljs-attr">assets:</span>
+      <span class="hljs-bullet">-</span> <span class="hljs-attr">name:</span> <span class="hljs-string">&quot;MCPHub&quot;</span>
+        <span class="hljs-attr">state:</span> <span class="hljs-string">&quot;已接入&quot;</span>
+        <span class="hljs-attr">interface_up:</span> [<span class="hljs-string">&quot;按分组授权的 MCP 端点&quot;</span>]
+        <span class="hljs-attr">interface_down:</span> [<span class="hljs-string">&quot;工具执行&quot;</span>, <span class="hljs-string">&quot;知识检索&quot;</span>]
+        <span class="hljs-attr">acceptance:</span> <span class="hljs-string">&quot;一次失败能归因到工具、上下文或权限&quot;</span>
+  <span class="hljs-bullet">-</span> <span class="hljs-attr">id:</span> <span class="hljs-string">&quot;04&quot;</span>
+    <span class="hljs-attr">name:</span> <span class="hljs-string">&quot;评测与观测&quot;</span>
+    <span class="hljs-attr">owner:</span> <span class="hljs-string">&quot;质量组&quot;</span>
+    <span class="hljs-attr">state:</span> <span class="hljs-string">&quot;候选&quot;</span>
+    <span class="hljs-attr">assets:</span>
+      <span class="hljs-bullet">-</span> <span class="hljs-attr">name:</span> <span class="hljs-string">&quot;Promptfoo&quot;</span>
+        <span class="hljs-attr">state:</span> <span class="hljs-string">&quot;候选&quot;</span>
+        <span class="hljs-attr">interface_up:</span> [<span class="hljs-string">&quot;回归门禁&quot;</span>]
+        <span class="hljs-attr">interface_down:</span> [<span class="hljs-string">&quot;失败样本回流到知识/工具/数据层&quot;</span>]
+        <span class="hljs-attr">acceptance:</span> <span class="hljs-string">&quot;改 Prompt 或换模型后能说出退化了多少&quot;</span></code></pre></div>
+<h2 id="1511-管理者视角五层的预算组织与验收">15.11 管理者视角：五层的预算、组织与验收<a class="anchor" href="#1511-管理者视角五层的预算组织与验收" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>五层模型对管理者最大的价值，是把“AI 预算”从一笔糊涂账拆成五笔可以分别审计的账。表 15-3 给出一组<strong>建议区间</strong>——注意，这是编排建议，不是行业统计，企业应按自身阶段调整。</p>
+<p><strong>表 15-3　五层的预算、主责与验收问题（建议区间有重叠，合计不必等于 100%，非行业统计）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>预算占比建议</th>
+<th>主责角色</th>
+<th>一句话验收问题</th>
+<th>何时可以停/缓</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>01 AI 应用</td>
+<td>15%–20%</td>
+<td>业务产品负责人</td>
+<td>用户愿不愿在没有人工兜底时用它？</td>
+<td>场景未定不建第二个入口</td>
+</tr>
+<tr>
+<td>02 Agent 与 Skills</td>
+<td>25%–30%</td>
+<td>平台工程团队</td>
+<td>一次失败能否归因到工具、上下文或权限？</td>
+<td>工具清单未定不接第三个 Agent</td>
+</tr>
+<tr>
+<td>03 知识与上下文</td>
+<td>15%–20%</td>
+<td>业务专家 + 数据团队</td>
+<td>同一个问题两次回答是否一致、能否追到来源？</td>
+<td>单域未闭环不扩域</td>
+</tr>
+<tr>
+<td>04 评测与观测</td>
+<td>15%–20%</td>
+<td>质量 / 平台团队</td>
+<td>改 Prompt 或换模型后，是否知道退化了多少？</td>
+<td>考题不足 30 条不扩场景</td>
+</tr>
+<tr>
+<td>05 数据与素材</td>
+<td>20%–25%</td>
+<td>数据团队</td>
+<td>答案能否展开到表与字段、口径是否唯一？</td>
+<td>语义模型未进 Git 不接新数据源</td>
+</tr>
+<tr>
+<td>横切基础支撑</td>
+<td>5%–10%（随规模摊薄）</td>
+<td>IT / 安全</td>
+<td>人、Agent、设备三种身份是否都能撤销？</td>
+<td>无审计不接外部模型</td>
+</tr>
+</tbody></table></div>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title"><strong>管理者要拍的不是“用哪个模型”，而是“哪一层由谁负责”</strong></span></div><div class="callout-body"><p>五层里最容易“三不管”的是第 3、4 层：业务觉得是技术的事，技术觉得是业务的事。建议在预算表里直接写主责角色与验收问题，按季度对账。另一个经验是：<strong>基础支撑的预算不要压到 5% 以下</strong>——身份、网关、运维、密钥的欠账不会在演示时暴露，只会在审计、离职、换模型时集中爆发。</p>
+</div></div>
+<p>组织分工上，一个可操作的划分是：应用层归业务产品，Agent 层归平台工程，知识层由业务专家出题、数据团队实现，评测层由质量团队守门，数据层归数据团队，基础支撑归 IT / 安全。跨层的两个常设机制比组织架构更重要：<strong>语义评审会</strong>（口径变更谁签字）与<strong>发布门禁</strong>（没过回归不许上线）。把这两个机制做成可自助的平台产品，见<a href="ch22-platform-operations.html" class="link-internal">第 22 章</a>。</p>
+<p>换个切法也成立：按成本科目（人力、模型调用、评测标注、基础设施）分账，见<a href="ch14-build-your-own.html" class="link-internal">第 14 章</a> 14.6 节。两个视角不冲突——本章回答“钱花在哪一层”，第 14 章回答“钱花在哪个科目”；预算评审时两张表一起看，才不会被同一笔支出记两遍。</p>
+<h2 id="1512-五个常见误区">15.12 五个常见误区<a class="anchor" href="#1512-五个常见误区" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li><strong>把五层写成产品清单。</strong> 列了三十个产品，却回答不了“我缺哪层”。判断标准是每层有没有接口、有没有 owner、有没有验收问题。</li>
+<li><strong>照抄层号顺序施工。</strong> 从第 5 层开始建数据湖，再建知识库，最后才想应用——这是最贵、最慢的路径。正确顺序是场景倒推（四阶段）。</li>
+<li><strong>把评测放到最后。</strong> 没有考题集就上线，等于没有刹车就上高速。资料 3 的 Promptfoo 教程反复强调“测试通过不等于正确”，但它至少给了基线；没有基线连“退化了”都不知道。</li>
+<li><strong>把 Agent 层当应用层。</strong> 每个业务各建一个 Agent，结果工具、权限、评测各一套，无法复用也无法审计。</li>
+<li><strong>基础支撑省成零。</strong> 共享账号、散落的 Key、没有备份的部署，是五层里最容易被忽略、后果最集中的一项。</li>
+</ol>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>资料 3 的五层是“按解决的问题分类”的解决方案栈：01 AI 应用、02 Agent 与 Skills、03 知识与上下文、04 评测与观测、05 数据与素材；基础支撑（身份、模型网关、运维、密钥）横切五层。</li>
+<li>五层是依赖关系而不是施工顺序：上层规模化以下层稳定为前提，但企业几乎总是从应用层的单点场景切入，再被问题逼着往下补层。</li>
+<li>应用层交付入口与验收，Agent 层交付可被派活与验收的执行体；把两者混同，会导致重复建设与无法审计。</li>
+<li>知识层的接口契约是“事实 + 来源 + 状态”；向量库不是知识层，语义模型与口径必须自建并进 Git。</li>
+<li>评测与观测在资料 3 中排 04 层，本书保留层号但把它当作横切带：没有横切的评测，只能测到模型输出，测不到下面三层造成的错误。</li>
+<li>数据与素材层最成熟也最可采购，但“部署≠可依赖”；语义服务是这一层真正的工程重心，许可证与维护状态是选型硬约束。</li>
+<li>四阶段（单点试用 → 场景闭环 → 平台复用 → 持续运营）出自资料 1 第十一节，用“过关信号”而不是上线日期推进。</li>
+<li>Harness 位于第 2 层，但依赖第 3/4/5 层的接口；企业该自建的是接口契约、工具清单、权限矩阵与考题集。</li>
+</ul>
+<p><strong>决策规则清单</strong></p>
+<ul>
+<li>如果只有一个业务入口、没有语义层与评测集 → 先补第 3 层单域语义与第 4 层 30 条考题，不要先扩应用。</li>
+<li>如果 Agent 能跑但错误无法归因 → 先补轨迹与分层失败分类，再谈换模型。</li>
+<li>如果同一问题出现两个答案 → 先查语义模型与数据口径，不要改答案凑数。</li>
+<li>如果要接第 N 个 Agent 或数据源 → 先确认工具目录、权限矩阵与考核口径能否复用。</li>
+<li>如果预算要砍 → 先砍重复的应用入口，最后砍基础支撑与评测。</li>
+<li>如果决定采购 → 采购“能力”（存储、SQL、观测、入口），自建“定义”（口径、工具、权限、考题）。</li>
+</ul>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>★ 用一句话分别回答：五层里哪一层最容易被误当成“成熟度”？哪一层最容易被省掉？为什么？</li>
+<li>★★ 某企业应用层 L3、Agent 层 L3、知识层 L1、评测层 L1、数据层 L2。请给出未来两个季度的补层顺序，并说明为什么不是先补分数最低的两层。</li>
+<li>★★★ 资料 3 把评测排为第 04 层，本书把它改成横切带。请列出这一修正的两个好处与一个代价（提示：代价与组织分工、预算科目有关）。</li>
+<li>★★（动手）用表 15-2 给一个你熟悉的团队打分，再写一页纸的补层提案：目标层、下一档标准、所需角色、三个月验收指标。要求提案里至少有一项“明确不做”的事。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><a href="https://jai.minapp.xin/" target="_blank" rel="noopener noreferrer">资料 3 首页</a>：五层原始定义、产品状态语义与三条限定语，配合<a href="appendix-c3-jai.html" class="link-internal">附录 C3</a> 一起读，能看清“忠实提炼”与“本书修正”的边界。</li>
+<li><a href="ch16-open-source-map.html" class="link-internal">第 16 章</a>：本章只点到“代表产品”，每个项目的核心机制、能力边界、许可证与运维成本在第 16 章逐项核实。</li>
+<li><a href="ch01-harness-intro.html" class="link-internal">第 1 章</a>与<a href="ch02-agent-anatomy.html" class="link-internal">第 2 章</a>：五层模型的上游概念——Harness 的定义与 Agent 的七要素，读完再回看第 2 层会更清楚。</li>
+<li><a href="ch14-build-your-own.html" class="link-internal">第 14 章</a>：四阶段在工程侧的具体化（12 周计划、测试策略、Capstone），适合把本章的自评结果转成实施计划。</li>
+<li><a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>：第 4 层“评测与观测”在 DSH 里的真实实现（会话事件、投影、OTel 遥测），是理解“可观测”最扎实的一篇。</li>
+<li><code>research/notes/jai.md</code>：资料 3 的精读笔记，含部署状态语义、五篇教程提炼与七条待核实清单，写选型报告时可当证据索引。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch14-build-your-own.html"><span class="pager-label">上一章</span><span class="pager-title">构建你自己的 Harness</span></a>
+<a class="pager-slot pager-next" href="ch16-open-source-map.html"><span class="pager-label">下一章</span><span class="pager-title">开源项目地图与选型</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子一个真实的问题">引子：一个真实的问题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#151-五层总览一张按解决什么问题划分的栈">15.1 五层总览：一张按“解决什么问题”划分的栈</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#152-01-ai-应用层入口验收与信任">15.2 01 AI 应用层：入口、验收与信任</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#153-02-agent-与-skills-层执行体技能与工具">15.3 02 Agent 与 Skills 层：执行体、技能与工具</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#154-03-知识与上下文层事实口径与关系">15.4 03 知识与上下文层：事实、口径与关系</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#155-04-评测与观测层本书对资料-3-的一处修正">15.5 04 评测与观测层：本书对资料 3 的一处修正</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#156-05-数据与素材层存储查询与语义服务">15.6 05 数据与素材层：存储、查询与语义服务</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#157-横切基础支撑身份网关运维与密钥">15.7 横切基础支撑：身份、网关、运维与密钥</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#158-层间关系数据向上反馈向下harness-在第-2-层">15.8 层间关系：数据向上，反馈向下，Harness 在第 2 层</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#159-落地路径四个阶段据资料-1">15.9 落地路径：四个阶段（据资料 1）</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#1510-五层成熟度自评表可直接使用">15.10 五层成熟度自评表：可直接使用</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#1511-管理者视角五层的预算组织与验收">15.11 管理者视角：五层的预算、组织与验收</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#1512-五个常见误区">15.12 五个常见误区</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

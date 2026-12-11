@@ -1,0 +1,75 @@
+/* Offline decision labs: inherits book.css variables and dark theme. */
+.dl { margin: 2rem 0 2.4rem; border: 1px solid var(--line); background: var(--paper-2); color: var(--ink); border-radius: 12px; overflow: hidden; font-family: var(--sans); line-height: 1.55; }
+.dl-caption { padding: 1rem 1.2rem .9rem; display: grid; gap: .22rem; border-bottom: 1px solid var(--line); background: var(--paper); }
+.dl-case { color: var(--accent-2); font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; }
+.dl-title { font-family: var(--serif); font-size: 1.2rem; }
+.dl-intro { color: var(--muted); font-size: .9rem; }
+.dl-graphic { padding: 1.15rem 1.2rem .8rem; overflow-x: auto; }
+.dl-flow { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(110px,1fr)); gap: .6rem; padding: 0; margin: 0; min-width: 500px; }
+.dl-step { position: relative; display: grid; gap: .2rem; padding: .8rem .7rem; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--paper); }
+.dl-step:not(:last-child)::after { content: '→'; position: absolute; right: -.58rem; top: 38%; color: var(--accent-2); font-weight: 700; z-index: 1; }
+.dl-step[data-phase="经过"] { border-color: var(--accent); background: var(--accent-soft); }
+.dl-step[data-phase="当前"] { border: 2px solid var(--accent-2); background: var(--gold-soft); }
+.dl-step[data-phase="后续"] { opacity: .7; }
+.dl-phase { font-size: .7rem; color: var(--muted); }
+.dl-step strong { font-family: var(--serif); }
+.dl-step-detail { font-size: .75rem; color: var(--muted); }
+.dl-matrix { display: grid; gap: .45rem; min-width: 530px; }
+.dl-matrix-head, .dl-lane { display: grid; grid-template-columns: repeat(4, minmax(108px,1fr)); gap: .45rem; }
+.dl-matrix-head { font-size: .72rem; color: var(--muted); padding: 0 .45rem; }
+.dl-lane { min-height: 3.1rem; position: relative; }
+.dl-band { grid-row: 1; align-self: stretch; display: flex; align-items: center; justify-content: space-between; gap: .5rem; border: 1px solid var(--accent); border-radius: 8px; padding: .5rem .65rem; background: var(--accent-soft); }
+.dl-band[data-selected] { border: 2px solid var(--accent-2); background: var(--gold-soft); }
+.dl-band strong { font-family: var(--serif); white-space: nowrap; }
+.dl-band span { color: var(--muted); font-size: .76rem; text-align: right; }
+.dl-chart { display: grid; gap: .7rem; max-width: 650px; }
+.dl-chart-row { display: grid; grid-template-columns: 7.5rem 1fr 4rem; gap: .6rem; align-items: center; font-size: .84rem; }
+.dl-chart-track { height: .8rem; border-radius: 99px; background: var(--paper-3); overflow: hidden; }
+.dl-chart-bar { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.dl-chart-bar[data-bar="cost"] { background: var(--accent-2); }
+.dl-note { margin: .8rem 0 0; color: var(--muted); font-size: .78rem; }
+.dl-controls { padding: .85rem 1.2rem; border-top: 1px dashed var(--line); }
+.dl-label { display: block; margin-bottom: .45rem; font-size: .82rem; }
+.dl-options { display: flex; flex-wrap: wrap; gap: .5rem; }
+.dl-choice, .dl-reset { appearance: none; border: 1px solid var(--line-strong); border-radius: 6px; padding: .48rem .7rem; color: var(--ink); background: var(--paper); font: inherit; font-size: .85rem; cursor: pointer; }
+.dl-choice:hover, .dl-reset:hover { border-color: var(--accent); background: var(--accent-soft); }
+.dl-choice:focus-visible, .dl-reset:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.dl-result { margin: 0 1.2rem 1rem; padding: .9rem 1rem; border-left: 4px solid var(--accent); background: var(--paper); }
+.dl[data-tone="blocked"] .dl-result { border-left-color: var(--danger); }
+.dl[data-tone="waiting"] .dl-result { border-left-color: var(--accent-2); }
+.dl-summary { display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
+.dl-status { color: var(--accent); font-size: .75rem; font-weight: 700; }
+.dl[data-tone="blocked"] .dl-status { color: var(--danger); }
+.dl[data-tone="waiting"] .dl-status { color: var(--accent-2); }
+.dl-result-title { font-family: var(--serif); }
+.dl-evidence { display: grid; gap: .18rem; margin: .65rem 0; font-size: .84rem; }
+.dl-record { display: grid; grid-template-columns: 7.5rem 1fr; gap: .6rem; padding: .18rem 0; border-top: 1px solid var(--line); }
+.dl-record dt { color: var(--muted); }
+.dl-record dd { margin: 0; font-family: var(--mono); overflow-wrap: anywhere; }
+.dl-explanation { margin: .6rem 0 0; color: var(--ink-soft); font-size: .88rem; }
+.dl-footer { display: flex; justify-content: flex-end; padding: 0 1.2rem 1rem; }
+.dl-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+.dl-fallback { border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 1rem 1.2rem; margin: 1.5rem 0; background: var(--paper-2); }
+.dl-fallback p { margin: .4rem 0 0; }
+@media (max-width: 620px) {
+  .dl { margin-left: -.3rem; margin-right: -.3rem; border-radius: 8px; }
+  .dl-caption, .dl-graphic, .dl-controls { padding-left: .85rem; padding-right: .85rem; }
+  .dl-result { margin-left: .85rem; margin-right: .85rem; }
+  .dl-chart-row { grid-template-columns: 6.4rem 1fr 3.5rem; gap: .4rem; font-size: .78rem; }
+  .dl-record { grid-template-columns: 6.5rem 1fr; }
+}
+.dl .dl-flow { padding: 0; margin: 0; }
+.dl .dl-step { padding: .8rem .7rem; margin: 0; }
+.dl .dl-note, .dl .dl-explanation { text-align: start; margin: .55rem 0 0; }
+.dl .dl-choice[aria-pressed="true"] { background: var(--accent); color: var(--paper); border-color: var(--accent); }
+.dl-controls:empty { display: none; }
+@media (max-width: 700px) {
+  .dl-flow { grid-template-columns: repeat(4,minmax(0,1fr)); min-width: 0; gap: .45rem; }
+  .dl .dl-step { padding: .55rem .28rem; }
+  .dl-step strong { font-size: .85rem; }
+  .dl-matrix { min-width: 0; }
+  .dl-matrix-head, .dl-lane { grid-template-columns: repeat(4,minmax(0,1fr)); gap: .22rem; }
+  .dl-band { flex-wrap: wrap; justify-content: start; gap: .15rem .45rem; }
+  .dl-band span { text-align: start; }
+}
+@media (prefers-reduced-motion: reduce) { .dl * { scroll-behavior: auto !important; transition: none !important; } }

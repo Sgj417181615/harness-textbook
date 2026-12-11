@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 3 章 从零实现最小 Harness · Agent Harness 原理与工程</title>
+<meta name="description" content="第 3 章 从零实现最小 Harness 把模型接进业务，通常只需要 40 行代码；让它在业务里稳定办事，往往要再花 40 天。差别不在模型，而在模型外面那圈代码：模型说“我已经查过了”时，有没有人真的去查；工具报 500 时，程序是崩掉还是把错误变成模型能读懂的输入；循环转到第 19 步时，有没有一个东西把它刹住。本章用约 200 行 ESM JavaScript，从 v0 到 v3 亲手搭一个最小 Harness，每加一版都回答同一个问题：它解决了什么失败，又留下了什么坑。 本章学习目标 能解释消息数组、工具调用协议与循环终止条件三者如何咬合，并说明“模型只提议、Harness 才执行”在代码里长什么样。 能画出一轮带工具调用的消息时序，指出每一步里谁在改状态、谁在读状态。 能实现 v0–v3 四版最小 Harness，并用不依赖框架的断言测试覆盖错误回填、审批拒绝与事件日志。 能判断一段“能跑”的 Agent 代码距离生产可用还缺哪几块，并对应到后续章节。 引子：一个真实的问题 这是一则经过脱敏与合并的构造案例，机制均来自真实系统常见故障。 某财务共享中心做一个发票核验助手。第一版是脚本：把发票图片的 OCR 文本塞进 prompt，让模型“核对金额、判断是否重复报销、给出结论”。演示很成功，模型甚至贴心地写“我已核对 3 张发票，合计 42,180 元，未发现重复”。上线两周后，审计抽查发现了三件事。 第一件，42,180 是模型自己算的。它没有调用计算器，也没有读台账；代码里从头到尾只有一次 fetch，模型说什么，系统就显示什么。第二件，某个下午报销系统接口返回 500，Node 进程因未捕获的 Promise 异常退出，前端把任务显示为“处理中”，三天里没有人发现。第三件，一位用户上传了格式奇怪的发票，模型在“再读一次、再确认一次”之间连续请求同一个工具 19">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第一篇　基础：看懂 Harness</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item is-current"><a href="ch03-minimal-harness.html" aria-current="page"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 3 章</span>
+<span class="doc-part">第一篇　基础：看懂 Harness</span>
+<span class="doc-reading">约 25 分钟 · 10,428 字</span></div>
+<div class="doc-body">
+<h1 id="第-3-章-从零实现最小-harness">第 3 章　从零实现最小 Harness<a class="anchor" href="#第-3-章-从零实现最小-harness" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>把模型接进业务，通常只需要 40 行代码；让它在业务里稳定办事，往往要再花 40 天。差别不在模型，而在模型外面那圈代码：模型说“我已经查过了”时，有没有人真的去查；工具报 500 时，程序是崩掉还是把错误变成模型能读懂的输入；循环转到第 19 步时，有没有一个东西把它刹住。本章用约 200 行 ESM JavaScript，从 v0 到 v3 亲手搭一个最小 Harness，每加一版都回答同一个问题：它解决了什么失败，又留下了什么坑。</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能解释消息数组、工具调用协议与循环终止条件三者如何咬合，并说明“模型只提议、Harness 才执行”在代码里长什么样。</li>
+<li>能画出一轮带工具调用的消息时序，指出每一步里谁在改状态、谁在读状态。</li>
+<li>能实现 v0–v3 四版最小 Harness，并用不依赖框架的断言测试覆盖错误回填、审批拒绝与事件日志。</li>
+<li>能判断一段“能跑”的 Agent 代码距离生产可用还缺哪几块，并对应到后续章节。</li>
+</ul>
+<h2 id="引子一个真实的问题">引子：一个真实的问题<a class="anchor" href="#引子一个真实的问题" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>这是一则经过脱敏与合并的构造案例，机制均来自真实系统常见故障。</p>
+<p>某财务共享中心做一个发票核验助手。第一版是脚本：把发票图片的 OCR 文本塞进 prompt，让模型“核对金额、判断是否重复报销、给出结论”。演示很成功，模型甚至贴心地写“我已核对 3 张发票，合计 42,180 元，未发现重复”。上线两周后，审计抽查发现了三件事。</p>
+<p>第一件，42,180 是模型自己算的。它没有调用计算器，也没有读台账；代码里从头到尾只有一次 fetch，模型说什么，系统就显示什么。第二件，某个下午报销系统接口返回 500，Node 进程因未捕获的 Promise 异常退出，前端把任务显示为“处理中”，三天里没有人发现。第三件，一位用户上传了格式奇怪的发票，模型在“再读一次、再确认一次”之间连续请求同一个工具 19 次，账单是平时的七倍，直到运维手动重启。</p>
+<p>复盘时团队发现，三个事故对应三个被省略的东西：没有一个“执行侧”去真正做事并验证，没有把工具失败当成正常输入回填给模型，没有给循环装刹车和记录。这三件事，恰好就是 Harness 的前三个版本要补的课。本章的代码放在 <code>harness-textbook/code/mini-harness/</code>，零第三方依赖，<code>node run.mjs</code> 与 <code>node test.mjs</code> 可直接运行。</p>
+<h2 id="全景约-200-行的核心路径能装下什么">全景：约 200 行的核心路径能装下什么<a class="anchor" href="#全景约-200-行的核心路径能装下什么" aria-label="本节锚点" title="锚点">#</a></h2>
+<h3 id="边界先于代码">边界先于代码<a class="anchor" href="#边界先于代码" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>最小 Harness 的价值不在于“能上线”，而在于给团队一个<strong>可改的最小单元</strong>：当需求变化时，你知道该改哪个文件，而不是在 800 行的单文件脚本里猜。为了让这个单元足够小，本章明确不做五件事，并把它们留给后续章节：流式输出留给<a href="ch06-session-loop.html" class="link-internal">第 6 章</a>，上下文压缩留给<a href="ch08-context-engineering.html" class="link-internal">第 8 章</a>，子代理留给<a href="ch10-subagents.html" class="link-internal">第 10 章</a>，持久化与投影留给<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>，沙箱与完整权限留给<a href="ch12-security-sandbox.html" class="link-internal">第 12 章</a>。这不是偷懒，而是把“一个循环”从其他机制里剥离出来，单独看清楚。</p>
+<p>表 3-1 给出了做与不做的清单。判断标准只有一条：没有它，循环还能不能完整跑一轮？消息、工具、终止、错误、审批、日志，缺一样循环就不完整；流式与压缩，缺了只是体验和成本差一点。</p>
+<p><strong>表 3-1　mini-harness 的能力清单：做什么、不做什么、留给哪一章</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>能力</th>
+<th>本实现（mini-harness）</th>
+<th>留给后续章节</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>消息协议</td>
+<td>system / user / assistant / tool 四角色</td>
+<td>多模态内容块、附件（第 6、11 章）</td>
+</tr>
+<tr>
+<td>工具</td>
+<td>注册表 + 简化 schema 校验 + 3 个示例工具</td>
+<td>完整 JSON Schema、并发调度、PTC（第 7 章）</td>
+</tr>
+<tr>
+<td>循环</td>
+<td>步数上限、无工具调用即停</td>
+<td>流式、取消、重试、轮次/步骤状态机（第 6 章）</td>
+</tr>
+<tr>
+<td>审批</td>
+<td><code>requiresApproval</code> + confirm 回调</td>
+<td>审批 seam、权限预设、审计（第 12 章）</td>
+</tr>
+<tr>
+<td>错误</td>
+<td>工具异常回填为 tool 消息</td>
+<td>分类错误、重试策略、熔断（第 6、7 章）</td>
+</tr>
+<tr>
+<td>日志</td>
+<td>内存事件数组，seq 递增</td>
+<td>JSONL 持久化、投影、崩溃恢复（第 11 章）</td>
+</tr>
+<tr>
+<td>上下文</td>
+<td>全量历史每步重发</td>
+<td>压缩、剪枝、技能渐进披露（第 8 章）</td>
+</tr>
+</tbody></table></div>
+<h3 id="一条依赖链四个文件">一条依赖链，四个文件<a class="anchor" href="#一条依赖链四个文件" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>模块划分只服务一个目标：<strong>每一版只改一个文件</strong>。<code>llm.mjs</code> 负责“怎么和模型说话”，<code>tools.mjs</code> 负责“模型能做什么、参数对不对”，<code>loop.mjs</code> 负责“什么时候继续、什么时候停”，<code>run.mjs</code> 与 <code>test.mjs</code> 是使用方。依赖只能向下：入口依赖编排，编排依赖能力，能力层不反向依赖任何人（图 3-1）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer">
+        <span class="arch-label">入口层</span>
+        <div class="arch-items"><span>run.mjs 演示</span><span>test.mjs 断言</span></div>
+      </div>
+      <div class="arch-layer arch-hl">
+        <span class="arch-label">编排层</span>
+        <div class="arch-items"><span>loop.mjs</span><span>v0 一次调用</span><span>v1 工具循环</span><span>v2 闸门与错误回填</span><span>v3 事件日志</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">能力层</span>
+        <div class="arch-items"><span>llm.mjs · MockLLM</span><span>llm.mjs · OpenAI 适配器</span><span>tools.mjs · 注册表与校验</span><span>read_file / calculate / send_email</span></div>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 3-1　mini-harness 的模块架构：入口只调用、编排是唯一随版本演进的文件、能力层可整体替换（来源：code/mini-harness/ 目录结构）</figcaption>
+</figure>
+<p>把能力层做成可替换的，是这一章最重要的一条工程决策。<code>MockLLM</code> 让测试不依赖网络与模型随机性，<code>OpenAICompatibleLLM</code> 让同一套循环能接真实模型；两者实现同一个 <code>chat({ messages, tools })</code> 约定。真实系统里，这一层对应的就是 DSH 的 <code>ctx.llm</code> 能力 seam（见<a href="ch05-dsh-overview.html" class="link-internal">第 5 章</a>），换模型适配器不该动循环。</p>
+<p>先交代一下“200 行”这个说法。按实际行数统计，目录里五个 <code>.mjs</code> 文件合计约 980 行，剔除空行与注释后约 800 行；但真正需要逐行读懂的 v1 最小路径——MockLLM、注册表、参数校验、两个示例工具与循环——大约 200 到 250 行，其余是 v2/v3 的增量、演示脚本与断言测试。本章说的“200 行”指这条最小路径，它是理解后面所有机制的骨架；完整目录用于运行与验证。</p>
+<p>为什么用 ESM JavaScript 而不是 TypeScript？因为本章的目标是让读者在五分钟内跑起来，而类型注解会引入构建步骤。类型本身在第 2 章已经用接口示意给过；到了<a href="ch14-build-your-own.html" class="link-internal">第 14 章</a>把本目录演进为生产骨架时，再把接口用 TypeScript 固定下来，是更合理的顺序。本章代码里唯一的约定是每个模块的导出函数签名，测试会替你把关。</p>
+<h3 id="消息协议四种角色讲完一次对话">消息协议：四种角色讲完一次对话<a class="anchor" href="#消息协议四种角色讲完一次对话" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>消息协议是整个 Harness 的“普通话”。本实现只保留四种角色，并把工具调用的参数从 JSON 字符串改成对象，便于阅读：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="消息协议示意（字段与 code/mini-harness/llm.mjs 的适配器一致）">消息协议示意（字段与 code/mini-harness/llm.mjs 的适配器一致）</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-comment">// 示意：这是消息字段约定，不是完整可执行片段</span>
+{ <span class="hljs-attr">role</span>: <span class="hljs-string">&#x27;system&#x27;</span>, <span class="hljs-attr">content</span>: <span class="hljs-string">&#x27;你是一个订单处理助手。&#x27;</span> }
+{ <span class="hljs-attr">role</span>: <span class="hljs-string">&#x27;user&#x27;</span>, <span class="hljs-attr">content</span>: <span class="hljs-string">&#x27;读 order.txt，算出应付总额。&#x27;</span> }
+{ <span class="hljs-attr">role</span>: <span class="hljs-string">&#x27;assistant&#x27;</span>, <span class="hljs-attr">content</span>: <span class="hljs-literal">null</span>, <span class="hljs-attr">toolCalls</span>: [{ <span class="hljs-attr">id</span>: <span class="hljs-string">&#x27;call_0_0&#x27;</span>, <span class="hljs-attr">name</span>: <span class="hljs-string">&#x27;read_file&#x27;</span>, <span class="hljs-attr">args</span>: { <span class="hljs-attr">path</span>: <span class="hljs-string">&#x27;order.txt&#x27;</span> } }] }
+{ <span class="hljs-attr">role</span>: <span class="hljs-string">&#x27;tool&#x27;</span>, <span class="hljs-attr">toolCallId</span>: <span class="hljs-string">&#x27;call_0_0&#x27;</span>, <span class="hljs-attr">name</span>: <span class="hljs-string">&#x27;read_file&#x27;</span>, <span class="hljs-attr">content</span>: <span class="hljs-string">&#x27;{&quot;text&quot;:&quot;订单 A-1024…&quot;}&#x27;</span>, <span class="hljs-attr">isError</span>: <span class="hljs-literal">false</span> }</code></pre></div>
+<p>熟悉 OpenAI Chat Completions 的读者会注意到两点差异：线上协议的 <code>assistant.tool_calls[].function.arguments</code> 是一段 JSON 字符串，工具消息用 <code>tool_call_id</code> 关联；本实现把前者解析成对象、把后者改名 <code>toolCallId</code>，其余语义一致。<code>llm.mjs</code> 里的 <code>toWireMessages</code> 承担这个边界转换，所以循环本身对线上格式无感。</p>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">消息数组不是“聊天记录”，而是<strong>模型可见状态的全部</strong>。模型在下一步能看见什么，取决于你往数组里追加了什么。v1 之后所有能力的本质，都是“在正确时机往数组里追加一条正确角色的消息”。</span></div><div class="callout-body">
+</div></div>
+<h2 id="v0一次调用先把说跑通">v0：一次调用——先把“说”跑通<a class="anchor" href="#v0一次调用先把说跑通" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>v0 的全部逻辑只有五行。它的输入是一个消息数组，输出是一条 assistant 消息；没有工具、没有循环、没有停止条件。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="code/mini-harness/loop.mjs（v0）">code/mini-harness/loop.mjs（v0）</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-keyword">export</span> <span class="hljs-keyword">async</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">runV0</span>(<span class="hljs-params">{ llm, messages }</span>) {
+  <span class="hljs-keyword">const</span> response = <span class="hljs-keyword">await</span> llm.<span class="hljs-title function_">chat</span>({ messages, <span class="hljs-attr">tools</span>: [] })
+  <span class="hljs-keyword">const</span> history = [...messages, response]
+  <span class="hljs-keyword">return</span> { <span class="hljs-attr">text</span>: response.<span class="hljs-property">content</span> ?? <span class="hljs-string">&#x27;&#x27;</span>, <span class="hljs-attr">messages</span>: history, <span class="hljs-attr">stopReason</span>: <span class="hljs-string">&#x27;completed&#x27;</span>, <span class="hljs-attr">steps</span>: <span class="hljs-number">0</span> }
+}</code></pre></div>
+<p>真正让 v0 可测试的是 <code>MockLLM</code>。它按脚本逐次返回 assistant 消息，并把每次调用时“模型看到了什么”完整留档：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="v0 用法示意（run.mjs 中用 freshMessages() 构造同样的数组）">v0 用法示意（run.mjs 中用 freshMessages() 构造同样的数组）</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-keyword">const</span> v0llm = <span class="hljs-keyword">new</span> <span class="hljs-title class_">MockLLM</span>({ <span class="hljs-attr">script</span>: [<span class="hljs-string">&#x27;我可以帮你查订单并计算。&#x27;</span>] })
+<span class="hljs-keyword">const</span> v0 = <span class="hljs-keyword">await</span> <span class="hljs-title function_">runV0</span>({
+  <span class="hljs-attr">llm</span>: v0llm,
+  <span class="hljs-attr">messages</span>: [
+    { <span class="hljs-attr">role</span>: <span class="hljs-string">&#x27;system&#x27;</span>, <span class="hljs-attr">content</span>: <span class="hljs-string">&#x27;你是一个订单处理助手。&#x27;</span> },
+    { <span class="hljs-attr">role</span>: <span class="hljs-string">&#x27;user&#x27;</span>, <span class="hljs-attr">content</span>: <span class="hljs-string">&#x27;读 order.txt，算出应付总额。&#x27;</span> },
+  ],
+})
+<span class="hljs-comment">// v0.text === &#x27;我可以帮你查订单并计算。&#x27;</span>
+<span class="hljs-comment">// v0llm.calls.length === 1，且 v0llm.calls[0].messages 里能查到模型当时看到的原文</span></code></pre></div>
+<p><strong>它解决了什么失败</strong>：模型第一次被接进程序，system prompt 有了固定位置，输出可以被上层读取。更重要的隐性收益是可重复性：脚本化的 Mock 让“改循环”和“换模型”这两件事解耦，测试不再靠“这次模型表现还行”。</p>
+<p><strong>它留下了什么坑</strong>：模型只会说。它可以在没有任何数据的情况下宣称“我已核对”；程序无法区分“真的查过”和“听起来像查过”。这正是第 2 章所说的工具幻觉，也是引子里第一个事故的根源。此外 v0 没有停止条件以外的控制，长任务、重试、审计都无从谈起。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">把 v0 直接接上业务，是 Agent 项目最常见的一号反模式。表现是“演示惊艳、上线失真”：模型输出看起来很专业，但每一个事实都没有执行侧背书。</span></div><div class="callout-body">
+</div></div>
+<h2 id="v1工具循环从说到做">v1：工具循环——从“说”到“做”<a class="anchor" href="#v1工具循环从说到做" aria-label="本节锚点" title="锚点">#</a></h2>
+<h3 id="工具注册表给模型看的和给运行时用的要分开">工具注册表：给模型看的和给运行时用的要分开<a class="anchor" href="#工具注册表给模型看的和给运行时用的要分开" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>v1 要解决的核心问题是：模型提出一个动作，谁来执行、参数谁校验、结果怎么回到模型眼前。<code>tools.mjs</code> 用一个注册表把这三件事收拢。注意 <code>schemas()</code> 只暴露 <code>name / description / parameters</code>——执行函数永远不会进入模型上下文：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="code/mini-harness/tools.mjs（注册表）">code/mini-harness/tools.mjs（注册表）</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-comment">/** 给模型看的工具清单：只暴露协议需要的字段，不泄露执行函数。 */</span>
+<span class="hljs-title function_">schemas</span>(<span class="hljs-params"></span>) {
+  <span class="hljs-keyword">return</span> [...<span class="hljs-variable language_">this</span>.#tools.<span class="hljs-title function_">values</span>()].<span class="hljs-title function_">map</span>(<span class="hljs-function">(<span class="hljs-params">{ name, description, parameters }</span>) =&gt;</span> ({ name, description, parameters }))
+}
+
+<span class="hljs-comment">/** 校验并执行；未知工具、参数错误、工具内异常都以 ToolError 抛出，由循环统一回填。 */</span>
+<span class="hljs-keyword">async</span> <span class="hljs-title function_">execute</span>(<span class="hljs-params">name, args</span>) {
+  <span class="hljs-keyword">const</span> tool = <span class="hljs-variable language_">this</span>.#tools.<span class="hljs-title function_">get</span>(name)
+  <span class="hljs-keyword">if</span> (!tool) <span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">ToolError</span>(<span class="hljs-string">&#x27;UNKNOWN_TOOL&#x27;</span>, <span class="hljs-string">`未知工具：<span class="hljs-subst">${name}</span>。可用工具：<span class="hljs-subst">${<span class="hljs-variable language_">this</span>.names().join(<span class="hljs-string">&#x27;, &#x27;</span>)}</span>`</span>)
+  <span class="hljs-keyword">const</span> errors = <span class="hljs-title function_">validateArgs</span>(tool.<span class="hljs-property">parameters</span>, args ?? {})
+  <span class="hljs-keyword">if</span> (errors.<span class="hljs-property">length</span> &gt; <span class="hljs-number">0</span>) <span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">ToolError</span>(<span class="hljs-string">&#x27;INVALID_ARGS&#x27;</span>, <span class="hljs-string">`参数不合法：<span class="hljs-subst">${errors.join(<span class="hljs-string">&#x27;；&#x27;</span>)}</span>`</span>)
+  <span class="hljs-keyword">return</span> <span class="hljs-keyword">await</span> tool.<span class="hljs-title function_">execute</span>(args ?? {})
+}</code></pre></div>
+<p><code>validateArgs</code> 只实现 JSON Schema 的一个子集：<code>object / string / number / integer / boolean / enum / required</code>，外加 <code>additionalProperties: false</code>。这已经足够拦住模型最常犯的三类错：漏字段、类型错、多编字段。完整 schema 语义与 DSH 的统一 schema DSL 放在<a href="ch07-tools-pipeline.html" class="link-internal">第 7 章</a>。</p>
+<p>工具描述是写给模型看的界面，不是写给同事看的注释。<code>read_file</code> 的描述明确说“路径必须是相对路径”，<code>send_email</code> 的描述明确说“不可撤销、必须经用户确认”——这些句子直接决定模型会不会误用工具。DSH 把这段文字当作模型可见契约来维护，本章的示例工具只是最小示范。</p>
+<h3 id="循环骨架每步只做四件事">循环骨架：每步只做四件事<a class="anchor" href="#循环骨架每步只做四件事" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>有了工具清单，循环就变成一个很小的状态机：把当前历史连同工具 schema 发给模型；如果模型没有请求工具，说明它认为任务结束；否则逐个执行工具、把结果追加成 <code>tool</code> 消息；再进入下一步。步数上限是必须的——没有它，模型可以在“调工具—看结果—再调工具”里转到天荒地老。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="code/mini-harness/loop.mjs（循环与终止，节选）">code/mini-harness/loop.mjs（循环与终止，节选）</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-keyword">for</span> (<span class="hljs-keyword">let</span> step = <span class="hljs-number">0</span>; step &lt; maxSteps; step += <span class="hljs-number">1</span>) {
+  record?.({ <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;step/start&#x27;</span>, step })
+  record?.({ <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;agent/request&#x27;</span>, step, <span class="hljs-attr">messageCount</span>: history.<span class="hljs-property">length</span>, <span class="hljs-attr">toolNames</span>: registry.<span class="hljs-title function_">names</span>() })
+
+  <span class="hljs-keyword">const</span> response = <span class="hljs-keyword">await</span> llm.<span class="hljs-title function_">chat</span>({ <span class="hljs-attr">messages</span>: history, <span class="hljs-attr">tools</span>: registry.<span class="hljs-title function_">schemas</span>() })
+  history.<span class="hljs-title function_">push</span>(response)
+  record?.({
+    <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;assistant/message&#x27;</span>,
+    step,
+    <span class="hljs-attr">content</span>: response.<span class="hljs-property">content</span> ?? <span class="hljs-literal">null</span>,
+    <span class="hljs-attr">toolCalls</span>: (response.<span class="hljs-property">toolCalls</span> ?? []).<span class="hljs-title function_">map</span>(<span class="hljs-function">(<span class="hljs-params">call</span>) =&gt;</span> ({ <span class="hljs-attr">id</span>: call.<span class="hljs-property">id</span>, <span class="hljs-attr">name</span>: call.<span class="hljs-property">name</span> })),
+  })
+
+  <span class="hljs-keyword">const</span> calls = response.<span class="hljs-property">toolCalls</span> ?? []
+  <span class="hljs-keyword">if</span> (calls.<span class="hljs-property">length</span> === <span class="hljs-number">0</span>) {
+    record?.({ <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;turn/end&#x27;</span>, <span class="hljs-attr">reason</span>: <span class="hljs-string">&#x27;completed&#x27;</span>, <span class="hljs-attr">steps</span>: step + <span class="hljs-number">1</span> })
+    <span class="hljs-keyword">return</span> { <span class="hljs-attr">text</span>: response.<span class="hljs-property">content</span> ?? <span class="hljs-string">&#x27;&#x27;</span>, <span class="hljs-attr">messages</span>: history, <span class="hljs-attr">stopReason</span>: <span class="hljs-string">&#x27;completed&#x27;</span>, <span class="hljs-attr">steps</span>: step + <span class="hljs-number">1</span> }
+  }
+  <span class="hljs-comment">// 节选：此处省略工具执行与回填，见下一段代码</span>
+}</code></pre></div>
+<p>工具结果回填是 v1 的灵魂。每条 <code>tool</code> 消息必须带上 <code>toolCallId</code>，模型才能把“我请求的第 2 个调用”和“这条结果”对上。少一个 id，模型就会在最需要证据的时候失去上下文：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="code/mini-harness/loop.mjs（结果回填）">code/mini-harness/loop.mjs（结果回填）</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> call <span class="hljs-keyword">of</span> calls) {
+  record?.({ <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;tool/call&#x27;</span>, step, <span class="hljs-attr">callId</span>: call.<span class="hljs-property">id</span>, <span class="hljs-attr">name</span>: call.<span class="hljs-property">name</span>, <span class="hljs-attr">args</span>: call.<span class="hljs-property">args</span> })
+  <span class="hljs-keyword">const</span> result = <span class="hljs-keyword">await</span> <span class="hljs-title function_">invokeTool</span>({ registry, call, confirm, record, step })
+  history.<span class="hljs-title function_">push</span>({
+    <span class="hljs-attr">role</span>: <span class="hljs-string">&#x27;tool&#x27;</span>,
+    <span class="hljs-attr">toolCallId</span>: call.<span class="hljs-property">id</span>,
+    <span class="hljs-attr">name</span>: call.<span class="hljs-property">name</span>,
+    <span class="hljs-attr">content</span>: result.<span class="hljs-property">content</span>,
+    <span class="hljs-attr">isError</span>: result.<span class="hljs-property">isError</span>,
+  })
+  record?.({
+    <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;tool/result&#x27;</span>,
+    step,
+    <span class="hljs-attr">callId</span>: call.<span class="hljs-property">id</span>,
+    <span class="hljs-attr">name</span>: call.<span class="hljs-property">name</span>,
+    <span class="hljs-attr">isError</span>: result.<span class="hljs-property">isError</span>,
+    <span class="hljs-attr">content</span>: result.<span class="hljs-property">content</span>,
+  })
+}
+record?.({ <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;step/end&#x27;</span>, step })</code></pre></div>
+<p>这段回填在完整时序里的位置如图 3-2 所示。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 430" role="img" aria-label="一次带工具调用的消息时序：用户将任务交给 Harness，Harness 携带工具 schema 请求模型，模型返回工具调用，Harness 执行工具并把结果作为 tool 消息回填，再请求模型，直至得到最终文本">
+      <defs>
+        <marker id="seq-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g font-size="12" fill="var(--ink)" text-anchor="middle">
+        <rect x="30" y="12" width="120" height="32" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="90" y="33">用户 / 调用方</text>
+        <rect x="240" y="12" width="120" height="32" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="300" y="33">Harness 循环</text>
+        <rect x="440" y="12" width="120" height="32" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="500" y="33">LLM</text>
+        <rect x="630" y="12" width="110" height="32" rx="8" fill="var(--paper-2)" stroke="var(--line)"/>
+        <text x="685" y="33">工具</text>
+      </g>
+      <g stroke="var(--line)" stroke-dasharray="4 6">
+        <line x1="90" y1="44" x2="90" y2="416"/>
+        <line x1="300" y1="44" x2="300" y2="416"/>
+        <line x1="500" y1="44" x2="500" y2="416"/>
+        <line x1="685" y1="44" x2="685" y2="416"/>
+      </g>
+      <g stroke="var(--muted)" stroke-width="1.4" fill="none" marker-end="url(#seq-arrow)">
+        <line x1="90" y1="76" x2="286" y2="76"/>
+        <line x1="300" y1="112" x2="486" y2="112"/>
+        <line x1="500" y1="148" x2="314" y2="148"/>
+        <line x1="300" y1="184" x2="671" y2="184"/>
+        <line x1="685" y1="220" x2="314" y2="220"/>
+        <line x1="300" y1="256" x2="486" y2="256"/>
+        <line x1="500" y1="292" x2="314" y2="292"/>
+        <line x1="300" y1="328" x2="671" y2="328"/>
+        <line x1="685" y1="364" x2="314" y2="364"/>
+        <line x1="300" y1="404" x2="104" y2="404"/>
+      </g>
+      <g font-size="11" fill="var(--muted)" text-anchor="middle">
+        <text x="188" y="69">① user：读订单并算总额</text>
+        <text x="400" y="105">② messages + 工具 schema</text>
+        <text x="400" y="141">③ assistant.toolCalls[read_file]</text>
+        <text x="493" y="177">④ read_file(order.txt)</text>
+        <text x="493" y="213">⑤ { text } 或 { error }</text>
+        <text x="400" y="249">⑥ 追加 tool 消息后再次请求</text>
+        <text x="400" y="285">⑦ assistant.toolCalls[calculate]</text>
+        <text x="493" y="321">⑧ calculate(128*3+45)</text>
+        <text x="493" y="357">⑨ { value: 429 }</text>
+        <text x="196" y="397">⑩ assistant 文本：应付 429 元</text>
+      </g>
+    </svg>
+  </div>
+  <figcaption>图 3-2　一次带工具调用的消息时序：模型只在 ③⑦ 提议动作，④⑧ 的真正执行与 ⑤⑨ 的结果回填都发生在 Harness 一侧（来源：docs/agent-lifecycle.zh.md，按 mini-harness 简化重绘）</figcaption>
+</figure>
+<p><strong>它解决了什么失败</strong>：任务可以走多步；模型看到的是真实工具结果而非想象；步数上限给了最原始的刹车。引子里的第二个事故不会再把进程打死——在 v1 里工具异常会直接向上抛出，这个坑留给 v2。</p>
+<p><strong>它留下了什么坑</strong>：<code>invokeTool</code> 在 v1 里没有 try/catch，read_file 的 ENOENT 会从 <code>toolLoop</code> 冒出去，循环中断，已产生的部分历史丢失；没有审批，任何工具只要注册了就默认可执行；没有日志，出问题只能靠 console 猜。还有一个隐蔽的坑：模型可以反复调用同一个工具，v1 只能靠步数上限兜底，而不是靠“有没有进展”判断。</p>
+<h2 id="v2闸门与错误回填让失败变成信息">v2：闸门与错误回填——让失败变成信息<a class="anchor" href="#v2闸门与错误回填让失败变成信息" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>v2 只改一个函数，但补上了两类完全不同的失败。第一类是“动作不该执行”，第二类是“动作执行失败”。两者在工程上必须分开处理：前者是策略问题，后者是可靠性问题。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="code/mini-harness/loop.mjs（v2：闸门与错误回填，节选）">code/mini-harness/loop.mjs（v2：闸门与错误回填，节选）</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-keyword">async</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">invokeTool</span>(<span class="hljs-params">{ registry, call, confirm, record, step }</span>) {
+  <span class="hljs-keyword">const</span> tool = registry.<span class="hljs-title function_">get</span>(call.<span class="hljs-property">name</span>)
+  <span class="hljs-keyword">if</span> (!tool) {
+    <span class="hljs-keyword">return</span> <span class="hljs-title function_">errorResult</span>(<span class="hljs-string">`未知工具 <span class="hljs-subst">${call.name}</span>。可用工具：<span class="hljs-subst">${registry.names().join(<span class="hljs-string">&#x27;, &#x27;</span>)}</span>`</span>)
+  }
+
+  <span class="hljs-keyword">if</span> (tool.<span class="hljs-property">requiresApproval</span>) {
+    record?.({ <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;approval/request&#x27;</span>, step, <span class="hljs-attr">callId</span>: call.<span class="hljs-property">id</span>, <span class="hljs-attr">name</span>: tool.<span class="hljs-property">name</span>, <span class="hljs-attr">args</span>: call.<span class="hljs-property">args</span> })
+    <span class="hljs-keyword">const</span> decision = confirm === <span class="hljs-literal">null</span> ? { <span class="hljs-attr">approved</span>: <span class="hljs-literal">true</span> } : <span class="hljs-keyword">await</span> <span class="hljs-title function_">confirm</span>({ tool, call, step })
+    record?.({ <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;approval/outcome&#x27;</span>, step, <span class="hljs-attr">callId</span>: call.<span class="hljs-property">id</span>, <span class="hljs-attr">approved</span>: decision.<span class="hljs-property">approved</span> === <span class="hljs-literal">true</span> })
+    <span class="hljs-keyword">if</span> (decision.<span class="hljs-property">approved</span> !== <span class="hljs-literal">true</span>) {
+      <span class="hljs-keyword">const</span> reason = decision.<span class="hljs-property">reason</span> ?? <span class="hljs-string">&#x27;用户未批准&#x27;</span>
+      <span class="hljs-keyword">return</span> <span class="hljs-title function_">errorResult</span>(
+        <span class="hljs-string">`用户拒绝了 <span class="hljs-subst">${tool.name}</span> 的调用（<span class="hljs-subst">${reason}</span>）。不要重复申请；请改为不需要该权限的方案，或告诉用户需要人工处理。`</span>,
+      )
+    }
+  }
+
+  <span class="hljs-keyword">try</span> {
+    <span class="hljs-keyword">const</span> value = <span class="hljs-keyword">await</span> registry.<span class="hljs-title function_">execute</span>(call.<span class="hljs-property">name</span>, call.<span class="hljs-property">args</span> ?? {})
+    <span class="hljs-keyword">return</span> { <span class="hljs-attr">isError</span>: <span class="hljs-literal">false</span>, <span class="hljs-attr">content</span>: <span class="hljs-title class_">JSON</span>.<span class="hljs-title function_">stringify</span>(value) }
+  } <span class="hljs-keyword">catch</span> (error) {
+    <span class="hljs-keyword">return</span> <span class="hljs-title function_">errorResult</span>(error.<span class="hljs-property">message</span> ?? <span class="hljs-title class_">String</span>(error), error.<span class="hljs-property">code</span> ?? <span class="hljs-string">&#x27;TOOL_ERROR&#x27;</span>)
+  }
+}</code></pre></div>
+<p>这段代码有三个值得停一下的设计点。</p>
+<p>第一，<strong>闸门的判断依据是代码字段，不是提示词</strong>。<code>requiresApproval</code> 是工具定义的一部分，循环读到它就必须走 <code>confirm</code>；模型在 prompt 里怎么恳求都没用。资料 1 把这条写成“硬约束进代码，提示只引导”，v2 是它最小的一次落地。</p>
+<p>第二，<strong>缺省审批人等于拒绝</strong>。<code>runV2</code> 在没有传 <code>confirm</code> 时使用 <code>denyAll</code>，而不是默认放行（上面 <code>invokeTool</code> 里的 <code>confirm === null</code> 分支只服务 v0/v1 的内部路径；v2 的正式入口 <code>runV2</code> 总把 <code>confirm</code> 填成 <code>denyAll</code>）。这是故障关闭（fail-closed）的最小演示：配置缺失时选择安全的一侧，代价是可用性，收益是不会静默越权。真实系统还会加上审批超时、逐会话策略与审计（第 12 章）。</p>
+<p>第三，<strong>错误回填不是把异常吃掉，而是把它翻译成模型能行动的信息</strong>。<code>errorResult</code> 返回 <code>{ error: code, message }</code> 而不是堆栈；未知工具会附上可用工具清单；拒绝会附上理由与“不要重复申请”的指令。模型拿到的是“下一步怎么办”，不是“程序坏了”。</p>
+<p>v2 之后，<code>node run.mjs</code> 的输出里会出现两条关键证据：错误回填场景中，第一次 <code>read_file</code> 返回 <code>isError=true {&quot;error&quot;:&quot;NOT_FOUND&quot;}</code>，模型据此改用正确文件名；审批场景中 <code>send_email</code> 被拒绝后 <code>outbox 长度：0</code>，被拦下的动作没有产生任何副作用。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>动作级别</th>
+<th>典型例子</th>
+<th>默认处理</th>
+<th>闸门要求</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>只读</td>
+<td>查订单、读文件、查台账</td>
+<td>自动执行</td>
+<td>记录即可，失败回填</td>
+</tr>
+<tr>
+<td>可逆写</td>
+<td>改优先级、打标签</td>
+<td>自动或抽检</td>
+<td>可回滚 + 幂等键</td>
+</tr>
+<tr>
+<td>对外发送</td>
+<td>发短信、发邮件、发公告</td>
+<td>必须确认</td>
+<td>固定模板 + 收件人白名单</td>
+</tr>
+<tr>
+<td>不可逆</td>
+<td>赔付、删数据、改合同</td>
+<td>必须人审</td>
+<td>双人复核 + 额度上限</td>
+</tr>
+</tbody></table></div>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span><span class="callout-title">如果一个动作撤不回来，或者影响面超出单条记录，那么无论模型多自信，都应当由代码把审批加回去；如果动作只读且可验证，就让它自动执行，把人力留给真正需要判断的节点。动作分级比“给 Agent 定一个信任等级”更可靠，因为同一个 Agent 在不同动作上的风险并不相同。</span></div><div class="callout-body">
+</div></div>
+<p><strong>它解决了什么失败</strong>：失败不再是程序事故，而是循环里的正常输入；危险动作在代码层被拦截；拒绝理由可读，模型有机会换方案。引子里的三个事故到这里解决了两个半。</p>
+<p><strong>它留下了什么坑</strong>：审批没有超时，一个挂起的 <code>confirm</code> 会让循环永远等下去；没有审计事件落盘，事后无法回答“谁在什么时候批准了什么”；错误信息可能包含内部路径或堆栈，直接回填给模型等于把系统细节送进上下文；模型可能反复申请同一审批，造成审批疲劳。这些分别对应第 12 章与第 11 章。</p>
+<h2 id="v3事件日志把过程变成证据">v3：事件日志——把过程变成证据<a class="anchor" href="#v3事件日志把过程变成证据" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>v2 的能力已经能跑通一个任务，但一旦线上出问题，你只能看到最终文本。v3 要回答的是：<strong>当时模型看到了什么、它请求了什么、工具返回了什么、谁批准了什么</strong>。答案不是加更多 console.log，而是把循环里的关键动作变成结构化事件。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="code/mini-harness/loop.mjs（v3：事件日志）">code/mini-harness/loop.mjs（v3：事件日志）</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-keyword">export</span> <span class="hljs-keyword">async</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">runV3</span>(<span class="hljs-params">options</span>) {
+  <span class="hljs-keyword">const</span> events = []
+  <span class="hljs-keyword">const</span> result = <span class="hljs-keyword">await</span> <span class="hljs-title function_">toolLoop</span>({
+    ...options,
+    <span class="hljs-attr">confirm</span>: options.<span class="hljs-property">confirm</span> ?? denyAll,
+    <span class="hljs-attr">record</span>: <span class="hljs-function">(<span class="hljs-params">event</span>) =&gt;</span> events.<span class="hljs-title function_">push</span>({ <span class="hljs-attr">seq</span>: events.<span class="hljs-property">length</span>, ...event }),
+  })
+  <span class="hljs-keyword">return</span> { ...result, events }
+}
+
+<span class="hljs-comment">// 以下摘自 toolLoop 循环体（节选）：每个动作前后各记一条事件</span>
+record?.({ <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;tool/call&#x27;</span>, step, <span class="hljs-attr">callId</span>: call.<span class="hljs-property">id</span>, <span class="hljs-attr">name</span>: call.<span class="hljs-property">name</span>, <span class="hljs-attr">args</span>: call.<span class="hljs-property">args</span> })
+<span class="hljs-keyword">const</span> result = <span class="hljs-keyword">await</span> <span class="hljs-title function_">invokeTool</span>({ registry, call, confirm, record, step })
+record?.({
+  <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;tool/result&#x27;</span>,
+  step,
+  <span class="hljs-attr">callId</span>: call.<span class="hljs-property">id</span>,
+  <span class="hljs-attr">name</span>: call.<span class="hljs-property">name</span>,
+  <span class="hljs-attr">isError</span>: result.<span class="hljs-property">isError</span>,
+  <span class="hljs-attr">content</span>: result.<span class="hljs-property">content</span>,
+})</code></pre></div>
+<p>注意 <code>seq</code> 是数组下标，不是墙上时钟。这是一个刻意的选择：<strong>排序靠序号，不靠时间</strong>。同一毫秒内的两条事件用时间戳无法稳定排序，回放就会漂移；序号天然单调、可比较、可增量追加。DSH 的会话日志正是按持久化的 seq 排序（见第 11 章）。</p>
+<p><code>node run.mjs</code> 的 v3 段会打印 17 条事件，覆盖两个 step 的完整生命周期：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">#00 turn/start
+#01 step/start
+#02 agent/request
+#03 assistant/message toolCalls=read_file
+#04 tool/call read_file({&quot;path&quot;:&quot;order.txt&quot;})
+#05 tool/result read_file isError=false
+#06 step/end
+#07 step/start
+...
+#16 turn/end reason=completed</code></pre></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>事件</th>
+<th>记录什么</th>
+<th>为什么必须记</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>turn/start</code> / <code>turn/end</code></td>
+<td>一次任务的起止与结束原因</td>
+<td>区分“完成”“超步数”“被拒绝”</td>
+</tr>
+<tr>
+<td><code>step/start</code> / <code>step/end</code></td>
+<td>一次模型请求及其工具批次</td>
+<td>定位是哪一步开始跑偏</td>
+</tr>
+<tr>
+<td><code>agent/request</code></td>
+<td>并发请求时的历史长度与工具清单</td>
+<td>解释“模型当时看见什么”</td>
+</tr>
+<tr>
+<td><code>assistant/message</code></td>
+<td>文本与工具调用意图</td>
+<td>区分“想做什么”和“做了什么”</td>
+</tr>
+<tr>
+<td><code>tool/call</code> / <code>tool/result</code></td>
+<td>入参、结果、错误标记</td>
+<td>复盘工具误用与失败回填</td>
+</tr>
+<tr>
+<td><code>approval/request</code> / <code>approval/outcome</code></td>
+<td>审批对象与结果</td>
+<td>回答“谁批准了什么”</td>
+</tr>
+</tbody></table></div>
+<p>表中最后一行 <code>approval/*</code> 是本实现的命名；DSH 的审批由 <code>ctx.approval</code> 与权限预设承担，事件形态与这里不同（第 12 章）。</p>
+<p><strong>它解决了什么失败</strong>：过程可回放、失败可归因、成本可核算；同一份日志可以喂给评估集，也可以用来做重放测试。日志还是“模型可见即已记录”原则的雏形——凡是进入模型上下文的消息，都应当能在日志里找到来源。</p>
+<p><strong>它留下了什么坑</strong>：日志只在内存里，进程退出即失忆；没有持久化格式、没有 generation、没有崩溃恢复；没有脱敏，工具结果里的客户信息会原样进日志；日志与消息数组之间没有一致性校验，改代码后历史可能对不上。这些正是<a href="ch06-session-loop.html" class="link-internal">第 6 章</a>与<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>要展开的内容。</p>
+<p>日志的第二个用途是回放。把 user 消息与每条 assistant/tool 事件按 seq 重新拼成消息数组，就能在不调用模型的情况下重跑同一个任务；如果再配一个固定的 MockLLM 脚本，同一份日志可以在测试里稳定复现。这是持久化与重放实验的起点。四个版本依次修掉上一版最疼的一类失败，路线如图 3-3 所示。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <ol class="timeline">
+      <li><span class="tl-time">v0</span><div><strong>一次调用</strong><p>解决：消息数组、system prompt、可重复测试。留下：只会说不会做，无法验证。</p></div></li>
+      <li><span class="tl-time">v1</span><div><strong>工具循环</strong><p>解决：多步任务、真实结果回填、步数刹车。留下：异常中断、没有闸门、没有日志。</p></div></li>
+      <li><span class="tl-time">v2</span><div><strong>闸门与错误回填</strong><p>解决：失败变成输入、危险动作可拦。留下：审批无超时无审计、日志在内存。</p></div></li>
+      <li><span class="tl-time">v3</span><div><strong>事件日志</strong><p>解决：可回放、可归因、可算账。留下：没有持久化、压缩、并发与流式。</p></div></li>
+    </ol>
+  </div>
+  <figcaption>图 3-3　v0→v3 的演进路线：每一版都修掉上一版最疼的一类失败，同时把更深一层的坑暴露出来（来源：本章 code/mini-harness/ 的版本设计）</figcaption>
+</figure>
+<h2 id="源码考古dsh-的循环骨架与工具契约">源码考古：DSH 的循环骨架与工具契约<a class="anchor" href="#源码考古dsh-的循环骨架与工具契约" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>mini-harness 是教学骨架，去掉了很多真实系统必须的东西。把它的 200 行和 DSH 的核心源码对照，能清楚看到“最小”与“可用”之间的差距在哪里。</p>
+<p>第一处是循环。DSH 的 Agent 把任务分成轮次（Turn）与步骤（Step）两级：轮次在领取首条输入前打开，步骤是一次模型请求加上它触发的工具批次。下面的 <code>turn()</code> 方法就是外层骨架，注意它在循环前后各写了什么事件：</p>
+<p><strong>文件</strong>：<code>packages/core/agent-loop/src/agent.ts</code></p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/core/agent-loop/src/agent.ts（节选）">packages/core/agent-loop/src/agent.ts（节选）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">private</span> <span class="hljs-keyword">async</span> <span class="hljs-title function_">turn</span>(): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-built_in">boolean</span>&gt; {
+  <span class="hljs-keyword">if</span> (<span class="hljs-variable language_">this</span>.<span class="hljs-property">phase</span>.<span class="hljs-property">kind</span> !== <span class="hljs-string">&#x27;running&#x27;</span>) {
+    <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">throwError</span>(<span class="hljs-keyword">new</span> <span class="hljs-title class_">Error</span>(<span class="hljs-string">`agent &quot;<span class="hljs-subst">${<span class="hljs-variable language_">this</span>.id}</span>&quot;: turn without driver reservation`</span>))
+  }
+  <span class="hljs-keyword">const</span> phase = <span class="hljs-variable language_">this</span>.<span class="hljs-property">phase</span>
+  <span class="hljs-keyword">const</span> { signal } = phase.<span class="hljs-property">abort</span>
+  signal.<span class="hljs-title function_">throwIfAborted</span>()
+  <span class="hljs-keyword">const</span> turn = phase.<span class="hljs-property">turn</span> + <span class="hljs-number">1</span>
+  <span class="hljs-keyword">try</span> {
+    <span class="hljs-variable language_">this</span>.<span class="hljs-property">session</span>.<span class="hljs-title function_">append</span>(<span class="hljs-string">&#x27;turn/start&#x27;</span>, { turn })
+  } <span class="hljs-keyword">catch</span> (<span class="hljs-attr">error</span>: <span class="hljs-built_in">unknown</span>) {
+    <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">throwError</span>(error)
+  }
+  phase.<span class="hljs-property">turn</span> = turn
+  <span class="hljs-keyword">let</span> <span class="hljs-attr">turnEnds</span>: <span class="hljs-title class_">TurnEndReason</span> | <span class="hljs-literal">null</span> = <span class="hljs-literal">null</span>
+  <span class="hljs-keyword">let</span> <span class="hljs-attr">target</span>: <span class="hljs-title class_">InboxTarget</span> = <span class="hljs-string">&#x27;next-turn&#x27;</span>
+  <span class="hljs-keyword">try</span> {
+    <span class="hljs-keyword">while</span> (<span class="hljs-literal">true</span>) {
+      signal.<span class="hljs-title function_">throwIfAborted</span>()
+      <span class="hljs-keyword">const</span> step = phase.<span class="hljs-property">step</span> + <span class="hljs-number">1</span>
+      <span class="hljs-keyword">const</span> decision = <span class="hljs-keyword">await</span> <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">preStep</span>(target, { turn, step })
+      <span class="hljs-keyword">if</span> (decision.<span class="hljs-property">kind</span> === <span class="hljs-string">&#x27;reject&#x27;</span>) {
+        turnEnds = { <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;blocked&#x27;</span> }
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>
+      }
+      <span class="hljs-comment">// …执行 step：pre-step 决策、step/start、模型请求、工具批次、step/end…</span>
+    }
+  } <span class="hljs-keyword">catch</span> (<span class="hljs-attr">error</span>: <span class="hljs-built_in">unknown</span>) {
+    <span class="hljs-comment">// 节选：区分取消与失败，写入 turnEnds 后抛出</span>
+  } <span class="hljs-keyword">finally</span> {
+    <span class="hljs-comment">// 节选：统一 append(&#x27;turn/end&#x27;, { turn, reason })</span>
+  }
+}</code></pre></div>
+<p>和我们的 <code>for</code> 循环相比，它多了三样东西：<strong>两级边界</strong>（轮次与步骤分开结束）、<strong>输入队列</strong>（<code>InboxTarget</code> 决定下一步从哪取消息）、<strong>拦截点</strong>（<code>preStep</code> 可以拒绝整个 step，并给出 <code>blocked</code> 结束原因）。这三样都不是“更优雅”，而是为了支持中途引导、排队消息与取消（第 6 章）。</p>
+<p>第二处是工具契约。mini-harness 的工具只有 <code>name / description / parameters / execute</code>，而 DSH 的 <code>ToolDefinition</code> 还要求声明输出 schema、内容投影与最终内容不变式：</p>
+<p><strong>文件</strong>：<code>packages/core/tools/src/contracts.ts</code></p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/core/tools/src/contracts.ts（节选）">packages/core/tools/src/contracts.ts（节选）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">/** A registered tool: its schema plus the execution function. */</span>
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">ToolDefinition</span> <span class="hljs-keyword">extends</span> <span class="hljs-title class_">ToolSchema</span> {
+  <span class="hljs-comment">/** Mandatory canonical output declaration. */</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">output</span>: <span class="hljs-title class_">ToolOutputDefinition</span>
+  <span class="hljs-comment">/**
+   * Run one accepted call and return only its canonical lossless-JSON value.
+   * Async work must observe or forward `exec.signal` and settle only after its
+   * owned work reaches quiescence. The executor preserves caller cancellation
+   * through around-dispatch signal replacement and does not abandon this
+   * promise, but it cannot hard-kill same-process code.
+   * <span class="hljs-doctag">@param</span> <span class="hljs-variable">args</span> - losslessly snapshotted, frozen model arguments.
+   * <span class="hljs-doctag">@param</span> <span class="hljs-variable">exec</span> - execution identity, cancellation signal, and context deferral.
+   * <span class="hljs-doctag">@returns</span> the canonical value declared by `output.schema`.
+   */</span>
+  <span class="hljs-title function_">execute</span>(<span class="hljs-attr">args</span>: <span class="hljs-built_in">unknown</span>, <span class="hljs-attr">exec</span>: <span class="hljs-title class_">ToolRunContext</span>): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-built_in">unknown</span>&gt;
+  projectContent?(<span class="hljs-attr">exec</span>: <span class="hljs-title class_">Readonly</span>&lt;<span class="hljs-title class_">ToolExecution</span>&gt;, <span class="hljs-attr">result</span>: <span class="hljs-title class_">Readonly</span>&lt;<span class="hljs-title class_">ToolExecutionResult</span>&gt;): <span class="hljs-title class_">ContentBlock</span>[] | <span class="hljs-literal">undefined</span>
+  finalizeContent?(<span class="hljs-attr">exec</span>: <span class="hljs-title class_">Readonly</span>&lt;<span class="hljs-title class_">ToolExecution</span>&gt;, <span class="hljs-attr">result</span>: <span class="hljs-title class_">Readonly</span>&lt;<span class="hljs-title class_">ToolExecutionResult</span>&gt;): <span class="hljs-title class_">ContentBlock</span>[] | <span class="hljs-literal">undefined</span>
+  timeoutMs?: <span class="hljs-built_in">number</span>
+}</code></pre></div>
+<p><code>output.schema</code> 是这里最值得抄的一条：工具不仅要声明“我怎么被调用”，还要声明“我返回什么形状”。有了它，执行器才能把工具结果规范化为模型可读的内容，并在结果不合规时先失败、而不是把脏数据送进上下文。<code>projectContent</code> 与 <code>finalizeContent</code> 则把“内容怎么给模型看”从工具实现里拆出来，这是 UI 卡片、图片与富文本能在同一条流水线上共存的原因（第 7 章）。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>mini-harness</th>
+<th>DSH</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>循环边界</td>
+<td>一个 <code>for</code> 循环，跑完即止</td>
+<td>轮次/步骤两级，含输入队列与 pre-step 拦截</td>
+</tr>
+<tr>
+<td>工具契约</td>
+<td>名称、描述、参数、execute</td>
+<td>加输出 schema、内容投影、timeout、执行身份</td>
+</tr>
+<tr>
+<td>审批</td>
+<td><code>requiresApproval</code> + confirm 回调</td>
+<td>审批 seam、权限预设、守卫、一次性授权</td>
+</tr>
+<tr>
+<td>日志</td>
+<td>内存数组，seq 递增</td>
+<td>JSONL 持久化、generation、投影、崩溃恢复</td>
+</tr>
+<tr>
+<td>模型适配</td>
+<td>一个 <code>chat()</code> 约定</td>
+<td><code>ctx.llm</code> 能力 seam，多适配器、流式</td>
+</tr>
+<tr>
+<td>安全</td>
+<td>路径穿越检查</td>
+<td>沙箱、文件策略、凭据按操作解析</td>
+</tr>
+</tbody></table></div>
+<blockquote>
+<p>来源：<code>docs/agent-lifecycle.zh.md</code>（轮次与步骤生命周期）、<code>docs/tool-execution-pipeline.zh.md</code>（工具执行流水线）、<code>docs/subsystems/tools.zh.md</code>（工具系统）。代码片段均可在 research/dsh-repo 中按路径检索到。</p>
+</blockquote>
+<div class="callout callout-lab"><div class="callout-head"><span class="callout-tag">动手实验</span><span class="callout-title">把 mini-harness 的 <code>toolLoop</code> 和上面的 <code>turn()</code> 并排读一遍，试着回答：如果要在 <code>toolLoop</code> 里支持“用户在循环中途插话”，最少需要改哪几行？这个问题没有标准答案，但会把你直接带到第 6 章的轮次/步骤状态机。</span></div><div class="callout-body">
+</div></div>
+<h2 id="失败模式最小循环的五个坑">失败模式：最小循环的五个坑<a class="anchor" href="#失败模式最小循环的五个坑" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>坑一：把异常当程序错误。</strong> v1 的 <code>toolLoop</code> 没有 try/catch，任何工具异常都会中断循环，前面的历史全部作废。判断标准很简单：一个失败是否“可预期”？文件不存在、接口超时、参数不合法都属于可预期失败，应当回填；代码 bug、进程被杀才应该向上抛。</p>
+<p><strong>坑二：用提示词当护栏。</strong> 在 system prompt 里写“禁止删除文件”，只是建议。模型可能被工具结果里的提示词注入说服，也可能单纯理解偏了。v2 的闸门写在 <code>invokeTool</code> 里，才是规定。</p>
+<p><strong>坑三：没有刹车的循环。</strong> 步数上限只是最粗糙的一层。更隐蔽的是“原地打转”：同一工具、同样参数、连续调用，看上去很忙，其实没有进展。生产系统还要加重复调用检测、预算上限与人工接管（第 6 章）。</p>
+<p><strong>坑四：把无限长的工具结果塞进上下文。</strong> <code>read_file</code> 读一个大文件、工具返回 200 条记录，都可能让上下文瞬间膨胀。v1/v2 没有任何截断，这是成本与质量的共同杀手（第 8 章）。</p>
+<p><strong>坑五：日志只存在内存里。</strong> v3 的事件数组进程一退就没了。真正的审计要求“崩溃之后还能回答当时发生了什么”，这需要持久化、序号连续性与恢复语义（第 11 章）。</p>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title">最小循环的投入大约是一个工程师两到三天，但它买到的是三样组织能力：需求变化时改代码而不是改 prompt；事故复盘时有轨迹而不是靠回忆；换模型时有一套可重复的回归测试。与之相比，“先买一个平台再看需求”的风险在于，业务经验（工具说明、动作分级、考题）仍然要自己补，而平台往往不提供这些。这笔投入的回报怎么算，见<a href="ch04-harness-economics.html" class="link-internal">第 4 章</a>。</span></div><div class="callout-body">
+</div></div>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>Harness 的最小闭环是“消息数组 + 工具协议 + 终止条件”，约 200 行可以跑通；但每一版都会暴露下一版的必要性。</li>
+<li>v0 解决“接得进”，v1 解决“做得到”，v2 解决“错得起、拦得住”，v3 解决“说得清”。四版不是四个产品，而是一条主线上的四层能力。</li>
+<li>工具结果必须回填成 <code>tool</code> 消息，并带上调用 id；模型对“发生了什么”的认知，完全来自你追加的消息。</li>
+<li>闸门的判断依据是代码里的动作分级与工具元数据，不是提示词；缺省审批人应当拒绝而不是放行。</li>
+<li>错误回填的目标是让模型能行动：带错误码、带可用工具、带纠正建议，而不是把堆栈原样丢进去。</li>
+<li>事件日志的价值在排序与结构：seq 递增、事件成对、每个动作都有“请求—结果”两条记录。</li>
+<li>最小实现与生产实现之间隔着轮次/步骤、流式、压缩、持久化、沙箱与并发；本章刻意把它们留给了第二篇（从<a href="ch05-dsh-overview.html" class="link-internal">第 5 章</a>开始）中的各章。</li>
+</ol>
+<p><strong>决策规则</strong></p>
+<ul>
+<li>如果任务只需要一次问答、没有外部动作，那么不必上循环，v0 足够。</li>
+<li>如果模型需要读数据或调接口，那么至少要到 v1，并且必须有步数上限。</li>
+<li>如果动作会写系统、发消息或涉及金额，那么在 v1 之上补 v2，先分级再上线。</li>
+<li>如果同一套 Harness 要服务多个场景或多人协作，那么 v3 的事件日志不是可选项。</li>
+<li>如果你在评估现成框架，先问它的事件日志能否导出、审批是否在代码里，再问它支持多少工具。</li>
+</ul>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>★ 在 v1 中，如果把工具结果回填成 <code>user</code> 消息而不是 <code>tool</code> 消息，模型还能正确对应调用吗？请从协议与模型训练分布两个角度解释。</li>
+<li>★★ v2 的 <code>denyAll</code> 让“没有审批人”等于拒绝。请举一个这个策略会造成业务损失的具体场景，并给出一种折中设计。</li>
+<li>★★★ 假设要把 mini-harness 用于一个“可以读文件、可以发邮件、不可以转账”的场景，请设计动作分级与闸门规则，并说明哪些判断必须由代码完成、哪些可以交给模型。</li>
+<li>★★ 动手：在 <code>code/mini-harness/</code> 上实现“同一工具、同样参数连续调用两次就中止本轮”的守卫，补一条测试，并说明它与步数上限的分工。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><code>harness-textbook/code/mini-harness/</code>：本章全部代码与 README，建议先跑 <code>node run.mjs</code>，再按 README 的扩展练习改一遍。</li>
+<li><code>docs/agent-lifecycle.zh.md</code>：DSH 官方轮次与步骤生命周期时序图，对照本章的 <code>toolLoop</code> 看“生产级循环”多了什么。</li>
+<li><code>docs/tool-execution-pipeline.zh.md</code>：工具从 <code>tool/call</code> 到 <code>tool/result</code> 的完整流水线，第 7 章的预读材料。</li>
+<li><code>docs/subsystems/tools.zh.md</code>：工具定义、schema 与注册机制的官方说明。</li>
+<li><code>research/hello-agents-repo/docs/chapter7/第七章 构建你的Agent框架.md</code>：另一套教学框架的实现，可与本章对照阅读。</li>
+<li>DeepSeek Harness 官方文档：<a href="https://deepseek-harness.github.io/deepseek-harness/" target="_blank" rel="noopener noreferrer">https://deepseek-harness.github.io/deepseek-harness/</a>，查看最新的架构与子系统文档。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch02-agent-anatomy.html"><span class="pager-label">上一章</span><span class="pager-title">Agent 的解剖学</span></a>
+<a class="pager-slot pager-next" href="ch04-harness-economics.html"><span class="pager-label">下一章</span><span class="pager-title">Harness 的经济学</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子一个真实的问题">引子：一个真实的问题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#全景约-200-行的核心路径能装下什么">全景：约 200 行的核心路径能装下什么</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#边界先于代码">边界先于代码</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#一条依赖链四个文件">一条依赖链，四个文件</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#消息协议四种角色讲完一次对话">消息协议：四种角色讲完一次对话</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#v0一次调用先把说跑通">v0：一次调用——先把“说”跑通</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#v1工具循环从说到做">v1：工具循环——从“说”到“做”</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#工具注册表给模型看的和给运行时用的要分开">工具注册表：给模型看的和给运行时用的要分开</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#循环骨架每步只做四件事">循环骨架：每步只做四件事</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#v2闸门与错误回填让失败变成信息">v2：闸门与错误回填——让失败变成信息</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#v3事件日志把过程变成证据">v3：事件日志——把过程变成证据</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#源码考古dsh-的循环骨架与工具契约">源码考古：DSH 的循环骨架与工具契约</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#失败模式最小循环的五个坑">失败模式：最小循环的五个坑</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

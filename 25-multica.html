@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 27 章 Multica：把智能体执行纳入团队工单与交付流程 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 27 章 Multica：把智能体执行纳入团队工单与交付流程 一位产品经理把需求发给智能体，半小时后收到一份报告。第二天，测试人员想知道报告基于哪个版本、智能体做了哪些检查，IT 想知道用了谁的账号、运行是否仍在继续。管理者需要把分配、执行、验收和责任落实到同一条工作记录。Multica 提供了一种面向团队的实现方式，可以与前几章介绍的 Harness 执行层配合使用。 本章学习目标 区分工单、智能体、运行（run）、运行时（runtime）和守护进程（daemon）。 在一个虚构发布工单中，理解从指派到人工验收的全过程。 对比 Desktop、托管工作区、自托管服务的数据及执行位置，并判断权限边界。 理解 DeepSeek Harness 接入的证据与前提，设计可停机、可恢复的小规模试点。 27.1 版本与产品定位 本章以编写时本地 ../Multica 的只读快照为准。2026 年 12 月 11 日核查时，该仓库为浅克隆， main 指向提交 dd0bdf5d64efc46ede0c7244adbf5316e44542f1 （提交于 2026 年 12 月 8 日 19:03 +08:00），工作树无未提交变更。根目录 package.json 为 0.2.0 ， apps/desktop/package.json 为 0.14.2 。本地没有发行标签，以上是源码快照与包的版本字段，实际发行版、镜像标签和可下载安装包版本需要在部署时另行确认。本章没有实际安装、启动、联网登录或调用模型。产品功能以该快照的文档与源码为依据，下面的案例为教学模拟。 Multica 是一个源码可用的研发团队 Agent 工作台。它把多个 AI 编程工具连接到共享工作区，支持任务看板、项目、智能体配置、技能、自动化、执行记录和统计。它使用团队已安装的 AI 编程工具及其模型凭据。可把 DS">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第六篇　项目决策：从一项工作到一组项目</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item is-current"><a href="25-multica.html" aria-current="page"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 27 章</span>
+<span class="doc-part">第六篇　项目决策：从一项工作到一组项目</span>
+<span class="doc-reading">约 21 分钟 · 9,029 字</span></div>
+<div class="doc-body">
+<h1 id="第-27-章-multica把智能体执行纳入团队工单与交付流程">第 27 章　Multica：把智能体执行纳入团队工单与交付流程<a class="anchor" href="#第-27-章-multica把智能体执行纳入团队工单与交付流程" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>一位产品经理把需求发给智能体，半小时后收到一份报告。第二天，测试人员想知道报告基于哪个版本、智能体做了哪些检查，IT 想知道用了谁的账号、运行是否仍在继续。管理者需要把分配、执行、验收和责任落实到同一条工作记录。Multica 提供了一种面向团队的实现方式，可以与前几章介绍的 Harness 执行层配合使用。</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>区分工单、智能体、运行（run）、运行时（runtime）和守护进程（daemon）。</li>
+<li>在一个虚构发布工单中，理解从指派到人工验收的全过程。</li>
+<li>对比 Desktop、托管工作区、自托管服务的数据及执行位置，并判断权限边界。</li>
+<li>理解 DeepSeek Harness 接入的证据与前提，设计可停机、可恢复的小规模试点。</li>
+</ul>
+<h2 id="271-版本与产品定位">27.1 版本与产品定位<a class="anchor" href="#271-版本与产品定位" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>本章以编写时本地 <code>../Multica</code> 的只读快照为准。2026 年 12 月 11 日核查时，该仓库为浅克隆，<code>main</code> 指向提交 <code>dd0bdf5d64efc46ede0c7244adbf5316e44542f1</code>（提交于 2026 年 12 月 8 日 19:03 +08:00），工作树无未提交变更。根目录 <code>package.json</code> 为 <code>0.2.0</code>，<code>apps/desktop/package.json</code> 为 <code>0.14.2</code>。本地没有发行标签，以上是源码快照与包的版本字段，实际发行版、镜像标签和可下载安装包版本需要在部署时另行确认。本章没有实际安装、启动、联网登录或调用模型。产品功能以该快照的文档与源码为依据，下面的案例为教学模拟。</p>
+<p>Multica 是一个源码可用的研发团队 Agent 工作台。它把多个 AI 编程工具连接到共享工作区，支持任务看板、项目、智能体配置、技能、自动化、执行记录和统计。它使用团队已安装的 AI 编程工具及其模型凭据。可把 DSH 理解为承担单个智能体任务执行与工具调用的 Harness，把 Multica 理解为协调多个人和多个智能体的任务、身份、运行环境与交付记录的平台。两者的会话、权限体系、插件与运行记录各自有自己的契约。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>对象</th>
+<th>业务类比</th>
+<th>在 Multica 中的职责</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Workspace（工作区）</td>
+<td>一个部门的协作空间</td>
+<td>组织成员、项目、智能体及设置</td>
+</tr>
+<tr>
+<td>Issue（任务或工单）</td>
+<td>一张有负责人和验收标准的工作单</td>
+<td>保存目标、讨论、状态和工作成果</td>
+</tr>
+<tr>
+<td>Agent（智能体）</td>
+<td>一个可分配职责的岗位</td>
+<td>持有名称、指令、模型、技能、运行时等配置</td>
+</tr>
+<tr>
+<td>Run（运行，源码中常称 task，亦可理解为一次 job）</td>
+<td>一次具体作业执行</td>
+<td>记录触发、排队、运行、结果与失败原因</td>
+</tr>
+<tr>
+<td>Runtime（运行时）</td>
+<td>某岗位可选的工位和工具</td>
+<td>代表一台电脑上的某 AI 编程工具或兼容配置，按工作区注册</td>
+</tr>
+<tr>
+<td>Daemon（守护进程）</td>
+<td>常驻的执行调度员</td>
+<td>在执行电脑后台发现工具、连接服务、领取运行、启动子进程并回传结果</td>
+</tr>
+</tbody></table></div>
+<p>一个工单可以多次运行，一个守护进程可以对应同一电脑上的多款智能体工具。业务工单可以长期存在，单次运行有独立的完成或失败记录。</p>
+<h2 id="272-一张工单怎样变成交付">27.2 一张工单怎样变成交付<a class="anchor" href="#272-一张工单怎样变成交付" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>春芽课堂（虚构）计划发布一节新课。运营负责人希望在上线之前审阅课程发布准备清单。试点仅使用虚构资料，限定智能体整理文案与检查项，真实发布由人类执行。</p>
+<div data-decision-lab="multica">春芽课堂工单触发一次运行，由在线运行时领取，执行结果返回工单，人工确认后才允许发布。</div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>操作者</th>
+<th>操作与观察证据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>创建 Issue</td>
+<td>产品经理</td>
+<td>工单“春芽课堂：课程发布准备清单”，填写交付标准、截止条件、审核人</td>
+</tr>
+<tr>
+<td>触发 Run</td>
+<td>产品经理</td>
+<td>将工单指派给智能体“发布准备助理”。系统创建一次运行，产生独立执行记录</td>
+</tr>
+<tr>
+<td>领取</td>
+<td>Runtime / Daemon</td>
+<td>目标工位在线且有容量，守护进程领取运行并启动所选 AI 工具</td>
+</tr>
+<tr>
+<td>执行</td>
+<td>AI 工具</td>
+<td>在受控环境整理清单，进展、评论与执行事件回写任务</td>
+</tr>
+<tr>
+<td>Review</td>
+<td>运营负责人</td>
+<td>检查清单正确性、来源、遗漏和误用数据，通过后人工修改任务状态，人工决定发布</td>
+</tr>
+</tbody></table></div>
+<p>一次运行通常按 <code>queued → dispatched → running → completed</code> 推进，还可能等待本地目录、失败或被取消。运行结束与工单验收是两件事。任务执行日志的“已完成”只能证明该次工具执行正常结束。实际发布权限须由平台外的权限、流程与发布系统共同控制。修改工单负责人或状态不会停止已经开始的运行。可在执行日志中停止对应运行，失败或取消后可以重试。符合条件的短暂网络或基础设施故障可能自动重试，因此有副作用的工作要考虑重复执行风险。<a href="https://multica.ai/docs/zh/tasks" target="_blank" rel="noopener noreferrer">运行机制</a></p>
+<p>守护进程每 15 秒发送心跳，文档称异常退出后最迟约 3 分钟判离线。排队的运行通常等待原运行时恢复；离线时部分立即触发的操作可能直接失败。默认重连宽限期为 3 小时，排队超时还有额外条件。试点将智能体并发设置为 1，不打开定时自动化，按真实运营节奏记录等待和工作时间。<a href="https://multica.ai/docs/zh/daemon-runtimes" target="_blank" rel="noopener noreferrer">守护进程与运行时</a></p>
+<h3 id="课堂操作已具备受控试点环境时">课堂操作（已具备受控试点环境时）<a class="anchor" href="#课堂操作已具备受控试点环境时" aria-label="本节锚点" title="锚点">#</a></h3>
+<ol>
+<li>登录 Web 或 Desktop，创建独立的教学工作区。在侧栏“团队 → 运行时”确认试点电脑及 AI 工具在线，选择私有运行时。Desktop 会自动管理本机守护进程，Web 用户需要执行电脑上的 CLI 完成连接。</li>
+<li>打开“团队 → 智能体”，新建“发布准备助理”，选择已有在线运行时和模型。暂时不配置额外 MCP、项目生产仓库、自定义密钥或自动化。将访问权限限制为试点操作者，并在智能体设置限制并发。</li>
+<li>点击“新建任务”（或 <code>C</code>），在默认智能体模式的“创建者”中选择该助理，填写下述模拟需求并提交。此模式将创建任务并由选中的智能体立即开始执行。也可先建立普通任务，再指派给智能体。</li>
+<li>打开任务右侧“执行日志”，观察排队、启动、完成或失败，点击“查看记录”核查过程。时间线显示评论和结果，记录中的费用为估算值，实际以工具供应方账单为准。</li>
+<li>人工验收并在工单评论留下“通过”或“需补充”以及理由。需要修订时，在原工单追加要求再触发一次，保留前次记录以便复盘。若运行一直排队，优先检查目标运行时是否在线、是否达到并发上限。</li>
+</ol>
+<p><strong>可复制的模拟任务文本</strong></p>
+<blockquote>
+<p>春芽课堂为虚构课程品牌。课程 A 定价 99 元，共 6 节。模拟准备进度为 5 节已校对、1 节待校对，支付页文案待确认，客服 FAQ 未审核。根据这些给定信息，在工单评论中输出一张发布前检查表（事项、当前状态、负责人角色、验收方式），列出最多三个待确认问题，并给出建议的发布门槛。未知项标记“待确认”。本次只输出文本，不修改文件、不访问外部系统、不发送通知、不执行发布。最后给出人工复核清单。</p>
+</blockquote>
+<p>验收时重点检查数据是否全部源于给定事实、是否明确标出未审核项、是否给出可判定的发布门槛。出现编造、超出约定范围的动作或敏感信息即不予通过。运行日志和人工评论共同形成试点的证据链。即使给出任务限制，仍须通过真实的外层权限防止越权。</p>
+<h2 id="273-选部署路线与划分信任边界">27.3 选部署路线与划分信任边界<a class="anchor" href="#273-选部署路线与划分信任边界" aria-label="本节锚点" title="锚点">#</a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>选项</th>
+<th>服务端及工作区数据</th>
+<th>智能体运行地点</th>
+<th>适合的条件</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Multica Cloud + Web + CLI</td>
+<td>Multica 托管服务</td>
+<td>登录连接的执行电脑/服务器</td>
+<td>教学样本、低敏场景、获准使用云端协作服务</td>
+</tr>
+<tr>
+<td>Multica Desktop（默认连接 Cloud）</td>
+<td>Desktop 连接的服务端，默认是云端，也可自托管</td>
+<td>本机及已连接的其他执行电脑</td>
+<td>方便 macOS 初次体验和可视化管理</td>
+</tr>
+<tr>
+<td>Self-host（Compose/Helm）</td>
+<td>企业控制的 Web、API、PostgreSQL 等基础设施</td>
+<td>已连接的执行电脑，可与服务同机或分开</td>
+<td>有自建运维能力，对工作区数据和身份管理有要求</td>
+</tr>
+</tbody></table></div>
+<p>云端工作区与云端模型、云端执行是三项独立选择。Cloud 默认的上手路径要求连接电脑提供至少一款已安装且已登录的工具。该源码快照还记录了 Qoder Cloud Agents 远端运行时的专用桥接，需要独立云服务授权与管理员配置，并会向远端会话传递相应任务输入。自托管只替换 Multica 协作服务，执行电脑上的工具仍然可能请求外部模型、MCP 服务和代码托管服务。部署方式和模型供应商的数据条款应分别评估。</p>
+<h3 id="数据与权限矩阵">数据与权限矩阵<a class="anchor" href="#数据与权限矩阵" aria-label="本节锚点" title="锚点">#</a></h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>数据或能力</th>
+<th>位置及权限</th>
+<th>试点控制</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>任务、配置、评论、运行记录、结果</td>
+<td>Multica 服务端数据库及相关存储，团队按权限查看</td>
+<td>仅输入合规、脱敏或合成信息，制定保留政策</td>
+</tr>
+<tr>
+<td>工具账号、代码、本地文件、命令</td>
+<td>执行电脑上的操作系统用户权限</td>
+<td>单独测试账户或 VM、最小目录权限、最小凭据、限制网络</td>
+</tr>
+<tr>
+<td>自定义环境变量及 MCP 设置</td>
+<td>保存于 Multica 服务端，执行时可能下发</td>
+<td>禁止上传私人或生产密钥，检查数据流和审批配置</td>
+</tr>
+<tr>
+<td>模型输入输出</td>
+<td>由对应智能体工具与模型提供商处理</td>
+<td>核对数据地域、合同和留存策略</td>
+</tr>
+<tr>
+<td>工作区角色与 API token</td>
+<td>服务端按身份和运行作用域控制</td>
+<td>私有运行时、限定可使用智能体的成员、独立测试凭据</td>
+</tr>
+</tbody></table></div>
+<p>官方安全模型将每次运行视为拥有守护进程操作系统用户的全部权限，文件读写、凭据和网络默认可达。单次独立工作目录及 task 级 API token 有助于收敛冲突及 API 身份权限，安全隔离需由操作系统用户、容器、虚拟机等外层边界提供。对管理者而言，登录自己的日常办公账号启动 daemon 并开放给同事意味着别人触发的运行可能使用本机已有权限。本地运行时默认私有，所有者可控制开放范围。上线前先验证成员访问策略，不给测试环境生产写权限。限制查看工具详情也不能替代数据脱敏和日志留存策略。<a href="https://multica.ai/docs/zh/security-model" target="_blank" rel="noopener noreferrer">安全模型</a> · <a href="https://multica.ai/docs/zh/daemon-runtimes" target="_blank" rel="noopener noreferrer">运行时共享</a></p>
+<h2 id="274-macos-小规模试点路线与验收">27.4 macOS 小规模试点路线与验收<a class="anchor" href="#274-macos-小规模试点路线与验收" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>以下是对应快照中的文档步骤，供已授权的 IT 人员在独立测试环境实施。先记录系统/CPU 架构、Multica 版本、工具和模型版本、数据流、执行账号、预算与回退负责人，检查可用磁盘、网络与凭据。部署及更新前审核供应链来源、安装脚本、下载包、镜像标签与插件兼容性。首次试点应只使用合成数据。</p>
+<p><strong>路径 A：Desktop。</strong> 从官方<a href="https://multica.ai/download" target="_blank" rel="noopener noreferrer">下载页</a>选择匹配 macOS 架构的 <code>.dmg</code>，完成安装并登录试点工作区。应用在登录后启动内置 CLI，管理它自己的 daemon，CLI profile 位于 <code>~/.multica/profiles/desktop-&lt;host&gt;/</code>。在 Desktop 设置查看 daemon 状态和日志，在团队运行时页面确认工具可用。默认启用应用自动更新，试点可在设置的更新页面管理并记录实际版本。Web 与 Desktop 连接相同服务时共享工作区数据。若同时手工启动 CLI daemon，会显示不同的运行时，应避免误派真实个人电脑。Desktop 内置 CLI 供应用管理使用，终端调用另行安装 CLI。<a href="https://multica.ai/docs/zh/desktop-app" target="_blank" rel="noopener noreferrer">桌面应用</a></p>
+<p><strong>路径 B：Web + CLI。</strong> 登录 <code>multica.ai</code>，从运行时页面添加“其他机器或服务器”，按弹窗给出的安装与连接步骤执行。官方 macOS/Linux 安装命令调用 <code>https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh</code> 的脚本，Windows 对应 <code>scripts/install.ps1</code>。建议 IT 审核脚本及目标版本后固定来源，并按批准的安装方式安装。完成后，在执行电脑运行 <code>multica setup</code>，该命令打开浏览器登录并启动后台 daemon。验证目标工作区与本地运行时正确。下列命令用于 CLI 路径的常规检查，Desktop 由应用管理自身守护进程。</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">bash</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-bash">multica daemon status
+multica daemon logs -f</code></pre></div>
+<p><code>status</code> 可核实运行情况及工具发现问题，<code>logs -f</code> 持续显示日志（按 Ctrl+C 退出查看）。受控测试环境中可用 <code>multica daemon restart</code> 重新检测工具，<code>multica daemon start</code> 启动未运行的守护进程。CLI 默认不自动开机启动，课堂保持默认即可。</p>
+<p><strong>路径 C：同机自托管。</strong> IT 在测试机准备 Docker Engine 或 Docker Desktop（Compose v2）、Git、Make、curl 和 OpenSSL，并确认默认 <code>3000</code>、<code>8080</code> 端口没有冲突。选择经过审核的发布版本，在独立部署目录取得源码对应的官方 Compose 配置。官方快速开始使用 <code>make selfhost</code> 拉取已发布 GHCR 镜像，生成缺失的 <code>.env</code> 和密钥，再启动 PostgreSQL、API 与 Web。<code>make selfhost-build</code> 才会基于 checkout 构建镜像，构建产物与运行版本应匹配。自托管 quickstart 同时提供安装脚本 <code>--with-server</code> 入口。请使用已批准且版本匹配的配置包和镜像；不要把浮动的 <code>latest</code> 视作此章的源码提交版本。</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">bash</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-bash"><span class="hljs-comment"># 在独立的、获准使用的 Multica 部署目录中</span>
+make selfhost
+docker compose -f docker-compose.selfhost.yml ps
+curl -fsS http://localhost:8080/readyz</code></pre></div>
+<p>验收要求 <code>postgres</code> 为 healthy，backend/frontend 正常运行，<code>/readyz</code> 返回 <code>{&quot;status&quot;:&quot;ok&quot;,&quot;checks&quot;:{&quot;db&quot;:&quot;ok&quot;,&quot;migrations&quot;:&quot;ok&quot;}}</code>。在浏览器访问 <code>http://localhost:3000</code> 登录并建立试点工作区。尚未配置邮件时，文档允许管理员从 backend 日志获取本次邮箱验证码，仅在本机教学环境保密操作。正式部署配置邮件与准入范围。执行电脑需单独安装兼容的 Multica CLI 与 AI 工具，再连接服务：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">bash</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-bash"><span class="hljs-comment"># 服务与执行电脑同机时，完成审批和 CLI 安装后</span>
+multica setup self-host
+multica daemon status</code></pre></div>
+<p>执行机远离服务时，用经过 TLS 保护的 API 地址与 Web 地址，<code>multica setup self-host --server-url https://api.example.com --app-url https://app.example.com</code>（示例域名，需 IT 替换），并按文档配置 HTTPS 反代、<code>FRONTEND_ORIGIN</code>、<code>MULTICA_APP_URL</code>、<code>MULTICA_PUBLIC_URL</code>，支持 WebSocket 路由。Compose 默认服务仅绑定回环地址，避免将原始端口直接开放到公网。Desktop 连接自托管需在执行用户目录配置 <code>~/.multica/desktop.json</code> 的 <code>schemaVersion: 1</code> 和 <code>apiUrl</code>，按桌面文档重新启动应用。自托管服务文档说明默认每天发送匿名部署级版本与分桶计数，若组织不允许这类遥测，在服务端设置 <code>DO_NOT_TRACK=1</code> 并重建容器使配置生效。<a href="https://multica.ai/docs/zh/self-host-quickstart" target="_blank" rel="noopener noreferrer">自托管快速开始</a> · <a href="https://github.com/multica-ai/multica/blob/dd0bdf5d64efc46ede0c7244adbf5316e44542f1/SELF_HOSTING.md" target="_blank" rel="noopener noreferrer">自托管完整指南</a></p>
+<h2 id="275-deepseek-harness-运行时的接入证据与检查清单">27.5 DeepSeek Harness 运行时的接入证据与检查清单<a class="anchor" href="#275-deepseek-harness-运行时的接入证据与检查清单" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>本快照已明确把 DeepSeek Harness（<code>dsh</code>）列为受支持工具，且存在专用 backend。接入要求独立的 DSH <code>multica</code> profile，通过 <code>dsh --profile multica --stdio</code> 提供机器可读协议。DSH 的普通交互模式与仅安装 CLI 无法提供这项契约。源码中协议版本为 1，模型 ID 使用完整 <code>provider/model</code> 格式。安装 DSH Desktop 的执行电脑也有专用 CLI shim 探测逻辑（macOS 路径为 <code>~/Library/Application Support/DSH Desktop</code>），可在非默认安装位置通过 <code>MULTICA_DSH_PATH</code> 指向正确可执行入口。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>证据层次</th>
+<th>已核对的源码与文档</th>
+<th>可作出的判断</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>产品声明</td>
+<td>README.zh.md 的支持工具表、<code>install-agent-runtime.zh.mdx</code> 的 DeepSeek Harness 小节</td>
+<td>Multica 声明支持 DSH，并披露依赖桥接 profile</td>
+</tr>
+<tr>
+<td>实现</td>
+<td><code>server/pkg/agent/dsh.go</code>、<code>server/internal/daemon/dsh_profile.go</code>、<code>agents_probe.go</code></td>
+<td>有专用适配、stdio 协议、模型列表和探测逻辑</td>
+</tr>
+<tr>
+<td>测试设计</td>
+<td><code>server/pkg/agent/dsh_integration_test.go</code>（<code>agentintegration</code> build tag 与 <code>MULTICA_RUN_REAL_AGENT_SMOKE=1</code>）</td>
+<td>有 opt-in 的真实模型调用与会话恢复 smoke 测试代码，本章未执行</td>
+</tr>
+<tr>
+<td>部署实证</td>
+<td>目标电脑的 profile、模型权限、探测与一次成功模拟运行</td>
+<td>尚未取得，试点现场才能验证具体版本及端到端能力</td>
+</tr>
+</tbody></table></div>
+<p>按编写时快照文档，<code>@multica-ai/dsh-runtime</code> 桥接通过独立仓库 <code>multica-ai/dsh-multica-runtime</code> 提供，当时尚未在公共 npm registry 发布（该状态可能随版本变化）。针对实际运行的 DSH 版本，IT 需审核该仓库版本、构建兼容产物并签入部署审批。安装步骤是经批准的 <code>dsh plugin --profile multica add &lt;bundle&gt;</code>（<code>&lt;bundle&gt;</code> 指经核验的本地目录或 tarball），或配置 Multica daemon 的 <code>MULTICA_DSH_PROFILE_BUNDLE</code>。该变量默认不设置，设置后 daemon 可能自动安装，需要先审查供应链并确认允许修改独立的 DSH profile。已有 <code>dsh-profile-multica</code> 旧配置时，先备份并根据版本要求迁移 <code>dsh.profile.bundles</code> 到 <code>@multica-ai/dsh-runtime</code>，仅有 <code>dependencies</code> 条目还不足以加载 bundle。自动安装变量不会迁移既有桥接配置。不要为通过探测而关闭版本兼容检查。</p>
+<p>正式启用前，已安装兼容 profile 的试点执行电脑上检查：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">bash</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-bash"><span class="hljs-comment"># 前提：已具备正确 CLI 路径和经审核安装的 multica profile</span>
+<span class="hljs-comment"># 若使用 DSH Desktop shim，将 dsh 替换为已确认的绝对入口</span>
+dsh --version
+dsh --profile multica --probe
+dsh --profile multica --list-models</code></pre></div>
+<p>应看到协议探测成功，并从运行时实际返回的模型目录选择完整模型 ID。守护进程在探测成功后方可注册 DSH。若 profile 缺失、协议版本不匹配、DSH 升级后核心包兼容性拒绝或模型列表不可用，记录实际诊断、停止继续派单，由维护人员处理并复测。如无可审核的兼容桥接，课堂采用已确认在线的其他支持工具或按模拟工单纸面演练。需要实际模型连接时使用测试凭据及合规账户，避免把密钥写进工单、脚本源码或共享日志。<a href="https://multica.ai/docs/zh/install-agent-runtime" target="_blank" rel="noopener noreferrer">安装智能体运行时</a> · <a href="https://github.com/multica-ai/dsh-multica-runtime" target="_blank" rel="noopener noreferrer">DSH 桥接仓库</a></p>
+<h2 id="276-试点的停止条件与回退">27.6 试点的停止条件与回退<a class="anchor" href="#276-试点的停止条件与回退" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>试点负责人、执行机管理员及工单审核人事先记录启停职责。用 3–5 个模拟任务验证结果准确率、审核耗时、运行成本、异常停止能力以及数据边界。建议将以下条件作为试点通过标准（课堂示例，可依组织制度调整）：全部运行可追溯，无越权操作或敏感数据进入记录，三份样本都通过人工复核，一次停止演练有效。只有对同一受控环境完成验收并由负责人批准，才逐步扩大样本与使用权限。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>观察信号</th>
+<th>处置</th>
+<th>验证或恢复</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>运行时离线、长时间排队、模型鉴权失败</td>
+<td>暂停新派单，检查目标执行机、daemon、工具和配置</td>
+<td>恢复在线后核对排队任务，按需重新触发，避免重复提交</td>
+</tr>
+<tr>
+<td>发现意外工具调用、数据泄露迹象或额度异常</td>
+<td>在执行日志停止对应运行，暂停对应自动化，取消仍排队的工作，由 IT 隔离执行机并撤销受影响的凭据</td>
+<td>检查本地进程确实终止，日志脱敏保存，审计实际读写和外发情况</td>
+</tr>
+<tr>
+<td>确认不再试点</td>
+<td>解除或归档相关智能体和运行时，关闭自动化及测试授权，停止 daemon</td>
+<td>确认无活跃或待领取运行，检查自动启动登记，保留合规所需记录</td>
+</tr>
+<tr>
+<td>自托管版本升级失败</td>
+<td>停止新运行与服务，核查数据库 migration</td>
+<td>按备份恢复演练方案还原相容版本的镜像、数据库、附件卷、配置与密钥，再检查 <code>/readyz</code></td>
+</tr>
+<tr>
+<td>DSH 接入不兼容</td>
+<td>停止使用该运行时，由维护人检查专用 profile</td>
+<td>从备份恢复兼容配置及 bundle，验证 probe 与最小用例</td>
+</tr>
+</tbody></table></div>
+<p>注意服务端取消运行与本地真正停止之间可能有网络失联，电脑离线时服务端无法保证本地进程立即停止。停止演练要在执行机上确认。CLI 路径可使用 <code>multica daemon stop</code>，再查看 <code>multica daemon status</code>。如果明确开过自动启动，还需 <code>multica daemon autostart disable</code>，因为停 daemon 不会删除登记。Desktop 路径应在应用设置管理 daemon 或退出应用并核对运行时离线状态，避免同时运行另一个 CLI profile。恢复生产发布权限必须由人类独立执行。</p>
+<p>本机自托管测试服务的非破坏性停机命令如下，在对应部署目录中执行。</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">bash</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-bash">docker compose -f docker-compose.selfhost.yml down</code></pre></div>
+<p>这会保留数据库及附件上传数据卷（<code>pgdata</code> 和 <code>backend_uploads</code>），不要添加 <code>-v</code>。升级前应备份 PostgreSQL、附件和配置（含加密密钥），验证备份可用。源码说明数据库 migration 只向前执行，因此单纯切回旧镜像无法保证恢复。工作区记录和模型费用也不会因停止服务自动撤销，应按组织保留与付费政策分别处理。运行时的受管理工作目录有自动清理策略，长期交付物应及时归档到经过审核的位置。配置或凭据疑似泄露时先轮换，再恢复测试。</p>
+<h2 id="277-知识检查">27.7 知识检查<a class="anchor" href="#277-知识检查" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>一张工单已经显示 Run 为 <code>completed</code>，能自动认定课程上线准备通过吗？应再检查哪些证据？</li>
+<li>两个智能体指向同一执行电脑，运行时连接离线时，哪些工作可能受影响？</li>
+<li>Multica Desktop 在 macOS 本地执行，任务评论和运行日志是否一定留在本机？自托管又能解决哪些数据驻留问题？</li>
+<li>云端工作区的成员看不到个人工具登录凭据，为什么仍要谨慎共享本机运行时？</li>
+<li><code>dsh --version</code> 成功且 README 列入 DSH，能否据此给出当前 DSH 实例的接入验收结论？说明其余证据。</li>
+<li>为什么停止 daemon 和取消运行后，仍需核查自动化、自动启动、等待队列、凭据和备份？</li>
+</ol>
+<p><strong>参考答案</strong></p>
+<ol>
+<li><code>completed</code> 表明一次运行正常结束。还需核对工单标准、输出、来源、执行日志和人工复核结果。</li>
+<li>两个智能体均可能无法领取运行。按绑定关系检查队列与活跃运行，恢复联机后判断是否需要重试。</li>
+<li>Desktop 默认连接 Cloud，服务端保存协作数据，包括评论与结果。自托管可把 Multica 服务数据置于自有设施，外部模型及工具的数据传输另行审查。</li>
+<li>运行可能使用 daemon 用户可达的文件、网络和工具凭据。运行时可见范围与操作系统权限应共同最小化。</li>
+<li>还需兼容的 <code>multica</code> 桥接 profile、<code>--probe</code> 成功、模型目录及权限可用、在线运行时、受控工单实际运行成功、记录可复核和停止演练。</li>
+<li>取消可能因断网未传达，重启后也可能领取等待工作。检查本地进程与触发源，限制凭据并确保能恢复数据，才能结束试点风险。</li>
+</ol>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>把研发智能体纳入有负责人、有过程记录、有验收标准的工单，可以形成清晰的人机协作责任链。评价 Multica 的试点价值时，将用户可见交付质量、实际成本、权限边界、停止与恢复一起纳入评估。面向 DSH 的接入路径已出现于源码与文档，但是否能在目标环境安全工作，仍须用指定版本完成现场验证。</p>
+<h2 id="源码与阅读路径">源码与阅读路径<a class="anchor" href="#源码与阅读路径" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>下列链接锁定本章核查的提交。官网文档的后续内容可能更新。</p>
+<ul>
+<li><a href="https://github.com/multica-ai/multica/blob/dd0bdf5d64efc46ede0c7244adbf5316e44542f1/README.zh.md" target="_blank" rel="noopener noreferrer">产品概览与支持工具表（README.zh.md）</a>、<a href="https://github.com/multica-ai/multica/blob/dd0bdf5d64efc46ede0c7244adbf5316e44542f1/package.json" target="_blank" rel="noopener noreferrer">根包版本</a>、<a href="https://github.com/multica-ai/multica/blob/dd0bdf5d64efc46ede0c7244adbf5316e44542f1/apps/desktop/package.json" target="_blank" rel="noopener noreferrer">Desktop 包版本</a>。</li>
+<li><a href="https://github.com/multica-ai/multica/blob/dd0bdf5d64efc46ede0c7244adbf5316e44542f1/apps/docs/content/docs/cloud-quickstart.zh.mdx" target="_blank" rel="noopener noreferrer">云端上手</a>、<a href="https://github.com/multica-ai/multica/blob/dd0bdf5d64efc46ede0c7244adbf5316e44542f1/apps/docs/content/docs/tasks.zh.mdx" target="_blank" rel="noopener noreferrer">任务执行</a>、<a href="https://github.com/multica-ai/multica/blob/dd0bdf5d64efc46ede0c7244adbf5316e44542f1/apps/docs/content/docs/daemon-runtimes.zh.mdx" target="_blank" rel="noopener noreferrer">守护进程与运行时</a>。</li>
+<li><a href="https://github.com/multica-ai/multica/blob/dd0bdf5d64efc46ede0c7244adbf5316e44542f1/apps/docs/content/docs/security-model.zh.mdx" target="_blank" rel="noopener noreferrer">安全模型</a>、<a href="https://github.com/multica-ai/multica/blob/dd0bdf5d64efc46ede0c7244adbf5316e44542f1/docker-compose.selfhost.yml" target="_blank" rel="noopener noreferrer">自托管 Compose</a>、<a href="https://github.com/multica-ai/multica/blob/dd0bdf5d64efc46ede0c7244adbf5316e44542f1/apps/docs/content/docs/self-host-quickstart.zh.mdx" target="_blank" rel="noopener noreferrer">自托管快速上手</a>。</li>
+<li><a href="https://github.com/multica-ai/multica/blob/dd0bdf5d64efc46ede0c7244adbf5316e44542f1/server/pkg/agent/dsh.go" target="_blank" rel="noopener noreferrer">DSH 适配源码</a>、<a href="https://github.com/multica-ai/multica/blob/dd0bdf5d64efc46ede0c7244adbf5316e44542f1/server/internal/daemon/dsh_profile.go" target="_blank" rel="noopener noreferrer">profile 安装逻辑</a>、<a href="https://github.com/multica-ai/multica/blob/dd0bdf5d64efc46ede0c7244adbf5316e44542f1/server/internal/daemon/agents_probe.go" target="_blank" rel="noopener noreferrer">探测逻辑</a>、<a href="https://github.com/multica-ai/multica/blob/dd0bdf5d64efc46ede0c7244adbf5316e44542f1/server/pkg/agent/dsh_integration_test.go" target="_blank" rel="noopener noreferrer">真实运行集成测试代码</a>、<a href="https://github.com/multica-ai/multica/blob/dd0bdf5d64efc46ede0c7244adbf5316e44542f1/apps/docs/content/docs/install-agent-runtime.zh.mdx" target="_blank" rel="noopener noreferrer">安装运行时文档</a>。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="24-melon-autoloop.html"><span class="pager-label">上一章</span><span class="pager-title">MelonAgentAutoLoop</span></a>
+<a class="pager-slot pager-next" href="26-portfolio-decision.html"><span class="pager-label">下一章</span><span class="pager-title">项目组合的部署决策</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#271-版本与产品定位">27.1 版本与产品定位</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#272-一张工单怎样变成交付">27.2 一张工单怎样变成交付</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#课堂操作已具备受控试点环境时">课堂操作（已具备受控试点环境时）</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#273-选部署路线与划分信任边界">27.3 选部署路线与划分信任边界</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#数据与权限矩阵">数据与权限矩阵</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#274-macos-小规模试点路线与验收">27.4 macOS 小规模试点路线与验收</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#275-deepseek-harness-运行时的接入证据与检查清单">27.5 DeepSeek Harness 运行时的接入证据与检查清单</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#276-试点的停止条件与回退">27.6 试点的停止条件与回退</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#277-知识检查">27.7 知识检查</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#源码与阅读路径">源码与阅读路径</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

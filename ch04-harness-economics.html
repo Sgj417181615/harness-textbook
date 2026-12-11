@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 4 章 Harness 的经济学 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 4 章 Harness 的经济学 一个 CTO 在季度评审上问：“这个客服 Agent 每月模型账单 8 万，任务完成率 62%，到底值不值？”这个问题没法用一句“AI 很重要”回答，因为 Harness 的成本不是一个数字，而是四笔账：花在 token 上的钱、花在人上的钱、花在失败上的钱，以及因为太慢或太贵而没有去做的机会。把它们分开算，很多争论会立刻变成可验证的假设；混在一起算，团队就只能凭感觉加预算或砍项目。本章给出可复算的算例与设计权衡，帮你把“值不值”拆成“哪一笔、多少、能不能改”。 本章学习目标 能用一个公式复算一次多步任务的 token 成本，并解释每步增加固定数量的上下文时，累计输入 token 为什么随步数近似二次增长。 能把用户等待拆成首 token、生成、工具往返与审批四段，判断哪些是 Harness 可控的。 能用“错误概率 × 错误损失 &lt; 人工成本节省”这条不等式给动作定自动化与审批边界。 能搭一个包含一次性投入、月度运营与收益的 ROI 模型，并做敏感性分析找出真正的关键变量。 引子：一笔说不清的账单 这是一则构造案例，数字用于演示方法，不代表任何真实企业。 某电商公司的客服工单 Agent 上线三个月，模型账单从每月 2.1 万元涨到 4.8 万元，工单平均处理时长从 9 分钟降到 7 分钟，自动化率却停在 30% 左右。财务问：钱花在哪了？工程团队给出的答案是“模型调用变多了”，但说不清是任务量涨了、上下文变长了，还是重试变多了。 把日志按任务拆开之后，原因清楚了：第一，每次请求都把完整的系统提示词、12 个工具 schema 和全部历史重新发一遍，固定开销就有 8K token；第二，超过 40% 的请求在失败后重试了一次，重试请求又带着更长的历史；第三，审批等待平均 4 分钟，坐席在等的时候会刷新页面，前端重复提交，一次任务被拆成">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第一篇　基础：看懂 Harness</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item is-current"><a href="ch04-harness-economics.html" aria-current="page"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 4 章</span>
+<span class="doc-part">第一篇　基础：看懂 Harness</span>
+<span class="doc-reading">约 31 分钟 · 12,895 字</span></div>
+<div class="doc-body">
+<h1 id="第-4-章-harness-的经济学">第 4 章　Harness 的经济学<a class="anchor" href="#第-4-章-harness-的经济学" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>一个 CTO 在季度评审上问：“这个客服 Agent 每月模型账单 8 万，任务完成率 62%，到底值不值？”这个问题没法用一句“AI 很重要”回答，因为 Harness 的成本不是一个数字，而是四笔账：花在 token 上的钱、花在人上的钱、花在失败上的钱，以及因为太慢或太贵而没有去做的机会。把它们分开算，很多争论会立刻变成可验证的假设；混在一起算，团队就只能凭感觉加预算或砍项目。本章给出可复算的算例与设计权衡，帮你把“值不值”拆成“哪一笔、多少、能不能改”。</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能用一个公式复算一次多步任务的 token 成本，并解释每步增加固定数量的上下文时，累计输入 token 为什么随步数近似二次增长。</li>
+<li>能把用户等待拆成首 token、生成、工具往返与审批四段，判断哪些是 Harness 可控的。</li>
+<li>能用“错误概率 × 错误损失 &lt; 人工成本节省”这条不等式给动作定自动化与审批边界。</li>
+<li>能搭一个包含一次性投入、月度运营与收益的 ROI 模型，并做敏感性分析找出真正的关键变量。</li>
+</ul>
+<h2 id="引子一笔说不清的账单">引子：一笔说不清的账单<a class="anchor" href="#引子一笔说不清的账单" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>这是一则构造案例，数字用于演示方法，不代表任何真实企业。</p>
+<p>某电商公司的客服工单 Agent 上线三个月，模型账单从每月 2.1 万元涨到 4.8 万元，工单平均处理时长从 9 分钟降到 7 分钟，自动化率却停在 30% 左右。财务问：钱花在哪了？工程团队给出的答案是“模型调用变多了”，但说不清是任务量涨了、上下文变长了，还是重试变多了。</p>
+<p>把日志按任务拆开之后，原因清楚了：第一，每次请求都把完整的系统提示词、12 个工具 schema 和全部历史重新发一遍，固定开销就有 8K token；第二，超过 40% 的请求在失败后重试了一次，重试请求又带着更长的历史；第三，审批等待平均 4 分钟，坐席在等的时候会刷新页面，前端重复提交，一次任务被拆成了三次。第四条最贵：为了“省一次调用”，有人把工具结果截断到 200 字，模型看不懂又反复重查，单任务工具调用从 3.2 次涨到 5.7 次。</p>
+<p>这不是模型贵，也不是团队不努力，而是没有人为“单任务总成本”负责。Harness 的经济学，第一步就是把成本归因到任务与步骤，第二步才是优化。</p>
+<h2 id="把账算对四类成本">把账算对：四类成本<a class="anchor" href="#把账算对四类成本" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>讨论 Harness 成本时，最容易犯的错是只盯 token 单价。token 是直接成本里最容易看见的一项，却常常不是最大的一项。按“谁付钱、什么时候付、能不能预测”三个问题，可以把成本分成四类，见表 4-1。</p>
+<p><strong>表 4-1　四类成本：具体科目、计费方式与最容易忽视的项</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>成本类别</th>
+<th>具体科目</th>
+<th>计费方式</th>
+<th>谁最容易忽视</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>直接推理成本</td>
+<td>输入 token、输出 token、缓存读写、多模态</td>
+<td>按量计价，随任务量线性增长</td>
+<td>输入重复计费、重试叠加</td>
+</tr>
+<tr>
+<td>工程与基础设施</td>
+<td>开发人力、评测集、网关、日志与存储、监控</td>
+<td>一次性 + 固定月费</td>
+<td>评测与运营人力被当成“顺手做”</td>
+</tr>
+<tr>
+<td>失败成本</td>
+<td>人工返工、客诉赔付、数据修复、合规处罚</td>
+<td>低频高损，长尾分布</td>
+<td>只统计“成功任务”的单成本</td>
+</tr>
+<tr>
+<td>机会与延迟成本</td>
+<td>流程阻塞、错过时效、用户流失、决策滞后</td>
+<td>难以直接计账</td>
+<td>慢被当成“免费”</td>
+</tr>
+</tbody></table></div>
+<p><strong>直接推理成本</strong>是最容易建模的一项，也最容易算错。算错的典型方式是用“平均每单 token × 单价”，忽略了同一段历史在每一步被重复发送。一个 20 步任务的输入 token 不是 20 次“每步新增”，而是“固定开销 × 20 + 增量之和”，后者是等差数列求和，量级可能相差数倍。</p>
+<p><strong>工程与基础设施成本</strong>的特点是前置且刚性。评测集建设、工具封装、日志与回放、监控告警，这些投入不会因为任务量小而消失。很多团队在立项时只算了模型费，上线后发现“养这套东西”的人力才是大头。把这类成本摊到单任务上，会得到一个反直觉的结论：任务量越大，单任务工程成本越低，所以 Harness 更适合“高频、标准化”的场景。</p>
+<p><strong>失败成本</strong>最容易被低估，因为它不发生在账单上，而发生在业务侧。一次错误的退款、一次发错的短信、一次删错的数据，损失可能是单任务 token 成本的几千倍。它的分布是长尾的：绝大多数任务没有失败成本，少数任务贡献了绝大部分损失。这意味着平均值没有意义，必须看“最坏情况能有多坏”。</p>
+<p><strong>机会与延迟成本</strong>最难量化，但在管理者视角里往往最重要。一个需要审批 4 分钟的 Agent，和一个 4 秒内完成的 Agent，单任务成本可能一样，业务价值却完全不同。延迟会改变使用行为：坐席不再信任它、干脆不用它，沉没成本就变成了真实的浪费。</p>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title">用一句话概括这四类成本的关系：token 成本决定“用不用得起”，工程成本决定“养不养得起”，失败成本决定“敢不敢放手”，延迟成本决定“用户愿不愿意用”。只优化其中一个，另外三个往往会恶化。</span></div><div class="callout-body">
+</div></div>
+<h2 id="token-成本模型一个可复算的算例">Token 成本模型：一个可复算的算例<a class="anchor" href="#token-成本模型一个可复算的算例" aria-label="本节锚点" title="锚点">#</a></h2>
+<h3 id="公式与假设">公式与假设<a class="anchor" href="#公式与假设" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>一次多步任务的输入 token 总量，可以写成（公式用纯文本，方便直接抄进表格或脚本）：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">T_in  = Σ(k = 0 … n-1) (F + g × k) = n × F + g × n(n-1)/2
+T_out = n × o
+C     = T_in / 1000 × p_in + T_out / 1000 × p_out</code></pre></div>
+<p>其中 <code>F</code> 是每步都要重发的固定开销（系统提示词 + 工具 schema + 运行时上下文），<code>g</code> 是每步新增的 token（assistant 文本 + 工具结果 + 用户补充），<code>n</code> 是步数，<code>p_in</code> 与 <code>p_out</code> 是每 1K token 的输入/输出单价。</p>
+<p>为了避免把示例写成厂商报价，本章用相对价格单位 u：<strong>假设每 1K 输入 token 计 1u，每 1K 输出 token 计 4u</strong>。这个 1:4 的比例只是示例，读者可以代入自己合同里的真实单价，公式不变。其余假设：<code>F = 4K</code>、<code>g = 1.5K</code>、<code>o = 0.5K</code>、<code>n = 20</code>。</p>
+<p>代入：</p>
+<ul>
+<li>输入 token：<code>20 × 4000 + 1500 × 20 × 19 / 2 = 80,000 + 285,000 = 365,000</code></li>
+<li>输出 token：<code>20 × 500 = 10,000</code></li>
+<li>成本：<code>365 × 1u + 10 × 4u = 405u</code>，其中历史重发贡献 285u，占 70.4%。</li>
+</ul>
+<p>把这段计算写成脚本，改参数就能复算（保存为 <code>cost.mjs</code>，<code>node cost.mjs</code> 可直接运行）：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="成本算例（可直接运行，参数为示例假设）">成本算例（可直接运行，参数为示例假设）</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-keyword">const</span> F = <span class="hljs-number">4000</span>, g = <span class="hljs-number">1500</span>, o = <span class="hljs-number">500</span>, n = <span class="hljs-number">20</span>        <span class="hljs-comment">// 固定开销 / 每步新增 / 每步输出 / 步数</span>
+<span class="hljs-keyword">const</span> pIn = <span class="hljs-number">1</span> / <span class="hljs-number">1000</span>, pOut = <span class="hljs-number">4</span> / <span class="hljs-number">1000</span>             <span class="hljs-comment">// 每 token 单价（单位 u）</span>
+<span class="hljs-keyword">const</span> tIn = n * F + (g * n * (n - <span class="hljs-number">1</span>)) / <span class="hljs-number">2</span>         <span class="hljs-comment">// 输入 token = nF + g·n(n-1)/2</span>
+<span class="hljs-keyword">const</span> tOut = n * o
+<span class="hljs-keyword">const</span> cost = tIn * pIn + tOut * pOut
+<span class="hljs-variable language_">console</span>.<span class="hljs-title function_">log</span>({ tIn, tOut, cost, <span class="hljs-attr">historyShare</span>: (g * n * (n - <span class="hljs-number">1</span>)) / <span class="hljs-number">2</span> / tIn })
+<span class="hljs-comment">// =&gt; { tIn: 365000, tOut: 10000, cost: 405, historyShare: 0.7808... }</span>
+<span class="hljs-comment">// historyShare 是历史重发占输入 token 的比例；若按成本占比则约 70.4%（285u / 405u）</span></code></pre></div>
+<p>如果换个更简单的假设“每步输入固定 30K”，20 步就是 600K 输入、成本 640u。这个线性模型更容易算，但它会掩盖一个关键事实：<strong>越到后面越贵</strong>：第 20 步的输入约 32.5K，是第 1 步（4K）的 8 倍。优化应该优先作用于长任务的后半段，而不是平均地“省着用”（图 4-1 是这条曲线的瀑布视图）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 320" role="img" aria-label="20 步任务的成本瀑布：固定前缀 80u、历史重发 285u、输出 40u，合计 405u">
+      <g font-size="12" fill="var(--ink)" text-anchor="end">
+        <text x="155" y="70">固定前缀</text>
+        <text x="155" y="122">历史重发</text>
+        <text x="155" y="174">输出</text>
+        <text x="155" y="236">合计</text>
+      </g>
+      <g fill="var(--accent)">
+        <rect x="170" y="50" width="80" height="28" rx="3"/>
+        <rect x="250" y="100" width="285" height="28" rx="3" fill="var(--accent-2)"/>
+        <rect x="535" y="150" width="40" height="28" rx="3" fill="var(--muted)"/>
+        <rect x="170" y="212" width="405" height="28" rx="3"/>
+      </g>
+      <g stroke="var(--line)" stroke-dasharray="4 4">
+        <line x1="250" y1="78" x2="250" y2="100"/>
+        <line x1="535" y1="128" x2="535" y2="150"/>
+        <line x1="575" y1="178" x2="575" y2="212"/>
+      </g>
+      <g font-size="12" fill="var(--muted)">
+        <text x="258" y="70">80u</text>
+        <text x="543" y="120">285u</text>
+        <text x="583" y="170">40u</text>
+        <text x="583" y="232">405u</text>
+      </g>
+      <g stroke="var(--line)">
+        <line x1="170" y1="270" x2="575" y2="270"/>
+        <line x1="170" y1="266" x2="170" y2="274"/>
+        <line x1="270" y1="266" x2="270" y2="274"/>
+        <line x1="370" y1="266" x2="370" y2="274"/>
+        <line x1="470" y1="266" x2="470" y2="274"/>
+        <line x1="575" y1="266" x2="575" y2="274"/>
+      </g>
+      <g font-size="11" fill="var(--muted)" text-anchor="middle">
+        <text x="170" y="290">0</text>
+        <text x="270" y="290">100u</text>
+        <text x="370" y="290">200u</text>
+        <text x="470" y="290">300u</text>
+        <text x="575" y="290">405u</text>
+      </g>
+    </svg>
+  </div>
+  <figcaption>图 4-1　一次 20 步任务的成本瀑布：历史重发占七成，比输出贵七倍（来源：本章成本模型；示例假设：F=4K、g=1.5K、o=0.5K、输入 1u/1K、输出 4u/1K；非厂商报价）</figcaption>
+</figure>
+<h3 id="三种方案三档账单">三种方案，三档账单<a class="anchor" href="#三种方案三档账单" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>同一个算例下，三种方案的效果差别很大，见表 4-2。这里的数字都可以按上面的公式重算。</p>
+<p><strong>表 4-2　三种优化方案的三档账单</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>假设</th>
+<th>输入成本</th>
+<th>输出成本</th>
+<th>合计</th>
+<th>相对裸循环</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>裸循环</td>
+<td>无优化</td>
+<td>365u</td>
+<td>40u</td>
+<td>405u</td>
+<td>100%</td>
+</tr>
+<tr>
+<td>每 10 步压缩一次</td>
+<td>压缩调用用便宜档模型（输入 0.2u/1K、输出 0.8u/1K），把前 10 步历史压成 2K</td>
+<td>258.1u</td>
+<td>40u</td>
+<td>298.1u</td>
+<td>73.6%</td>
+</tr>
+<tr>
+<td>前缀缓存</td>
+<td>固定前缀 100% 命中、历史增量 50% 命中，缓存价按 10%</td>
+<td>164.75u</td>
+<td>40u</td>
+<td>204.75u</td>
+<td>50.6%</td>
+</tr>
+</tbody></table></div>
+<p>压缩方案的计算过程：前 10 步输入 <code>10 × 4K + 1.5K × 45 = 107.5K</code>，成本 107.5u；压缩调用花 <code>107.5K × 0.2 + 2K × 0.8 = 23.1u</code>；压缩后第 10–19 步每步从 6K 起算，输入 <code>10 × 6K + 1.5K × 45 = 127.5K</code>，成本 127.5u；输入合计 <code>107.5 + 23.1 + 127.5 = 258.1u</code>，总成本 <code>258.1 + 40 = 298.1u</code>，节省 26.4%。注意压缩调用本身也计入成本；如果摘要用与主模型相同的单价，压缩收益会明显变薄——这正是“口径决定结论”的例子。</p>
+<p>缓存方案的计算过程：固定前缀 80K 原价 80u，按 0.1 计为 8u；历史 285K 中 50% 原价、50% 按 0.1 计，等效 156.75u；输入合计 164.75u。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">成本模型最常见的错误不是公式难，而是口径不一致：压缩调用本身要不要计入？摘要模型用主模型还是便宜档？缓存命中率按 token 数还是按请求数？口径不同，结论可以相差一倍。写成本模型时，请把每个数字的计算过程写在表下面，让别人能复算，也让自己能发现口径漏洞。</span></div><div class="callout-body">
+</div></div>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">三种优化里，最便宜、最容易被忽视的是<strong>前缀缓存</strong>，而不是压缩。缓存不改变模型看到的内容，不损失信息，只需要把“固定的部分”稳定地放在请求前部；压缩则要付出摘要调用成本，还可能丢掉关键约束。工程上的正确顺序通常是：先消除重复（缓存、去重），再减少总量（压缩、剪枝），最后才考虑换更便宜的模型。</span></div><div class="callout-body">
+</div></div>
+<p>压缩并不是“越小越好”。上例中如果任务只有 8 步，压缩调用本身的成本就超过节省；如果摘要丢掉了一条约束，后续返工的代价远高于省下的 token。压缩的触发条件、保留策略与对质量的验证，见<a href="ch08-context-engineering.html" class="link-internal">第 8 章</a>。DSH 的 token 计量 seam 把这些数字变成可回放的事实：<code>packages/llm/token-meter/src/types.ts</code> 中的 <code>TokenMeasurement</code> 记录请求压力、表层 token 与定价锚点，使“这一步花了多少”不再靠估算（见 <code>docs/subsystems/token-meter.zh.md</code>）。</p>
+<h2 id="延迟分解用户等的是哪几段">延迟分解：用户等的是哪几段<a class="anchor" href="#延迟分解用户等的是哪几段" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>成本之外，第二个被低估的变量是延迟。用户感受到的“慢”由四段构成，外加一个会让总时长翻倍的变量——失败重试。每一段的优化手段完全不同，见表 4-3。</p>
+<p><strong>表 4-3　一次请求延迟的四段与失败重试</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>延迟段</th>
+<th>典型量级</th>
+<th>由谁决定</th>
+<th>Harness 可控手段</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>首 token 延迟</td>
+<td>0.3–3 秒</td>
+<td>模型路由、预填充、排队</td>
+<td>精简前缀、缓存、就近部署、流式首包</td>
+</tr>
+<tr>
+<td>生成时间</td>
+<td>与输出 token 成正比</td>
+<td>输出长度、模型速度</td>
+<td>约束输出格式、少说废话、流式渲染</td>
+</tr>
+<tr>
+<td>工具往返</td>
+<td>0.05–5 秒</td>
+<td>下游接口、网络</td>
+<td>并发调用、任务级工具、超时与降级、结果缓存</td>
+</tr>
+<tr>
+<td>审批等待</td>
+<td>秒到小时</td>
+<td>人、流程、通知方式</td>
+<td>分级、预审批模板、异步通知、超时升级</td>
+</tr>
+<tr>
+<td>失败重试</td>
+<td>可翻倍</td>
+<td>错误率、重试策略</td>
+<td>幂等、重试预算、熔断、把错误回填给模型</td>
+</tr>
+</tbody></table></div>
+<p>四段里，Harness 最能控制的是<strong>工具往返</strong>与<strong>失败重试</strong>，最难控制的是<strong>审批等待</strong>。很多团队的优化顺序恰好相反：花大力气换更快的模型（首 token 从 0.8 秒降到 0.5 秒），却对动辄几分钟的审批与串行工具调用视而不见——后者才是延迟的大头。</p>
+<p>一个实用的判断是：<strong>把延迟分成“前台等待”和“后台运行”</strong>。用户盯着屏幕的部分（首 token、生成、关键工具）要压到秒级；可以异步的部分（批量核验、报表生成、审批后的写回）不该占用前台时间。Harness 的设计能力，很大程度上体现在“哪些步骤可以离开前台”上。</p>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span><span class="callout-title">如果一个步骤的结果不影响用户当前决策，那么把它移到后台，用通知或下次进入时展示；如果它必须在当前决策里出现，就必须给它设超时与降级方案，而不是让整个循环陪它一起等。</span></div><div class="callout-body">
+</div></div>
+<h2 id="失败成本错误-慢-贵">失败成本：错误 &gt; 慢 &gt; 贵<a class="anchor" href="#失败成本错误-慢-贵" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>失败成本之所以特殊，是因为它不随任务量线性增长，而是由“错误概率 × 错误损失”决定。一个小例子：某动作人工处理每单成本 6 元，自动处理每单省下这 6 元；但错误执行平均损失 600 元。只有当错误率低于 <code>6 / 600 = 1%</code> 时，自动执行才在期望上划算。</p>
+<p>把这个不等式写成决策规则：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">自动执行的期望收益 = 人工成本节省 − 错误概率 × 错误损失
+自动执行的条件：错误概率 &lt; 人工成本节省 / 错误损失</code></pre></div>
+<p>这条规则解释了两件事。第一，<strong>同样的错误率，在不同动作上含义完全不同</strong>：查订单错了，重查一次即可；发错短信、赔错款，损失可能是几百倍。第二，<strong>降低错误损失比降低错误率更便宜</strong>：把“自由文本发送”改成“固定模板 + 白名单号码”，错误损失从数千元降到几乎为零，比把错误率从 3% 压到 1% 容易得多。资料 1 里那个投诉工单的例子，用的就是这个思路——不是加一道审批，而是收窄“对外发送”这个口子（自动化程度与期望成本的关系见图 4-2）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 700 400" role="img" aria-label="自动化程度与期望成本的 U 形曲线：随着自动化提高，人工成本下降但风险损失上升，期望总成本在中间某点最低">
+      <g stroke="var(--line)">
+        <line x1="70" y1="40" x2="70" y2="320"/>
+        <line x1="70" y1="320" x2="650" y2="320"/>
+      </g>
+      <g font-size="11" fill="var(--muted)">
+        <text x="30" y="180" transform="rotate(-90 30 180)">期望总成本（相对）</text>
+        <text x="360" y="352">自动化程度（可自动执行的动作占比）</text>
+        <text x="70" y="338">0%</text>
+        <text x="620" y="338">100%</text>
+      </g>
+      <g fill="none" stroke-width="2">
+        <path d="M 70 110 L 640 300" stroke="var(--muted)"/>
+        <path d="M 70 300 C 220 296 420 240 640 100" stroke="var(--danger)"/>
+        <path d="M 70 120 C 220 300 380 312 640 130" stroke="var(--accent)"/>
+      </g>
+      <g stroke="var(--muted)" stroke-dasharray="4 5">
+        <line x1="420" y1="60" x2="420" y2="320"/>
+      </g>
+      <g font-size="11" fill="var(--ink)">
+        <text x="430" y="72">最优阈值</text>
+      </g>
+      <g font-size="11" fill="var(--muted)">
+        <text x="88" y="58">可撤销动作：阈值右移</text>
+        <text x="88" y="74">不可撤销动作：阈值左移</text>
+      </g>
+      <g font-size="11">
+        <line x1="180" y1="386" x2="210" y2="386" stroke="var(--muted)" stroke-width="2"/>
+        <text x="216" y="390" fill="var(--muted)">人工成本</text>
+        <line x1="300" y1="386" x2="330" y2="386" stroke="var(--danger)" stroke-width="2"/>
+        <text x="336" y="390" fill="var(--danger)">风险损失</text>
+        <line x1="420" y1="386" x2="450" y2="386" stroke="var(--accent)" stroke-width="2"/>
+        <text x="456" y="390" fill="var(--accent)">期望总成本</text>
+      </g>
+    </svg>
+  </div>
+  <figcaption>图 4-2　自动化程度与期望成本：人工成本随自动化下降，风险损失随自动化上升，两者相加形成 U 形；动作越不可撤销，风险曲线越陡，最优阈值越靠左（来源：本章模型，曲线为示意）</figcaption>
+</figure>
+<p>这条曲线有两个管理含义。第一，<strong>不存在“全自动最好”</strong>，最优自动化程度是动作风险与人工成本的函数，不同动作应该有不同的阈值。第二，<strong>阈值应该随证据移动</strong>：内部评估集证明某类任务的错误率从 5% 降到 0.8%，就可以把这一类的审批降级；反之，一次重大事故应当立刻把对应动作的阈值收紧。审批不是一次性开关，而是一个需要持续校准的参数。</p>
+<h2 id="权衡三角能力成本可控性">权衡三角：能力、成本、可控性<a class="anchor" href="#权衡三角能力成本可控性" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>Harness 的设计决策，几乎都可以放到一个三角里看：<strong>能力</strong>（任务完成率、能处理多复杂的任务）、<strong>成本</strong>（token、延迟、工程投入）、<strong>可控性</strong>（权限、可审计、可回滚）。三者不可同时最大化，最多同时占两个角。这不是玄学，而是资源约束的直接结果：更强能力通常意味着更多步数、更多工具、更多上下文，成本上升；更高可控性意味着审批、限制与沙箱，能力与速度下降；更低的成本往往来自更少的检查与更小的模型，可控性随之下降（图 4-3）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 620 470" role="img" aria-label="能力、成本、可控性构成的权衡三角：三者最多同时最大化两个角">
+      <g stroke="var(--line)" stroke-width="2" fill="none">
+        <path d="M 310 80 L 90 400 L 530 400 Z"/>
+      </g>
+      <g>
+        <circle cx="310" cy="70" r="44" fill="var(--paper-2)" stroke="var(--accent)" stroke-width="2"/>
+        <text x="310" y="66" text-anchor="middle" font-size="13" fill="var(--ink)">能力</text>
+        <text x="310" y="84" text-anchor="middle" font-size="11" fill="var(--muted)">完成率</text>
+        <circle cx="80" cy="410" r="44" fill="var(--paper-2)" stroke="var(--accent-2)" stroke-width="2"/>
+        <text x="80" y="406" text-anchor="middle" font-size="13" fill="var(--ink)">成本</text>
+        <text x="80" y="424" text-anchor="middle" font-size="11" fill="var(--muted)">token / 延迟</text>
+        <circle cx="540" cy="410" r="44" fill="var(--paper-2)" stroke="var(--danger)" stroke-width="2"/>
+        <text x="540" y="406" text-anchor="middle" font-size="13" fill="var(--ink)">可控性</text>
+        <text x="540" y="424" text-anchor="middle" font-size="11" fill="var(--muted)">权限 / 审计</text>
+      </g>
+      <g font-size="11" fill="var(--muted)" text-anchor="middle">
+        <text x="176" y="228" transform="rotate(-55 176 228)">多步 + 多工具 → 成本↑</text>
+        <text x="458" y="228" transform="rotate(55 458 228)">审批 + 沙箱 → 能力↓</text>
+        <text x="310" y="440">只读 + 人工兜底 → 成本↓、能力↓</text>
+      </g>
+      <g font-size="12" fill="var(--ink)" text-anchor="middle">
+        <text x="310" y="250">三者不可同时最大化</text>
+        <text x="310" y="272">先确定哪一个是硬约束</text>
+      </g>
+    </svg>
+  </div>
+  <figcaption>图 4-3　能力、成本、可控性的权衡三角：设计决策的本质是承认某个角是硬约束，然后在另外两个角之间选一个（来源：本章框架，与资料 1“放权看两点”互补）</figcaption>
+</figure>
+<p>这三者怎么取舍，可以落成一张设计选项表（表 4-4）。</p>
+<p><strong>表 4-4　设计选项在能力、成本、可控性上的权衡</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>设计选项</th>
+<th>能力</th>
+<th>成本</th>
+<th>可控性</th>
+<th>适用场景</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>单步问答</td>
+<td>低（一次模型调用）</td>
+<td>最低</td>
+<td>高（无副作用）</td>
+<td>客服话术、知识问答</td>
+</tr>
+<tr>
+<td>只读工具 + 人工执行写操作</td>
+<td>中</td>
+<td>中</td>
+<td>高</td>
+<td>查询、对账、工单分类</td>
+</tr>
+<tr>
+<td>多步全自动（含写操作）</td>
+<td>高</td>
+<td>高</td>
+<td>低</td>
+<td>内部低风险系统、可回滚动作</td>
+</tr>
+<tr>
+<td>审批式多步（写操作过闸门）</td>
+<td>高</td>
+<td>最高（含审批延迟）</td>
+<td>高</td>
+<td>涉及金额、对外发送、不可逆</td>
+</tr>
+</tbody></table></div>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">三角的价值不在“画出来好看”，而在逼团队回答一个问题：<strong>当前阶段哪个角是硬约束？</strong> 合规行业通常可控性是硬约束，那就接受更高成本与更低能力；增长期内部工具通常成本是硬约束，那就先限制动作范围，而不是先上多代理。</span></div><div class="callout-body">
+</div></div>
+<h2 id="评估证据基准能证明什么不能证明什么">评估证据：基准能证明什么，不能证明什么<a class="anchor" href="#评估证据基准能证明什么不能证明什么" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>成本模型回答“要花多少”，评估回答“花了值不值”。公开基准是最便宜的参考，但也是最容易被误用的参考。</p>
+<p>据资料 1 转引，LangChain 固定同一个模型、只更换 Harness，在 Terminal-Bench 2.0 上的得分从 52.8% 提升到 66.5%；另一项研究固定模型连测 Qwen Code 的 35 个连续版本，质量随 Harness 版本起伏。这两组数据支持本章的核心判断：<strong>在模型不变的前提下，Harness 的工程改进可以带来两位数百分点的差异</strong>。</p>
+<blockquote>
+<p>来源：资料 1《Harness 架构图解》（<code>research/web/wechat-article.txt</code>）转引的 LangChain Terminal-Bench 2.0 数据与 Qwen Code 版本测试；本书未独立复现这些实验，引用时保留“据资料 1 转引”的限定。</p>
+</blockquote>
+<p>但基准有明确的适用边界。第一，<strong>任务分布不同</strong>：Terminal-Bench 测终端编程，SWE-bench 测仓库级修复，它们都不能预测你的客服工单、财务审核任务的完成率。第二，<strong>基准不测成本与安全</strong>：一个得分高 3 个点的方案，可能 token 成本高一倍，或者对提示词注入更脆弱。第三，<strong>单次得分掩盖方差</strong>：模型输出有随机性，一次跑分高不代表稳定；内部评估必须看“同一题多跑几次是否次次都对”，也就是 pass^k。第四，<strong>污染风险</strong>：公开基准的题目可能出现在训练数据里，分数会虚高。</p>
+<p>因此企业需要自己的评估集，而且它应该长成这样：题目来自真实工单与真实事故，覆盖四类场景——常见任务、边界情况、系统异常、越权请求；每道题有明确的验收标准（代码能验的用代码验，模型评的用另一个模型按评分表评，高风险的靠人工抽查）；上线门禁用“通过率 + 风险阈值”，而不是平均分。评估集的建设与维护放在<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>，评估平台的选型放在<a href="ch15-enterprise-five-layers.html" class="link-internal">第 15 章</a>与<a href="ch16-open-source-map.html" class="link-internal">第 16 章</a>。资料 2 第 12 章对 Agent 性能评估有更系统的讨论，可作对照。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">用厂商提供的题目做验收，等于让出题人给自己打分。考题必须来自你的真实失败，并且由业务方确认“答对了”的标准。</span></div><div class="callout-body">
+</div></div>
+<h2 id="一个可复算的-roi-算例客服工单-agent">一个可复算的 ROI 算例：客服工单 Agent<a class="anchor" href="#一个可复算的-roi-算例客服工单-agent" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>把前面所有成本放进一张表，就得到一个可以拿去评审的 ROI 模型。以下全部为示例假设，读者替换成自己的数字即可复算；汇总结果见表 4-5。</p>
+<p><strong>场景假设</strong>：月工单 30,000 单；人工处理 6 分钟/单，综合人力成本 60 元/小时，即 6 元/单；Agent 处理每单消耗 15K 输入 token、1K 输出 token，按 <code>1u = 0.002 元</code>、输入 1u/1K、输出 4u/1K 计，每单 0.038 元，月均 1,140 元；基础设施（网关、日志、存储）2,000 元/月；运营维护 0.5 个全职人力，按 40,000 元/人月计为 20,000 元/月；自动处理的工单抽检 10%，每单 1.5 分钟，即 0.15 元/自动单。</p>
+<p><strong>一次性投入</strong>：工程 6 人月 × 4 万元 = 24 万元；评估集建设 1 人月 = 4 万元；合计 28 万元。</p>
+<p><strong>月度成本</strong>：<code>token 1,140 + 基础设施 2,000 + 运营 20,000 + 抽检（自动化率 × 30,000 × 0.15）</code>。</p>
+<p><strong>月度收益</strong>：<code>自动化率 × 30,000 × 6 元</code>。</p>
+<p><strong>表 4-5　客服工单 Agent 的 ROI 三档情景</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>情景</th>
+<th>自动化率</th>
+<th>月节省人工</th>
+<th>月运营成本</th>
+<th>月净收益</th>
+<th>静态回收期</th>
+<th>首年 ROI</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>保守</td>
+<td>35%</td>
+<td>63,000</td>
+<td>24,715</td>
+<td>38,285</td>
+<td>7.3 个月</td>
+<td>64%</td>
+</tr>
+<tr>
+<td>基准</td>
+<td>45%</td>
+<td>81,000</td>
+<td>25,165</td>
+<td>55,835</td>
+<td>5.0 个月</td>
+<td>139%</td>
+</tr>
+<tr>
+<td>乐观</td>
+<td>55%</td>
+<td>99,000</td>
+<td>25,615</td>
+<td>73,385</td>
+<td>3.8 个月</td>
+<td>215%</td>
+</tr>
+</tbody></table></div>
+<p>复算示例（基准行）：月节省 = 30,000 × 45% × 6 = 81,000 元；月运营 = 1,140 + 2,000 + 20,000 + 13,500 × 0.15 = 25,165 元；月净收益 = 55,835 元；回收期 = 280,000 ÷ 55,835 ≈ 5.0 个月；首年 ROI = (55,835 × 12 − 280,000) ÷ 280,000 ≈ 139%。</p>
+<p>这张表最重要的不是“5 个月回本”这个结论，而是它暴露出的关键变量。<strong>自动化率每提高 10 个百分点，月净收益增加约 1.7 万元，回收期缩短约 1.2–2.3 个月</strong>；而 token 成本即使翻倍，月净收益也只减少 1,140 元。换句话说，这类场景的经济性由“完成率”决定，而不是由“单价”决定——这也解释了为什么第 3 章那些看似“不计成本”的护栏与日志，长期看反而省钱：它们提升的是可持续的自动化率。</p>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">在 ROI 模型里，token 单价通常是最不敏感的变量，自动化率与人工返工率才是。把优化精力花在“让模型少犯一次错”上，往往比谈下 20% 的 token 折扣更值钱。这也是“Harness 定发挥”在经济账上的含义。</span></div><div class="callout-body">
+</div></div>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">不要把这个表当成承诺。自动化率必须来自你自己的评估集与灰度数据，抽检比例与运营人力也应按团队真实情况填写。用厂商的 Demo 数据代入，得到的 ROI 只是营销材料。</span></div><div class="callout-body">
+</div></div>
+<h2 id="采购还是自建成本结构对比">采购还是自建：成本结构对比<a class="anchor" href="#采购还是自建成本结构对比" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>Harness 的钱不仅花在模型上，还花在“谁来建、谁来养、锁不锁得住”上。表 4-6 把三条路线的成本结构放在一起。注意这不是“哪个更好”，而是“哪个成本项你能承受”。</p>
+<p><strong>表 4-6　自研、开源框架与商业平台的成本结构</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>自研 Harness</th>
+<th>基于开源框架</th>
+<th>采购商业平台/SaaS</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>一次性投入</td>
+<td>高（数人月起步）</td>
+<td>中（集成与适配）</td>
+<td>低（配置为主）</td>
+</tr>
+<tr>
+<td>持续成本</td>
+<td>团队工资 + 模型费</td>
+<td>团队工资 + 模型费 + 升级适配</td>
+<td>按量/席位费 + 集成费</td>
+</tr>
+<tr>
+<td>迭代速度</td>
+<td>取决于团队</td>
+<td>快，受框架路线影响</td>
+<td>取决于厂商排期</td>
+</tr>
+<tr>
+<td>锁定风险</td>
+<td>低（代码在手）</td>
+<td>中（框架 API 与插件生态）</td>
+<td>高（数据与流程迁移成本）</td>
+</tr>
+<tr>
+<td>数据与合规</td>
+<td>完全可控</td>
+<td>可控（需自建沙箱与审计）</td>
+<td>取决于厂商与部署形态</td>
+</tr>
+<tr>
+<td>适合谁</td>
+<td>核心业务、长期投入、合规要求高</td>
+<td>大多数团队的起点</td>
+<td>快速验证、非核心场景</td>
+</tr>
+</tbody></table></div>
+<p>一个务实的组合是分层采购：<strong>通用底座优先采购或复用</strong>（模型推理、向量库、对象存储、沙箱环境），<strong>Harness 框架按开放标准选型</strong>（能换模型、能导出轨迹、能私有化），<strong>业务经验必须自己主导</strong>（考题集、技能与指令、动作与权限矩阵、工具说明书）。资料 1 把这套判断总结为“买通用、选框架、自己主导业务经验”，并提醒“考题尤其要自己出，厂商出的题天然会过”。这三条与本章的成本结构一致：越靠近通用能力，规模效应越强，越该买；越靠近业务判断，差异化越大，越该自建。</p>
+<p>机会成本也应当进入决策。自研 6 人月意味着这 6 个人月不能做别的；采购的年度费用意味着这笔预算不能投在别处。把“自建团队未来 12 个月的机会成本”写进对比表，往往会改变结论——尤其是当场景本身还在探索期、需求可能三个月后推翻时。</p>
+<h2 id="缓存推理与路由账单里的三个隐形大头">缓存、推理与路由：账单里的三个隐形大头<a class="anchor" href="#缓存推理与路由账单里的三个隐形大头" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>前两节的算例只有两栏：输入 token 与输出 token。真实账单通常多出三栏——缓存读取、缓存写入、推理 token，再加上“这次请求到底被路由给了哪个模型”。三项之所以“隐形”，不是因为账单上没写，而是因为大多数成本表把它们折进“输入/输出单价”一笔带过。折进去以后，你既看不见缓存到底省了多少，也解释不了“同一个任务，这个月为什么贵了四成”。本节只讲记账口径；具体怎么把命中率提上去、阈值怎么定，见<a href="ch19-cost-performance.html" class="link-internal">第 19 章</a>。</p>
+<h3 id="缓存把同一段前缀被收几次钱单列一行">缓存：把“同一段前缀被收几次钱”单列一行<a class="anchor" href="#缓存把同一段前缀被收几次钱单列一行" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>缓存不是让 token 变便宜，而是让<strong>同一段前缀只按全价收一次、之后按读价收</strong>。因此它在总账里至少是三个科目：未命中输入（全价）、缓存读取（读价）、缓存写入（写价，有的厂商免费、有的按 1.25 倍收）。把本章前半段的 405u 算例拆开：固定前缀在第一步写入、后续 19 步全部命中，历史重发部分按 50% 命中，写入按 1.25 倍、读取按 0.1 倍计，就得到表 4-7。</p>
+<p><strong>表 4-7　原 405u 成本算例补上“开缓存后”一列</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>成本项</th>
+<th>原算例（无缓存）</th>
+<th>开缓存后（前缀命中 95%、历史命中 50%）</th>
+<th>差额</th>
+<th>记账要点</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>固定前缀</td>
+<td>80u</td>
+<td>12.6u</td>
+<td>−67.4u</td>
+<td>写一次、读多次，写入溢价只发生在第一步</td>
+</tr>
+<tr>
+<td>历史重发</td>
+<td>285u</td>
+<td>156.75u</td>
+<td>−128.25u</td>
+<td>命中率按 token 计；按请求计会高估收益</td>
+</tr>
+<tr>
+<td>输出</td>
+<td>40u</td>
+<td>40u</td>
+<td>0</td>
+<td>缓存不改变输出，这是账单的“地板”</td>
+</tr>
+<tr>
+<td>合计</td>
+<td>405u</td>
+<td>209.35u</td>
+<td>−195.65u（−48.3%）</td>
+<td>两种命中率分开报，否则无法归因</td>
+</tr>
+</tbody></table></div>
+<p>细心的读者会发现这行“开缓存后”比表 4-2 的前缀缓存行（204.75u）略高：表 4-2 假设前缀 100% 命中且不计写入溢价，本表把写入溢价与历史命中率都算了进去。两张表结论一致，差的是口径——这也正是本章反复强调的“口径决定结论”。</p>
+<p>这张表最重要的不是省了 195.65u，而是<strong>只缓存固定前缀只能省 67.4u（16.6%）</strong>：历史重发占原账单 70.4%，前缀只占 19.8%。很多团队开了前缀缓存、看到账单只降两成，就断定“缓存没用”；真正的原因是可复用的历史没有被缓存覆盖，或者每步的新增内容把前缀推离了缓存边界（图 4-4 把三种布局的账单构成画在一起）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 340" role="img" aria-label="成本构成变化：无缓存 405u、只缓存固定前缀 337.6u、前缀与历史都缓存 209.35u；固定前缀从 80u 降到 12.6u，历史重发从 285u 降到 156.75u，输出 40u 不变">
+      <g font-size="11" fill="var(--muted)">
+        <rect x="150" y="12" width="12" height="12" fill="var(--accent-2)"/>
+        <text x="168" y="23">固定前缀</text>
+        <rect x="250" y="12" width="12" height="12" fill="var(--accent)"/>
+        <text x="268" y="23">历史重发</text>
+        <rect x="350" y="12" width="12" height="12" fill="var(--muted)" opacity="0.55"/>
+        <text x="368" y="23">输出</text>
+      </g>
+      <g stroke="var(--line)">
+        <line x1="120" y1="280" x2="700" y2="280"/>
+        <line x1="120" y1="226.7" x2="700" y2="226.7" stroke-dasharray="2 6"/>
+        <line x1="120" y1="173.3" x2="700" y2="173.3" stroke-dasharray="2 6"/>
+        <line x1="120" y1="120" x2="700" y2="120" stroke-dasharray="2 6"/>
+        <line x1="120" y1="66.7" x2="700" y2="66.7" stroke-dasharray="2 6"/>
+      </g>
+      <g font-size="11" fill="var(--muted)" text-anchor="end">
+        <text x="112" y="284">0</text>
+        <text x="112" y="230.7">100u</text>
+        <text x="112" y="177.3">200u</text>
+        <text x="112" y="124">300u</text>
+        <text x="112" y="70.7">400u</text>
+      </g>
+      <rect x="150" y="237.3" width="110" height="42.7" fill="var(--accent-2)"/>
+      <rect x="150" y="85.3" width="110" height="152" fill="var(--accent)"/>
+      <rect x="150" y="64" width="110" height="21.3" fill="var(--muted)" opacity="0.55"/>
+      <rect x="330" y="273.3" width="110" height="6.7" fill="var(--accent-2)"/>
+      <rect x="330" y="121.3" width="110" height="152" fill="var(--accent)"/>
+      <rect x="330" y="100" width="110" height="21.3" fill="var(--muted)" opacity="0.55"/>
+      <rect x="510" y="273.3" width="110" height="6.7" fill="var(--accent-2)"/>
+      <rect x="510" y="189.7" width="110" height="83.6" fill="var(--accent)"/>
+      <rect x="510" y="168.3" width="110" height="21.3" fill="var(--muted)" opacity="0.55"/>
+      <g font-size="12" fill="var(--ink)" text-anchor="middle">
+        <text x="205" y="54">405u</text>
+        <text x="385" y="90">337.6u</text>
+        <text x="565" y="158">209.35u</text>
+      </g>
+      <g font-size="11" fill="var(--muted)" text-anchor="middle">
+        <text x="205" y="300">无缓存</text>
+        <text x="385" y="300">只缓存固定前缀</text>
+        <text x="565" y="300">前缀 + 历史都缓存</text>
+      </g>
+      <g font-size="11" fill="var(--muted)" text-anchor="middle">
+        <text x="205" y="322">基准</text>
+        <text x="385" y="322">省 67.4u（16.6%）</text>
+        <text x="565" y="322">累计省 195.65u（48.3%）</text>
+      </g>
+    </svg>
+  </div>
+  <figcaption>图 4-4　同一算例的三种布局：只缓存固定前缀只省 16.6%，把可复用的历史也纳入缓存才把账单砍掉一半；输出是压不动的“地板”（来源：本章成本模型；假设 F=4K、g=1.5K、n=20、写入 1.25×、读取 0.1×，非厂商报价）</figcaption>
+</figure>
+<p>还有一个容易漏记的科目是<strong>缓存失效成本</strong>：TTL 过期、模型版本切换、灰度切流都会让命中率阶段性归零，这部分被记成“未命中输入”，看起来像模型涨价。做月度对比时，先把发布窗口内的数据单独拉出来再同比，否则会把一次灰度误判成一次成本事故。</p>
+<h3 id="推理-token记在输出侧但成本曲线比输出更陡">推理 token：记在输出侧，但成本曲线比输出更陡<a class="anchor" href="#推理-token记在输出侧但成本曲线比输出更陡" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>如果模型开了思考模式，推理内容按输出计价，却不一定出现在最终答案里。DSH 的 token 计量把 <code>reasoningTokens</code> 标为 <code>outputTokens</code> 的子集，记账时却应该单列：否则你的“输出单价”会随思考模式开关而虚高，横向比较失去意义（计量细节见<a href="ch08-context-engineering.html" class="link-internal">第 8 章</a>）。仍用上面的价格假设：每步多 500 推理 token，20 步就多 10K 输出、多 40u，相当于原账单的 9.9%；如果步数不变，这笔钱纯粹是加价。</p>
+<p>但推理也可能<strong>换掉步数</strong>。假设推理让平均步数从 20 降到 15：输入从 365K 降到 <code>15 × 4K + 1.5K × 15 × 14 / 2 = 217.5K</code>，省 147.5u；推理多花 7.5K 输出、30u，净省约 117.5u。所以判断推理是否划算，看的不是“每千 token 多贵”，而是<strong>每成功任务的推理 token 数与步数是否同向下降</strong>。如果步数没降、答案只是变长，推理就只是加价；如果推理把返工率也压下来，账会更划算——返工成本在本章“失败成本”一节。</p>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span><span class="callout-title">如果推理 token 让平均步数下降超过两成，那么先保留思考模式，并把“每成功任务推理 token”记进成本表；如果步数不变、输出只是变长，那么在评估集上先关掉它，再比较完成率。</span></div><div class="callout-body">
+</div></div>
+<h3 id="路由把混合单价记成加权平均而不是主力模型单价">路由：把“混合单价”记成加权平均，而不是主力模型单价<a class="anchor" href="#路由把混合单价记成加权平均而不是主力模型单价" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>模型路由（按难度、风险或成本把请求分给不同档位的模型）会改变账单的计价结构：真实成本是各路由桶的加权平均，而不是主力模型的标价。假设 60% 的请求走小模型（单价 0.3×）、30% 走中档（0.6×）、10% 走主力（1×），加权单价就是 <code>0.6 × 0.3 + 0.3 × 0.6 + 0.1 × 1 = 0.46×</code>，模型账单理论上降到 46%。但路由不是免费的：被错误降级的请求会以返工、追问或人工接管的形式把成本加回来。假设 5% 的请求被误路由、其中一半产生一次 2 倍成本的重跑，期望成本回升约 2.5%；而质量指标往往先恶化，再显现在账单上。</p>
+<p>记账上的正确做法是<strong>按路由桶归集</strong>：每个桶单独看“成本 / 成功率 / 返工率”，再按流量加权成总账。只报一个加权平均单价，会掩盖某个桶的质量坍塌——例如高风险请求本来就不该进小模型桶。成本-质量前沿的读法是：把每个候选配置画在“每成功任务成本 × 成功率”平面上，只有落在前沿上的配置值得上线，落在右上方（更贵且更差）的配置应被直接淘汰。前沿怎么画、阈值怎么用评估集校准，见<a href="ch19-cost-performance.html" class="link-internal">第 19 章</a>。</p>
+<p>小节结论：<strong>缓存、推理、路由不是三笔额外开销，而是三种改变记账方式的因素</strong>。缓存把“重复计费”拆成读/写两栏，推理把“输出”拆成可见输出与思考，路由把“单价”拆成若干桶的加权平均。三项都记对了，才能回答“这个月贵了，是贵在哪一栏”。</p>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span><span class="callout-title">如果账单里输入占比高但缓存命中率低于三成，那么先修前缀布局与历史复用，不要急着压缩或换模型；如果输出占比高，那么先单列推理 token，再决定是否关思考模式；如果要做路由，那么先按桶建立基线，再逐步放量。</span></div><div class="callout-body">
+</div></div>
+<h2 id="管理者视角四个要拍板的问题">管理者视角：四个要拍板的问题<a class="anchor" href="#管理者视角四个要拍板的问题" aria-label="本节锚点" title="锚点">#</a></h2>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title"><strong>谁出考题、谁签审批、谁兜底出错、用什么口径算值不值。</strong> 这四个问题不解决，技术方案再完整也落不了地。</span></div><div class="callout-body">
+<ol>
+<li><strong>做什么算完成</strong>（业务方主责）：目标、交付物、验收标准写清楚。考题由业务方出、结果由业务方判，工程团队只负责让它可重复。</li>
+<li><strong>能做到哪一步</strong>（流程负责人主责）：动作范围、审批条件、额度上限、人工接管时限。审批不是“加一道保险”，而是对业务风险的定价。</li>
+<li><strong>出错怎么办</strong>（技术方主责）：停机、续跑、防重、补偿、复盘归因。要能回答“同一个动作会不会执行两次”“已经发出的消息能不能撤回”。</li>
+<li><strong>值不值得继续</strong>（业务方 + 财务）：业务完成率、重大差错、人工投入、单任务总成本。口径要统一：成功指业务结果正确且系统状态可核对，不是接口返回 200；人工接管率不是越低越好，该转人工的转了，说明闸门有效。</li>
+</ol>
+<p>预算上，一个常见的误区是把“模型费”当成全部成本。工程与运营投入通常与模型费同量级甚至更高，立项时至少要为此留出空间；否则上线后要么砍功能，要么让现有团队“顺手维护”，最后两边都做不好。</p>
+</div></div>
+<h2 id="失败模式成本优化的五个反模式">失败模式：成本优化的五个反模式<a class="anchor" href="#失败模式成本优化的五个反模式" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>反模式一：只算 token 单价。</strong> 单价降 20% 听起来很划算，但如果因此换了更弱的模型、自动化率从 45% 掉到 35%，月净收益会减少约 1.75 万元。单价是分子，任务完成量是分母，只看分子会做错决策。</p>
+<p><strong>反模式二：为了省 token 砍上下文。</strong> 把工具结果截断、把历史摘要得过狠，短期账单下降，长期返工与重查上升。第 8 章会给出压缩的触发条件与验证方法；没有评估集支撑的压缩，只是在转移成本。</p>
+<p><strong>反模式三：审批阈值一刀切。</strong> 所有写操作都人审，审批人很快会疲劳，变成“全点允许”；所有动作都自动，一次重大事故就能让项目停摆。正确做法是按动作分级，并用评估数据校准阈值。</p>
+<p><strong>反模式四：没有单任务成本归因。</strong> 只知道月度总账单，不知道钱花在哪个场景、哪个步骤、哪类失败上，就无法判断“该优化哪一段”。第 3 章的事件日志与 DSH 的 token 计量，就是为这件事准备的基础设施。</p>
+<p><strong>反模式五：用公开基准代替内部评估。</strong> 52.8% 到 66.5% 是很好的行业证据，但它不是你的验收标准。没有内部考题集，团队就无法回答“这次换模型/改提示，是变好还是变坏”，成本优化就会退化成拍脑袋。</p>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>Harness 成本分四类：直接推理、工程与基础设施、失败、机会与延迟；只盯 token 会系统性低估后三类。</li>
+<li>多步任务的输入成本是等差数列求和，历史重发通常占大头；20 步任务里，第 20 步的输入约是第 1 步的 8 倍。</li>
+<li>优化的正确顺序是“先消除重复（缓存、去重），再减少总量（压缩、剪枝），最后才考虑换更便宜的模型”。</li>
+<li>延迟要分前台与后台；Harness 最能控制的是工具往返与失败重试，最难控制的是审批等待。</li>
+<li>自动化边界由 <code>错误概率 × 错误损失 &lt; 人工成本节省</code> 决定；降低错误损失往往比降低错误率更便宜。</li>
+<li>能力、成本、可控性三者不可同时最大化；先确定硬约束，再在另外两个角之间取舍。</li>
+<li>公开基准证明“Harness 值得投入”，但不能替代内部评估集；ROI 模型的关键变量通常是自动化率，而不是 token 单价。</li>
+<li>采购与自建的分界：通用底座买、框架选型留退路、业务经验自己主导。</li>
+</ol>
+<p><strong>决策规则</strong></p>
+<ul>
+<li>如果场景高频、任务标准化、结果可自动验证，那么优先做自动化，并把预算放在评估集与护栏上。</li>
+<li>如果动作不可撤销或涉及金额，那么先定审批与额度，再谈自动化率；不要用“模型变强了”当放宽审批的理由。</li>
+<li>如果单任务成本里历史重发超过一半，那么先做缓存与上下文治理，再考虑换模型。</li>
+<li>如果回收期超过 12 个月，那么先缩小场景范围或降低一次性投入，而不是砍掉护栏。</li>
+<li>如果无法回答“单任务总成本是多少”，那么先补日志与计量，任何优化都还不到时候。</li>
+<li>如果账单里输入占比高但缓存命中率低，那么先修前缀布局与历史复用；如果输出占比高，那么先单列推理 token，再决定是否关思考模式。</li>
+</ul>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title"><strong>春芽课堂（虚构）｜算每成功任务成本。</strong> 假设每月收到 100 个课程更新任务，人工每单用 30 分钟，时薪 120 元。采用智能体后，每单仍需 10 分钟人工和 12 元运行费，另有固定运维费 800 元/月。复算两种方案的月成本；若智能体仅有 80 单通过验收，尚未处理失败单，它的每成功任务成本是多少？为什么不能将少支出的现金直接认作同等交付质量下的节省？在<a href="26-portfolio-decision.html" class="link-internal">第 28 章组合与试点</a>中据此提出停止条件。</span></div><div class="callout-body">
+</div></div>
+<ol>
+<li>★ 用本章公式重算：若 <code>F = 6K</code>、<code>g = 2K</code>、<code>o = 0.8K</code>、<code>n = 15</code>，裸循环的输入 token 与总成本是多少？历史重发占比多少？</li>
+<li>★★ 某动作自动执行每单省 8 元，错误损失 400 元。请分别计算错误率 1%、2%、5% 时的期望收益，并说明你会把审批阈值设在哪一档、依据是什么。</li>
+<li>★★★ 假设你的客服 Agent 自动化率是 60%，但人工抽检发现自动工单里有 8% 需要返工，返工每单成本 4 元。请把这个返工成本加入 ROI 模型，重算基准情景的月净收益与回收期。</li>
+<li>★★ 动手：用第 3 章的 mini-harness 事件日志，统计一次 20 步任务的输入 token 估算值（可用字符数近似），验证“历史重发占大头”是否成立，并给出三条优化建议。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><code>harness-textbook/code/mini-harness/</code>（<a href="ch03-minimal-harness.html" class="link-internal">第 3 章</a>）：本章的日志与计量讨论以这套可运行代码为基础。</li>
+<li><code>docs/subsystems/token-meter.zh.md</code> 与 <code>packages/llm/token-meter/src/types.ts</code>：DSH 如何计量请求压力与表层 token，是做单任务成本归因的参考实现。</li>
+<li><code>docs/subsystems/compaction.zh.md</code>：压缩的触发条件与事件记录，对照本章“压缩并非总划算”的结论。</li>
+<li><code>research/hello-agents-repo/docs/chapter12/第十二章 智能体性能评估.md</code>：评估方法论的另一种讲法，可与本章“基准的边界”对照。</li>
+<li><code>research/web/wechat-article.txt</code>（资料 1）：第 8、9、11 节关于验证、运营与“买还是建”的判断，本章多处引用其观点。</li>
+<li><a href="ch15-enterprise-five-layers.html" class="link-internal">第 15 章</a>、<a href="ch16-open-source-map.html" class="link-internal">第 16 章</a>：企业五层能力模型与开源选型，是从“单场景算账”走向“平台预算”的下一站。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch03-minimal-harness.html"><span class="pager-label">上一章</span><span class="pager-title">从零实现最小 Harness</span></a>
+<a class="pager-slot pager-next" href="ch05-dsh-overview.html"><span class="pager-label">下一章</span><span class="pager-title">DSH 总览：一切皆插件</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子一笔说不清的账单">引子：一笔说不清的账单</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#把账算对四类成本">把账算对：四类成本</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#token-成本模型一个可复算的算例">Token 成本模型：一个可复算的算例</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#公式与假设">公式与假设</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#三种方案三档账单">三种方案，三档账单</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延迟分解用户等的是哪几段">延迟分解：用户等的是哪几段</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#失败成本错误-慢-贵">失败成本：错误 &gt; 慢 &gt; 贵</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#权衡三角能力成本可控性">权衡三角：能力、成本、可控性</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#评估证据基准能证明什么不能证明什么">评估证据：基准能证明什么，不能证明什么</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#一个可复算的-roi-算例客服工单-agent">一个可复算的 ROI 算例：客服工单 Agent</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#采购还是自建成本结构对比">采购还是自建：成本结构对比</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#缓存推理与路由账单里的三个隐形大头">缓存、推理与路由：账单里的三个隐形大头</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#缓存把同一段前缀被收几次钱单列一行">缓存：把“同一段前缀被收几次钱”单列一行</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#推理-token记在输出侧但成本曲线比输出更陡">推理 token：记在输出侧，但成本曲线比输出更陡</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#路由把混合单价记成加权平均而不是主力模型单价">路由：把“混合单价”记成加权平均，而不是主力模型单价</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#管理者视角四个要拍板的问题">管理者视角：四个要拍板的问题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#失败模式成本优化的五个反模式">失败模式：成本优化的五个反模式</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

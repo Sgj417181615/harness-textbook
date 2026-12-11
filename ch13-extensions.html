@@ -1,0 +1,866 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 13 章 扩展生态 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 13 章 扩展生态 把 DSH 接进公司三个月后，平台组收到四张需求单：工单 Agent 要能查内部工单系统；运营希望敲一个 /weekly 直接生成周报；法务要求每一轮请求都带上最新的合规声明；设计团队想在会话头部加一个“分享”按钮。在多数系统里，这是四份不同位置的补丁；在 DSH 里，它们是四个不同的扩展点。选错的代价不会当场暴露，而是半年后暴露：把“发邮件”写进技能（Skill），它绕过了审批；把工单查询做成独立前端，权限和重试被实现了两遍；把合规声明塞进用户消息，前缀缓存每一轮都失效。本章要回答的是： 不 fork 主干，怎样给 DSH 加一个新能力，以及一个需求到底该落在哪个扩展点上。 本章学习目标 能对着“你想加什么”全景表，为十类需求选出正确的扩展点，并说清该机制 不适合 什么。 能画出插件从打包、安装、激活到卸载的生命周期，并解释“注册即副作用”为什么让卸载天然可逆。 能区分静态组合包与程序侧动态 runner、工具与 Skill 与 MCP、Host 半与 Client 半，并说清模型侧安装能力的现行路径（ plugin_manager ）与审批边界。 能写出一个同时注册工具、命令与设置入口的插件骨架，并用 dsh plugin 把它装进一个独立 profile。 引子：一个真实的问题 某零售公司的平台组做过一版“周报 Agent”，三个需求都用最顺手的做法实现：让模型自己在 Skill 里跑 curl 调内部工单 API；把“生成周报”写成一长段系统提示词；把邮件发送交给模型调用 bash。上线第一个月就出了三件事：一次误发邮件没有经过任何人确认，因为 bash 不是工具、没有审批闸门；一次工单接口超时把整个轮次挂住，因为外部调用不在执行流水线里、没有超时与取消；一次压缩之后合规声明被摘要掉，因为它是提示词里的一段普通文本，被压缩器当成可牺牲的上下文">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+<link rel="stylesheet" href="assets/css/mechanism.css">
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第二篇　机制：解剖 DeepSeek Harness</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item is-current"><a href="ch13-extensions.html" aria-current="page"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 13 章</span>
+<span class="doc-part">第二篇　机制：解剖 DeepSeek Harness</span>
+<span class="doc-reading">约 42 分钟 · 17,732 字</span></div>
+<div class="doc-body">
+<h1 id="第-13-章-扩展生态">第 13 章　扩展生态<a class="anchor" href="#第-13-章-扩展生态" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>把 DSH 接进公司三个月后，平台组收到四张需求单：工单 Agent 要能查内部工单系统；运营希望敲一个 <code>/weekly</code> 直接生成周报；法务要求每一轮请求都带上最新的合规声明；设计团队想在会话头部加一个“分享”按钮。在多数系统里，这是四份不同位置的补丁；在 DSH 里，它们是四个不同的扩展点。选错的代价不会当场暴露，而是半年后暴露：把“发邮件”写进技能（Skill），它绕过了审批；把工单查询做成独立前端，权限和重试被实现了两遍；把合规声明塞进用户消息，前缀缓存每一轮都失效。本章要回答的是：<strong>不 fork 主干，怎样给 DSH 加一个新能力，以及一个需求到底该落在哪个扩展点上。</strong></p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能对着“你想加什么”全景表，为十类需求选出正确的扩展点，并说清该机制<strong>不适合</strong>什么。</li>
+<li>能画出插件从打包、安装、激活到卸载的生命周期，并解释“注册即副作用”为什么让卸载天然可逆。</li>
+<li>能区分静态组合包与程序侧动态 runner、工具与 Skill 与 MCP、Host 半与 Client 半，并说清模型侧安装能力的现行路径（<code>plugin_manager</code>）与审批边界。</li>
+<li>能写出一个同时注册工具、命令与设置入口的插件骨架，并用 <code>dsh plugin</code> 把它装进一个独立 profile。</li>
+</ul>
+<h2 id="引子一个真实的问题">引子：一个真实的问题<a class="anchor" href="#引子一个真实的问题" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>某零售公司的平台组做过一版“周报 Agent”，三个需求都用最顺手的做法实现：让模型自己在 Skill 里跑 <code>curl</code> 调内部工单 API；把“生成周报”写成一长段系统提示词；把邮件发送交给模型调用 bash。上线第一个月就出了三件事：一次误发邮件没有经过任何人确认，因为 bash 不是工具、没有审批闸门；一次工单接口超时把整个轮次挂住，因为外部调用不在执行流水线里、没有超时与取消；一次压缩之后合规声明被摘要掉，因为它是提示词里的一段普通文本，被压缩器当成可牺牲的上下文。</p>
+<p>复盘时他们以为是模型不稳定，实际上三件事对应三个选错的扩展点：<strong>动作</strong>没有进工具系统，就没有守卫、审批、超时、日志；<strong>常驻约束</strong>没有进 prompt section，就没有稳定的位置与缓存前缀；<strong>外部服务器</strong>没有作为受管连接挂进来，就没有重连、取消与统一的结果投影。这一章把这三类判断拆成一张表、三条边界和一个可以照着抄的插件骨架。</p>
+<h2 id="131-全景一张表覆盖十类需求">13.1 全景：一张表覆盖十类需求<a class="anchor" href="#131-全景一张表覆盖十类需求" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>DSH 的扩展点不是一份“插件 API 列表”，而是“需求的形状决定机制”。下表按“你想加什么”组织（全景见图 13-1），每一行都给出真实入口与它的反面——<strong>不适合</strong>一列比适合一列更有用，因为多数扩展点事故来自“这个机制也能勉强做到”。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>你想加的</th>
+<th>机制</th>
+<th>入口（真实 API 或格式）</th>
+<th>适合</th>
+<th>不适合</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>让模型能动手做一件事</td>
+<td>工具</td>
+<td><code>ctx.tools.register(defineTool({ … }))</code></td>
+<td>有明确输入输出、需要校验/审批/超时/审计的动作</td>
+<td>只影响模型判断的说明；一整套多步流程</td>
+</tr>
+<tr>
+<td>给用户一个确定性的入口</td>
+<td>命令</td>
+<td><code>ctx.commands.register({ name, description, handler })</code></td>
+<td>清空、切换、导出、触发固定流程；不花模型轮次</td>
+<td>需要模型理解自然语言或多步推理的请求</td>
+</tr>
+<tr>
+<td>给别的插件提供一种能力</td>
+<td>服务</td>
+<td><code>class X extends Service</code>，<code>super(ctx, &#39;x&#39;)</code></td>
+<td>要被多个消费方复用、允许替换实现的能力</td>
+<td>只有自己用的内部函数；一次性需求</td>
+</tr>
+<tr>
+<td>在既有流程前后插逻辑或拦截</td>
+<td>事件（钩子）</td>
+<td><code>ctx.on(&#39;agent/pre-step&#39; | &#39;tools/pre-execute&#39; | &#39;session/event&#39;, …)</code></td>
+<td>审计、策略、指标、改写、短路</td>
+<td>需要持久化的事实（应写会话事件）；需要单调拒绝的硬约束（应用 guard）</td>
+</tr>
+<tr>
+<td>给每一轮请求补一段常驻说明</td>
+<td>Prompt section</td>
+<td><code>ctx.systemPrompt.section({ … })</code></td>
+<td>角色、硬规范、环境事实等每步都在的短文本</td>
+<td>大段资料（用 Skill 或检索）；一次性指令（用户消息）</td>
+</tr>
+<tr>
+<td>沉淀“这类活该怎么做”</td>
+<td>Skill</td>
+<td>磁盘上的 <code>&lt;name&gt;/SKILL.md</code>，放进被扫描的根目录</td>
+<td>流程、检查清单、领域知识、可复用的工作法</td>
+<td>必须被强制执行的动作；需要参数化调用的接口</td>
+</tr>
+<tr>
+<td>接一个现成的外部工具服务器</td>
+<td>MCP（模型上下文协议）</td>
+<td>一条 <code>@deepseek-ai/dsh-mcp-client</code> 服务器配置</td>
+<td>现成 MCP 生态、跨语言/跨团队服务、资源读取</td>
+<td>一两行本地逻辑；来源不可信的高权限服务器</td>
+</tr>
+<tr>
+<td>在既有界面里占一个位置</td>
+<td>UI slot</td>
+<td><code>ctx.slots.inject(key, () =&gt; ctx.slots.register({ name, id }, Component))</code></td>
+<td>加一个按钮、一行设置、一个视图、一张工具卡片</td>
+<td>另起一套前端；长时间运行的后台逻辑</td>
+</tr>
+<tr>
+<td>让配置项出现在设置页</td>
+<td>设置卡片</td>
+<td>Config 里的 <code>Volatile</code> 字段（自动表单）；或注册 <code>settings.section</code></td>
+<td>少量部署可调字段；需要一整页自定义界面时</td>
+<td>密钥（用凭据引用与 <code>role(&#39;secret&#39;)</code>）；写死的常量</td>
+</tr>
+<tr>
+<td>加浏览器侧的运行时逻辑</td>
+<td>Client 模块</td>
+<td><code>package.json</code> 的 <code>dsh.client</code> + <code>exports[&quot;./client&quot;]</code></td>
+<td>新的 client 服务、连接器、资源协议</td>
+<td>只是渲染一个元素（用 slot 就够）</td>
+</tr>
+</tbody></table></div>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 430" role="img" aria-label="扩展点全景：左侧六类需求映射到右侧六种机制，包括工具、命令、prompt section、Skill、MCP 与 UI slot">
+      <defs>
+        <marker id="ar13" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <text x="16" y="24" font-size="12" fill="var(--muted)">你想加什么</text>
+      <text x="440" y="24" font-size="12" fill="var(--muted)">用哪个机制</text>
+      <g class="node"><rect x="16" y="40" width="300" height="44" rx="8"/><text x="30" y="67" font-size="12">让模型能动手做一件事</text></g>
+      <g class="node"><rect x="440" y="40" width="300" height="44" rx="8"/><text x="454" y="67" font-size="12">工具：ctx.tools.register</text></g>
+      <path d="M 320 62 L 434 62" fill="none" stroke="var(--muted)" marker-end="url(#ar13)"/>
+      <g class="node"><rect x="16" y="100" width="300" height="44" rx="8"/><text x="30" y="127" font-size="12">给用户一个确定性的入口</text></g>
+      <g class="node"><rect x="440" y="100" width="300" height="44" rx="8"/><text x="454" y="127" font-size="12">命令：ctx.commands.register</text></g>
+      <path d="M 320 122 L 434 122" fill="none" stroke="var(--muted)" marker-end="url(#ar13)"/>
+      <g class="node"><rect x="16" y="160" width="300" height="44" rx="8"/><text x="30" y="187" font-size="12">给每一轮补一句常驻说明</text></g>
+      <g class="node"><rect x="440" y="160" width="300" height="44" rx="8"/><text x="454" y="187" font-size="12">Prompt section：ctx.systemPrompt.section</text></g>
+      <path d="M 320 182 L 434 182" fill="none" stroke="var(--muted)" marker-end="url(#ar13)"/>
+      <g class="node"><rect x="16" y="220" width="300" height="44" rx="8"/><text x="30" y="247" font-size="12">沉淀“这类活该怎么做”</text></g>
+      <g class="node"><rect x="440" y="220" width="300" height="44" rx="8"/><text x="454" y="247" font-size="12">Skill：&lt;name&gt;/SKILL.md 目录</text></g>
+      <path d="M 320 242 L 434 242" fill="none" stroke="var(--muted)" marker-end="url(#ar13)"/>
+      <g class="node"><rect x="16" y="280" width="300" height="44" rx="8"/><text x="30" y="307" font-size="12">接一个外部工具服务器</text></g>
+      <g class="node"><rect x="440" y="280" width="300" height="44" rx="8"/><text x="454" y="307" font-size="12">MCP：一条 mcp-client 服务器配置</text></g>
+      <path d="M 320 302 L 434 302" fill="none" stroke="var(--muted)" marker-end="url(#ar13)"/>
+      <g class="node"><rect x="16" y="340" width="300" height="44" rx="8"/><text x="30" y="367" font-size="12">在既有界面里占一个位置</text></g>
+      <g class="node"><rect x="440" y="340" width="300" height="44" rx="8"/><text x="454" y="367" font-size="12">UI slot：ctx.slots.register</text></g>
+      <path d="M 320 362 L 434 362" fill="none" stroke="var(--muted)" marker-end="url(#ar13)"/>
+    </svg>
+  </div>
+  <figcaption>图 13-1　需求的形状决定机制：十类需求中最常见的六类各自只有一个“第一落点”，其余机制只是能勉强做到（来源：docs/cookbook/extension-cookbook.zh.md 的功能→机制映射表）</figcaption>
+</figure>
+<p>读这张表有三条规则，能覆盖大部分判断。</p>
+<p><strong>第一，先问“它要不要被执行”。</strong> 会被执行、因而需要授权、审计、超时、取消的，一律走工具或命令；只是影响模型判断的，走 prompt section 或 Skill。这条规则区分了“能力”与“知识”：工具是能力，Skill 是知识。</p>
+<p><strong>第二，再问“它要每步都在，还是用时才取”。</strong> 每步都在的短文本（角色、硬约束、环境事实）放 prompt section；长资料、特定任务才用的工作法放 Skill。把长资料塞进 prompt section 的代价是每一步都付 token，而且稀释了真正重要的那几行。</p>
+<p><strong>第三，最后问“它长在界面里，还是一个独立运行的东西”。</strong> 在既有界面占一个位置用 slot；需要自己的运行时逻辑、连接或资源协议，才写 Client 模块。反过来，为了一个按钮写一个独立前端，是最常见的过度工程。</p>
+<p>表里还有两个容易被看漏的格子。<strong>命令</strong>的价值是“不花模型轮次”：它由 UI 适配器直接分发给 handler，不产生模型消息，所以适合那些“确定性到不值得让模型想一遍”的操作。<strong>服务</strong>则是唯一能让你替换实现而不改消费方的机制——它是一个能力 seam（Service Definition / Provider / Consumer 三角色），<a href="ch05-dsh-overview.html" class="link-internal">第 5 章</a>已经拆过，这里只需记住：只有当“能力要被别人用”时才值得做服务，否则一个模块级函数就够了。</p>
+<p><strong>结论：</strong> 选机制时不要从“我会写哪种插件”出发，而要从“它要不要被执行、要不要被记录、要不要被替换”三个问题出发；三问落定，答案通常只剩一个。</p>
+<h2 id="132-三条最容易混淆的边界">13.2 三条最容易混淆的边界<a class="anchor" href="#132-三条最容易混淆的边界" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>全景表覆盖了八成的选择，剩下两成集中在三对概念上。它们之所以容易混，是因为在别的系统里往往被合并成同一个东西。</p>
+<h3 id="工具skill-与-mcp三种让模型多做一件事">工具、Skill 与 MCP：三种“让模型多做一件事”<a class="anchor" href="#工具skill-与-mcp三种让模型多做一件事" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>三者的差别不在“能力大小”，而在<strong>控制权落在哪一层</strong>：</p>
+<ul>
+<li><strong>工具</strong>是可执行动作，走完整的执行流水线：参数校验 → pre-execute 策略 → 审批 → 执行（超时、重试、取消）→ 结果投影 → 日志。它回答“能不能做、允许做吗、做了什么”。</li>
+<li><strong>Skill</strong> 是一段可加载的说明，<strong>不执行任何东西</strong>。模型读到它之后，仍然用已有工具去干活。它回答“这件事应该怎么做才对”。</li>
+<li><strong>MCP</strong> 是把外部服务器提供的工具<strong>发现并注册成普通工具</strong>。所以 MCP 工具不是第四种机制，它落地后就是第一行的“工具”，同样经过校验、守卫、审批、超时与日志。</li>
+</ul>
+<p>判断只需要一句话：<strong>是否需要“在执行前拦住它”？</strong> 需要，就做工具（本地写或经 MCP 接）；不需要、只是教模型一套做法，就写 Skill。写进 Skill 正文的命令只是文本，不会自行执行；模型若通过已有工具运行它，仍受该工具的权限与审计约束。真正的反模式是只在手册里写「不得发布」，却没有在执行入口强制检查。</p>
+<p><strong>先预测：</strong> 统一审稿顺序、查询外部课表、阻止未签字发布，哪种需求改变的是说明，哪种改变的是可执行能力？</p>
+<div id="mechanism-ch13" data-mechanism="ch13">教学推演：审稿步骤写成按需加载的 Skill；要查已有课表服务，用 MCP 桥接其受限工具；要强制拦住未签版本，在合适的执行边界挂载守卫插件。分类按需求而非技术互斥：MCP 客户端也可由插件提供。验证分别看步骤是否被遵守、结果能否对上外部数据、未签样本有没有真正停止。</div>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 320" role="img" aria-label="Skill 与 MCP 的上下文成本对比：Skill 常驻一行目录、正文按需加载；MCP 每个工具的完整 schema 常驻在每次请求里">
+      <defs>
+        <marker id="ar13b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <text x="16" y="24" font-size="12" fill="var(--accent)">Skill：目录常驻，正文按需</text>
+      <g class="node"><rect x="16" y="40" width="330" height="34" rx="6"/><text x="30" y="62" font-size="11">name + description（一行，几十 token）</text></g>
+      <path d="M 181 74 L 181 116" fill="none" stroke="var(--muted)" marker-end="url(#ar13b)"/>
+      <g class="node"><rect x="16" y="120" width="330" height="70" rx="6" stroke-dasharray="5 4"/><text x="30" y="146" font-size="11">SKILL.md 正文：步骤、检查清单、反例</text><text x="30" y="168" font-size="11" fill="var(--muted)">只有调用 skill 工具时才进入上下文</text></g>
+      <text x="16" y="222" font-size="12" fill="var(--accent-2)">常驻成本：O(技能数 × 一行)</text>
+      <line x1="380" y1="30" x2="380" y2="280" stroke="var(--line)" stroke-dasharray="4 6"/>
+      <text x="404" y="24" font-size="12" fill="var(--accent)">MCP：工具 schema 常驻</text>
+      <g class="node"><rect x="404" y="40" width="330" height="22" rx="5"/><text x="418" y="55" font-size="11">mcp__tickets__get_ticket（schema）</text></g>
+      <g class="node"><rect x="404" y="68" width="330" height="22" rx="5"/><text x="418" y="83" font-size="11">mcp__tickets__list_queues（schema）</text></g>
+      <g class="node"><rect x="404" y="96" width="330" height="22" rx="5"/><text x="418" y="111" font-size="11">mcp__tickets__escalate（schema）</text></g>
+      <g class="node"><rect x="404" y="124" width="330" height="22" rx="5"/><text x="418" y="139" font-size="11">… 其余工具全部注册为本地工具</text></g>
+      <text x="404" y="176" font-size="11" fill="var(--muted)">每次请求都要重发全部 schema；</text>
+      <text x="404" y="194" font-size="11" fill="var(--muted)">工具越多，固定开销越大。</text>
+      <text x="404" y="222" font-size="12" fill="var(--accent-2)">常驻成本：O(工具数 × schema)</text>
+    </svg>
+  </div>
+  <figcaption>图 13-2　同样是“让模型多做一件事”，Skill 的常驻成本是一行目录，MCP 的常驻成本是每个工具的完整 schema，选型时要按工具数量算这笔固定开销（来源：docs/subsystems/skills.zh.md 的目录约定与 docs/subsystems/mcp.zh.md 的工具映射）</figcaption>
+</figure>
+<p>一个具体的算账方式：假设一个 MCP 服务器暴露 30 个工具，每个 schema 平均 80 token，那么每轮请求固定多付约 2400 token；如果同样的知识写成 3 个 Skill，常驻成本大约是三行描述。这不是说 MCP 更差——MCP 换来的是“零改动接入外部系统”与“跨语言复用”，但它确实要求你在接入前先做一轮<strong>工具裁剪</strong>：只把当前场景真正会用的工具挂进来。</p>
+<h3 id="静态组合包与动态-runner一个用来发行一个用来临场">静态组合包与动态 runner：一个用来发行，一个用来临场<a class="anchor" href="#静态组合包与动态-runner一个用来发行一个用来临场" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>DSH 里“插件”这个词覆盖两种很不同的东西，混淆它们会直接导致运维事故。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>静态组合包（bundle）</th>
+<th>程序侧动态 runner（<code>ctx.dynamicCordisRunner</code>）</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>产物</td>
+<td>npm 包 + 一个 patch 层</td>
+<td>程序或浏览器面板提交的 JS 源码（按会话隔离的定义）</td>
+</tr>
+<tr>
+<td>生命周期</td>
+<td>装进 profile，跨会话、跨重启</td>
+<td>只在当前进程内存活，重启即清空</td>
+</tr>
+<tr>
+<td>审批</td>
+<td>安装时由人决定；运行时受权限与沙箱约束</td>
+<td>带 Client 半的包需要用户在界面批准</td>
+</tr>
+<tr>
+<td>版本</td>
+<td>语义化版本、<code>engines.dsh</code> 兼容范围</td>
+<td>每个 Package 不可变，<code>run</code> / <code>update</code> 切换与回滚</td>
+</tr>
+<tr>
+<td>适合</td>
+<td>团队共享、要审计、要长期演进的能力</td>
+<td>程序化集成、浏览器控件、一次性调试</td>
+</tr>
+</tbody></table></div>
+<p>判断方法也很简单：<strong>要留给别人用、要跨重启、要进代码评审的，做静态包；只是给程序或浏览器面板临时挂一个定义、用完就扔的，才用动态 runner。</strong> 模型侧没有“临场写插件”的捷径了——<code>cordis-host-runner</code> 的 README 写得很直白：“Agent 通过 <code>tool-cordis</code> 发现 API，通过 Plugin Manager 安装持久化 bundle；没有模型工具创建动态定义。”也就是说，模型给自己装能力的现行路径是 <code>plugin_manager</code> 安装持久化组合包（见 13.4 节），而不是 <code>cordis_define</code> 一类的工具。</p>
+<h3 id="host-半与-client-半能力在哪边状态就在哪边">Host 半与 Client 半：能力在哪边，状态就在哪边<a class="anchor" href="#host-半与-client-半能力在哪边状态就在哪边" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>Web GUI 的能力被一条边界切成两半，边界的位置决定了你的代码放哪里：</p>
+<ul>
+<li><strong>Host 半</strong>跑在宿主 Node 进程里，拥有权威状态、持久化、文件系统、网络、子进程与审批。工具、命令、服务、Skill、MCP 连接、会话事件都在这一侧。</li>
+<li><strong>Client 半</strong>跑在浏览器里，负责渲染与交互，拥有页面级状态与视图缓存。它读不到宿主文件系统，也不应该持有密钥。</li>
+</ul>
+<p>这条边界不是部署细节，而是<strong>能力归属规则</strong>：凡是“谁说了算”的状态必须留在 Host（或由 Host 生成的 client model），凡是“看起来怎样”的状态才留在 Client。违反它的典型症状是“刷新页面后数据不一致”或“同一个对象在两个地方各有一份真相”（图 13-3）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer">
+        <span class="arch-label">浏览器 Client</span>
+        <div class="arch-items"><span>Slots / React 组件</span><span>Client model</span><span>资源订阅</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">Remote 传输</span>
+        <div class="arch-items"><span>Typert 生成的 ctx.remote</span><span>stream / unary</span><span>取消与 generation</span></div>
+      </div>
+      <div class="arch-layer arch-hl">
+        <span class="arch-label">Host 半</span>
+        <div class="arch-items"><span>工具与命令</span><span>审批与沙箱</span><span>会话事件</span><span>MCP 连接</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">持久化</span>
+        <div class="arch-items"><span>SessionEvent 日志</span><span>投影</span><span>设置与凭据</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">外部世界</span>
+        <div class="arch-items"><span>文件与进程</span><span>HTTP / MCP 服务器</span><span>模型提供方</span></div>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 13-3　Web 客户端把能力切成 Host 半与 Client 半：权威状态与副作用在 Host，渲染与交互在 Client，中间是一条生成出来的 Remote 通道（来源：docs/subsystems/web-client.zh.md 的分层与所有权表）</figcaption>
+</figure>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span></div><div class="callout-body">
+<ul>
+<li>如果这件事会产生副作用（写文件、发请求、改配置），那么它必须在 Host 半。</li>
+<li>如果这个界面只是一个“视图”，那么它只依赖 Client 半的 model 与 slot，不要为了它新增 Host 接口。</li>
+<li>如果同一个状态两边都要用，那么以 Host 为唯一真相，Client 只保存可重建的投影。</li>
+</ul>
+</div></div>
+<h2 id="133-插件包从一行配置到一个可安装的产物">13.3 插件包：从一行配置到一个可安装的产物<a class="anchor" href="#133-插件包从一行配置到一个可安装的产物" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>静态插件的最小形态是“一个 npm 包 + 一个 patch 层”。包在自己的 <code>package.json</code> 里用 <code>dsh.bundle.patch</code> 指向 patch 文件；patch 里的行<strong>按包名</strong>引用这个包，而不是按源码路径——这样 Node 的模块解析才能找到已安装的代码：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="hello-plugin/package.json（最小组合包）">hello-plugin/package.json（最小组合包）</span><span class="code-lang">json</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-json"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;dsh-hello-plugin&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;version&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;0.1.0&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;type&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;module&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;main&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;index.js&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;files&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;index.js&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;cordis.patch.yml&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;engines&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;dsh&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;&gt;=0.2.0 &lt;0.3.0&quot;</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;dsh&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;bundle&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;patch&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;./cordis.patch.yml&quot;</span> <span class="hljs-punctuation">}</span> <span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code-block"><div class="code-title"><span class="code-file" title="hello-plugin/cordis.patch.yml">hello-plugin/cordis.patch.yml</span><span class="code-lang">yaml</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-yaml"><span class="hljs-bullet">-</span> <span class="hljs-attr">insert:</span>
+    <span class="hljs-bullet">-</span> <span class="hljs-attr">id:</span> <span class="hljs-string">hello</span>
+      <span class="hljs-attr">name:</span> <span class="hljs-string">dsh-hello-plugin</span></code></pre></div>
+<p>开发阶段不必打包，直接给本地 patch 加一行就行：插件路径写<strong>绝对路径</strong>，因为 patch 文件只贡献配置，不改变 loader 解析模块路径时的基准目录。开发循环是 <code>pnpm dsh web --patch ./scratch-plugin/cordis.yml</code>，终端会打印插件的加载日志；改代码后由 HMR 卸载旧实例、加载新实例，注册随 effect 一起撤销。浏览器半的改动需要重新构建 client bundle，仓库里由 <code>dev:web</code> 监视重建。</p>
+<p>打包之后用 <code>dsh plugin</code> 安装。它把参数转发给 profile 目录里的 pnpm，因此所有 pnpm 子命令都可用；如果包声明了 <code>dsh.bundle</code>，安装器还会把它追加进 profile 的 <code>dsh.profile.bundles</code> 列表：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">bash</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-bash">dsh plugin --profile demo add ./hello-plugin      <span class="hljs-comment"># 安装（首次会自动创建以 base 为基础的 profile）</span>
+dsh --profile demo --dump-config                  <span class="hljs-comment"># 检查多出来的 &quot;# == dsh-hello-plugin&quot; 层</span>
+dsh --profile demo                                <span class="hljs-comment"># 启动</span>
+dsh plugin --profile demo remove dsh-hello-plugin <span class="hljs-comment"># 同时移除依赖与该层</span></code></pre></div>
+<p>版本兼容由两条机制兜住。作者声明 <code>engines.dsh</code> 的 SemVer 范围，安装和 profile 启动都会拒绝当前 DSH 不满足范围的包；没有 <code>engines.dsh</code> 时改为检查其 <code>@deepseek-ai/dsh*</code> peer 依赖范围。确实需要强行安装不兼容版本时，走显式豁免并留下审计痕迹：<code>dsh plugin --profile web allow-version &lt;包@版本&gt; --dsh-version &lt;运行时版本&gt; --accept-risk</code>，豁免记在 profile 的 <code>compatibility.json</code> 里，DSH 升级不会继承授权。</p>
+<p>从 Git 仓库安装还有两个额外的坎：pnpm 拉的是<strong>源码不是构建产物</strong>，作者必须提供自包含的 <code>prepare</code> 脚本，用户必须为这个脚本授权（pnpm 10 起默认拒绝运行 git 依赖的构建脚本）。因此发行优先级是：npm 包 &gt; tarball &gt; git。git 安装只用于内部仓库，并锁定到具体 commit。</p>
+<p>模型侧做同一件事不需要新机制：<code>plugin_manager</code> 的 <code>install_bundle</code> 就是把这条安装器路径封装成了工具（见 13.4 节），差别只在调用方与审批入口。</p>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title">插件发行方式是一笔被低估的运维成本。npm 包最省心，但需要维护私有 registry 与发布流程；tarball 适合少量内部分发，代价是升级靠人肉；git 安装几乎零成本，但每次安装都要授权构建脚本，等于允许第三方代码在你的机器上执行。规范化做法是走<strong>内部插件索引</strong>：一份 JSON 列出可安装的组合包、版本与兼容范围，员工从“发现”页安装，索引由平台组审核。索引本身是静态文件，可以放在任意 HTTPS 静态主机上，但它是第三方内容——DSH 只校验格式，不校验声明，所以索引的可信度等于托管它的人。</span></div><div class="callout-body">
+</div></div>
+<h2 id="134-动态能力的两条路程序侧-runner-与模型侧-plugin_manager">13.4 动态能力的两条路：程序侧 runner 与模型侧 plugin_manager<a class="anchor" href="#134-动态能力的两条路程序侧-runner-与模型侧-plugin_manager" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>“动态”在 DSH 里有两个完全不同的含义，混为一谈会得出错误结论。第一条是<strong>程序侧动态 runner</strong>：<code>ctx.dynamicCordisRunner</code> 提供 <code>define</code> / <code>run</code> / <code>stop</code> / <code>undefine</code>，浏览器面板还能直接操作已有定义——它是给程序调用方和界面控件用的 API，<strong>仍然存在</strong>。第二条是<strong>模型侧动态工具</strong>：早期 Creator 模式让模型用 <code>cordis_define</code> / <code>cordis_run</code> / <code>cordis_stop</code> / <code>cordis_undefine</code> / <code>cordis_inspect_self</code> 自己生成并运行插件——这套工具<strong>已退役</strong>。</p>
+<p>现行模型要“在会话里给自己装一个能力”，走的是 <code>plugin_manager</code>：把包与 Loader YAML patch 写进工作区文件，再用 <code>install_bundle</code> 安装成 profile 里的持久化组合包。两条路的差别不是实现细节，而是<strong>生命周期与风险归属</strong>：runner 的定义按会话隔离、只在进程内、重启即清空；<code>plugin_manager</code> 的产物进 profile，影响该 profile 下的所有会话，并且重启后仍在。</p>
+<h3 id="程序侧-runner定义与运行分离">程序侧 runner：定义与运行分离<a class="anchor" href="#程序侧-runner定义与运行分离" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>驱动者是程序（脚本、SDK 调用、浏览器面板），不是模型工具；生命周期仍然是“定义与运行分离”：</p>
+<ol>
+<li><strong>define（定义）</strong>：提交一个不可变的 Package——插件标识、名称、用途，加上 Host 半和/或 Client 半的源码。这一步只做参数校验与语法预检、记录源码，<strong>不请求审批、不执行 <code>apply</code>、不改变当前版本</strong>。</li>
+<li><strong>run（激活）</strong>：仅含 Host 半的包直接在本进程激活；带浏览器部分的包先等用户在页面批准或取消，批准后先加载 Host 再加载 Client。<code>mode: &quot;run&quot;</code> 启动当前版本，<code>mode: &quot;update&quot;</code> 替换版本；失败时旧版本与目标版本都保留。</li>
+<li><strong>stop（停止）</strong>：释放运行中的 effect，但保留定义，之后可以直接再 run。</li>
+<li><strong>undefine（移除）</strong>：移除定义；浏览器面板的对应操作是 <code>undefineFromPanel</code>。如果它还在运行，会先停止并取消未完成的审批。</li>
+</ol>
+<p>Plugin 是稳定身份，Package 是不可变版本，两者分离让“改一版再跑”“回滚到上一版”变成切换指针，而不是覆盖代码（两条生命周期的对照见图 13-4）。这套操作对应四个转发事件：<code>cordis/request-run</code>（带浏览器部分的激活需要页面并可能需要批准）、<code>cordis/request-run-resolved</code>（首个有效页面作答后，其他页面撤下待作答入口）、<code>cordis/dynamic-package</code>（某个精确的 Package 已在 Host 生效）与 <code>cordis/dynamic-retract</code>（某次激活被撤回）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 340" role="img" aria-label="插件生命周期：上排是静态组合包从开发到卸载，下排是程序调用方与浏览器面板发起的动态 runner，从定义、审批、激活到停止或移除；模型侧装能力走 plugin_manager 安装持久化组合包">
+      <defs>
+        <marker id="ar13c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <text x="16" y="22" font-size="12" fill="var(--muted)">静态组合包（可发行）</text>
+      <g class="node"><rect x="16" y="36" width="132" height="48" rx="8"/><text x="82" y="58" text-anchor="middle" font-size="12">本地 overlay</text><text x="82" y="74" text-anchor="middle" font-size="11" fill="var(--muted)">--patch + HMR</text></g>
+      <g class="node"><rect x="172" y="36" width="132" height="48" rx="8"/><text x="238" y="58" text-anchor="middle" font-size="12">打包</text><text x="238" y="74" text-anchor="middle" font-size="11" fill="var(--muted)">dsh.bundle + engines</text></g>
+      <g class="node"><rect x="328" y="36" width="132" height="48" rx="8"/><text x="394" y="58" text-anchor="middle" font-size="12">安装</text><text x="394" y="74" text-anchor="middle" font-size="11" fill="var(--muted)">dsh plugin add</text></g>
+      <g class="node"><rect x="484" y="36" width="132" height="48" rx="8"/><text x="550" y="58" text-anchor="middle" font-size="12">激活</text><text x="550" y="74" text-anchor="middle" font-size="11" fill="var(--muted)">Fiber → ACTIVE</text></g>
+      <g class="node"><rect x="640" y="36" width="104" height="48" rx="8"/><text x="692" y="58" text-anchor="middle" font-size="12">卸载</text><text x="692" y="74" text-anchor="middle" font-size="11" fill="var(--muted)">注册撤销</text></g>
+      <path d="M 148 60 L 168 60" fill="none" stroke="var(--muted)" marker-end="url(#ar13c)"/>
+      <path d="M 304 60 L 324 60" fill="none" stroke="var(--muted)" marker-end="url(#ar13c)"/>
+      <path d="M 460 60 L 480 60" fill="none" stroke="var(--muted)" marker-end="url(#ar13c)"/>
+      <path d="M 616 60 L 636 60" fill="none" stroke="var(--muted)" marker-end="url(#ar13c)"/>
+      <line x1="16" y1="120" x2="744" y2="120" stroke="var(--line)" stroke-dasharray="5 6"/>
+      <text x="16" y="152" font-size="12" fill="var(--muted)">程序/浏览器侧动态 runner（只在当前进程）</text>
+      <g class="node"><rect x="16" y="168" width="164" height="48" rx="8"/><text x="98" y="190" text-anchor="middle" font-size="12">define</text><text x="98" y="206" text-anchor="middle" font-size="11" fill="var(--muted)">不可变 Package</text></g>
+      <g class="node"><rect x="206" y="168" width="164" height="48" rx="8"/><text x="288" y="190" text-anchor="middle" font-size="12">审批</text><text x="288" y="206" text-anchor="middle" font-size="11" fill="var(--muted)">仅 Client 半需要</text></g>
+      <g class="node"><rect x="396" y="168" width="164" height="48" rx="8"/><text x="478" y="190" text-anchor="middle" font-size="12">run</text><text x="478" y="206" text-anchor="middle" font-size="11" fill="var(--muted)">异步激活</text></g>
+      <g class="node"><rect x="586" y="168" width="158" height="48" rx="8"/><text x="665" y="190" text-anchor="middle" font-size="12">stop / undefine</text><text x="665" y="206" text-anchor="middle" font-size="11" fill="var(--muted)">保留版本或永久移除</text></g>
+      <path d="M 180 192 L 202 192" fill="none" stroke="var(--muted)" marker-end="url(#ar13c)"/>
+      <path d="M 370 192 L 392 192" fill="none" stroke="var(--muted)" marker-end="url(#ar13c)"/>
+      <path d="M 560 192 L 582 192" fill="none" stroke="var(--muted)" marker-end="url(#ar13c)"/>
+      <text x="16" y="256" font-size="12" fill="var(--accent)">两条路殊途同归：生命周期结束 = fiber 挂掉 = 全部注册按其 disposer 撤销。</text>
+      <text x="16" y="284" font-size="11" fill="var(--muted)">静态包还多一层“profile 是否启用”；runner 还多一层“审批是否通过”。模型侧没有 define 类工具，装能力走 plugin_manager（回到上排）。</text>
+    </svg>
+  </div>
+  <figcaption>图 13-4　静态组合包与程序侧动态 runner 是两条生命周期，但收敛到同一条不变量：卸载即撤销，因为每个注册都挂在自己的 fiber 上；模型侧不再提供 define 类工具，安装能力回到上排的持久化路径（来源：packages/extensions/cordis-host-runner/README.zh.md、docs/subsystems/extensions.zh.md、.agents/notes/implemented/architecture/2026-09-16-creator-persistent-plugin-management.zh.md）</figcaption>
+</figure>
+<p>所以动态 runner 的适用面比它听起来窄。下面两段原文值得原样记住，它们出自 <code>cordis-host-runner</code> 的现行 README，而不是某个历史快照：</p>
+<blockquote>
+<p>定义按会话隔离且仅在进程内存在：其他会话无法读取，重启会清空。历史日志保留工具参数和回执，但不会恢复注册表。</p>
+<p>沙箱隔离全局变量，但不是安全边界：Node 全局变量不存在，或重定向到 Cordis 服务（<code>ctx.fs</code>、<code>ctx.web</code>、<code>ctx.bash</code> 与定时器 helper），host 半收到的是不含框架内部机制的 façade，但它声明的服务仍会触达存活运行时。对待动态包要像对待 bash 访问一样。</p>
+<p>来源：packages/extensions/cordis-host-runner/README.zh.md（“定义的去向”与“信任立场”两节）</p>
+</blockquote>
+<h3 id="模型侧没有-cordis_define-只有-plugin_manager">模型侧：没有 <code>cordis_define</code>，只有 <code>plugin_manager</code><a class="anchor" href="#模型侧没有-cordis_define-只有-plugin_manager" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>2026-09-16 的架构决策把模型侧从“生成代码”改成“安装持久化组合包”，理由很直接：生成代码工具在普通已安装组合包之外引入了<strong>第二套插件生命周期</strong>，而它提供的持久化方式又不如普通包干净。现行路径是：</p>
+<ul>
+<li><strong>写文件 + 安装</strong>：模型把包与 patch 写进工作区文件，再用 <code>plugin_manager</code> 的 <code>install_bundle</code> 安装；日常管理走 <code>list_bundles</code> / <code>set_bundle</code> / <code>remove_bundle</code>。这与 13.3 节的 <code>dsh plugin add</code> 是同一套安装器的不同入口（侧边栏、CLI、模型工具）。</li>
+<li><strong>每次操作都要授权</strong>：<code>plugin_manager</code> 要求 <code>danger-full-access</code> 或本次调用的批准；较低沙箱模式下 <code>ask</code> 请求审批、<code>never</code> 拒绝，审批渠道不可用时一律不执行。批准<strong>不改变</strong>会话的权限模式。</li>
+<li><strong>风险归属是 profile 级</strong>：变更跨会话持久化，已安装的 Host 代码在宿主进程内运行、不受工作区沙箱限制；依赖的构建脚本还需单独批准（<code>approvedBuilds</code>）。</li>
+<li><strong>只读发现仍然留给模型</strong>：<code>cordis_inspect</code> 让模型省略 <code>query</code> 列出 provider、带上 <code>query</code> 读取已声明的方法；它是“看 API”，不是“改代码”。</li>
+</ul>
+<p>历史会话不会因此损坏。旧 Creator 会话以 <code>retired-tools</code> 覆盖声明格式版本，回放时照常比较工具调用与结果、渲染历史卡片，但不注册已移除的工具；<code>snapshots/web/cordis-tool-round/</code> 就是一份这样的历史回放样本（<code>pin: true</code>、<code>coverage: [retired-tools]</code>、<code>composition: historical-cordis</code>），只能当历史证据，不能当现行产品指令引用。</p>
+<p>选型结论因此很清晰：程序化集成、浏览器面板、一次性调试用动态 runner；模型要在会话里补能力，用 <code>plugin_manager</code> 安装持久化组合包，并按静态包的评审标准补来源审查与 code review；真正要长期存在、要给别人用的能力，仍然回到 13.3 节的发行路径。</p>
+<h2 id="135-skills把怎么做做成可发行资产">13.5 Skills：把“怎么做”做成可发行资产<a class="anchor" href="#135-skills把怎么做做成可发行资产" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>Skill 的本质是<strong>一段按需加载的 Markdown 说明</strong>。它不执行、不持状态、不占每步的上下文，只在你调用 <code>skill</code> 工具时把正文放进结果。因此它最适合沉淀那些“模型知道该怎么问、但不知道该按什么顺序做”的知识：一套排障步骤、一份发布检查清单、一个领域的口径约定。</p>
+<p>本地 Skill 有两种磁盘形态：目录包 <code>&lt;name&gt;/SKILL.md</code> 与平铺文件 <code>&lt;name&gt;.md</code>；<strong>刻意不支持</strong>嵌套的 <code>**/SKILL.md</code> 发现。发现按 rank 顺序扫描固定的根（下表是发行视角的摘要，发现机制本身见第 8 章 8.6 节）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Rank</th>
+<th>来源</th>
+<th>路径</th>
+<th>典型用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>100</td>
+<td><code>project-dsh</code></td>
+<td><code>&lt;projectRoot&gt;/.dsh/skills</code></td>
+<td>本仓库私有、不想提交给其他工具的技能</td>
+</tr>
+<tr>
+<td>200</td>
+<td><code>project-agents</code></td>
+<td><code>&lt;projectRoot&gt;/.agents/skills</code></td>
+<td>随仓库提交、团队共享的技能</td>
+</tr>
+<tr>
+<td>300</td>
+<td><code>custom</code></td>
+<td><code>Config.customSkillDirs</code></td>
+<td>挂载点的额外目录</td>
+</tr>
+<tr>
+<td>400</td>
+<td><code>user-dsh</code></td>
+<td><code>&lt;dshHome&gt;/skills</code></td>
+<td>个人跨项目常用技能</td>
+</tr>
+<tr>
+<td>500</td>
+<td><code>user-agents</code></td>
+<td><code>&lt;agentsHome&gt;/skills</code></td>
+<td>与其他 agent 工具共享的个人技能</td>
+</tr>
+<tr>
+<td>600</td>
+<td><code>bundled</code></td>
+<td>配置了 <code>bundledSkillDir</code> 时使用</td>
+<td>插件随包发行的技能</td>
+</tr>
+</tbody></table></div>
+<p>rank 越小优先级越高，同一个名字在更近的根被找到时直接胜出——<code>&lt;projectRoot&gt;</code> 的定义、六层发现的完整语义与同名覆盖规则见<a href="ch08-context-engineering.html" class="link-internal">第 8 章</a> 8.6 节，这里只保留发行侧要判断的一列：放哪、给谁用。</p>
+<p><code>SKILL.md</code> 的写法有硬约束：以 YAML frontmatter 开头，<code>name</code> 与 <code>description</code> 必填，另有可选 <code>whenToUse</code>、<code>metadata</code>、<code>disable-model-invocation</code>、<code>user-invocable</code>。模型目录里只看得到 <code>name</code> 与 <code>description</code>（后者有长度上限），所以 description 是唯一的“路由依据”——写“排障步骤”没有用，写“当工单状态卡在 pending 且日志出现 E42 时使用”才有用。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title=".agents/skills/ticket-triage/SKILL.md（示意）">.agents/skills/ticket-triage/SKILL.md（示意）</span><span class="code-lang">markdown</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-markdown">---
+name: ticket-triage
+description: 当工单状态卡在 pending 且日志出现 E42 时，按本步骤定位是队列积压还是权限失配。
+<span class="hljs-section">whenToUse: 用户报告&quot;工单一直不流转&quot;，或工具返回 E42。
+---</span>
+
+<span class="hljs-section"># 工单排障</span>
+
+<span class="hljs-bullet">1.</span> 调 <span class="hljs-code">`acme_ticket`</span> 查该工单，记录 status 与 updatedAt。
+<span class="hljs-bullet">2.</span> 若 status=pending 且 updatedAt 超过 30 分钟，先查队列积压（<span class="hljs-code">`acme_ticket`</span> 的 queue 字段）。
+<span class="hljs-bullet">3.</span> 若队列正常，检查当前用户是否拥有 <span class="hljs-code">`ticket:write`</span>；没有则停止，并向用户报告缺权限。
+<span class="hljs-bullet">4.</span> 只有 1–3 步都排除后，才建议升级到二线，并附上两次查询的时间戳。
+
+反例：不要直接改工单状态。状态变更需要走 <span class="hljs-code">`acme_ticket_update`</span> 工具，由审批闸门决定是否放行。</code></pre></div>
+<p>这份示例体现三条编写规则。第一，<strong>描述写触发条件，不写主题词</strong>，因为它是模型决定要不要加载的唯一线索。第二，<strong>正文写顺序与判据</strong>，不写背景介绍，Skill 的空间应该花在“先查什么、什么情况下停”上。第三，<strong>动作引用工具名，不内嵌命令</strong>——正文里出现 <code>curl</code> 或 shell 片段，就等于绕过了工具流水线，这与本章前面那条反模式是同一件事。</p>
+<p>Skill 与工具的边界可以一句话概括：<strong>工具负责“能不能做”，Skill 负责“怎么做才对”。</strong> 如果一段说明里包含“必须调用某个工具并校验其结果”，它可能应该在工具里实现；如果它包含“先查 A、再查 B、两者都排除后才升级”，它就是一个 Skill。</p>
+<p>分发上，Skill 的优点是<strong>它是文件，不是代码</strong>：可以随仓库提交（<code>project-agents</code>），可以放进用户目录（<code>user-dsh</code>），也可以随插件包发行（<code>bundledSkillDir</code>，rank 600）。加载与目录注入的机制——目录如何进入会话、压缩后如何重建——在<a href="ch08-context-engineering.html" class="link-internal">第 8 章</a>已展开，这里只强调发行侧的结论：<strong>能写成 Skill 的，不要写成 prompt section；能放进项目目录的，不要塞进插件包</strong>，因为前者可 review、可 diff、可回滚。</p>
+<h2 id="136-mcp把外部服务器接成工具来源">13.6 MCP：把外部服务器接成工具来源<a class="anchor" href="#136-mcp把外部服务器接成工具来源" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>模型上下文协议（Model Context Protocol，MCP）让模型使用外部服务器提供的工具。在 DSH 里，它的落地方式很朴素：<strong>每台服务器一个连接插件</strong>，连接发现的工具被注册成普通 Harness 工具，于是自动获得取消、权限检查、结果记录与图像输出。</p>
+<p>配置的最小单位是“一条客户端条目”：在目标 Cordis 作用域里为每台服务器配置一个 <code>@deepseek-ai/dsh-mcp-client</code> 条目，写清服务器身份、本地进程或 HTTP 端点、凭据与进程环境，以及超时、启动失败策略与重连。配置的 <code>serverName</code> 在作用域内唯一，不同 Agent 作用域可以复用同名；公开的工具名包含服务器名，所以不同服务器的同名工具仍然可区分（例如 <code>mcp__demo__ping</code>）。Web 与 Desktop profile 还统一挂载一个 MCP 服务器管理器，通过 Settings 配置的服务器与插件在自己生命周期内注册的服务器都归它管，它向 UI 提供状态、重启与探测操作。</p>
+<p>传输与协议细节由官方 SDK 承担：stdio 与 Streamable HTTP 都复用 SDK 的协商、发现、校验与取消；工具列表变化触发重新发现，刷新失败时保留上一代工具。结果适配器为程序化调用方保留规范 JSON，并准备普通工具内容；服务器返回 <code>isError</code> 或请求失败会抛出带稳定 code 的 <code>McpToolError</code>。</p>
+<p>资源与指令是 MCP 的两个附加面。资源调用必须显式指定服务器名，由共享的资源工具按需发现与读取，支持只提供资源、不提供工具的服务器；服务器指令非空白时会作为带归属的提示词段进入系统提示词，并受配置的大小限制。<strong>这一点很关键</strong>：MCP 服务器能往你的系统提示词里写东西，所以“装一个 MCP 服务器”在信任模型上等于“允许它向模型注入一段常驻文本”。</p>
+<p>边界也要说清楚。DSH 的 MCP 支持有明确的不支持清单：提示词模板、人工输入征询、基于任务的执行、资源订阅都不支持。所以不要把 MCP 当成“万能外部集成协议”：它擅长把工具与资源接进来，不擅长需要多轮交互或长任务的场景。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">MCP 的供应链风险与普通 npm 包不同：你不仅在执行它的代码，还把它返回的文本与它声明的工具描述交给了模型。工具描述是一段模型输入，因此一台恶意服务器可以靠“工具描述”实施提示词注入；工具结果同理。选择服务器的标准应该与选择“能读你数据的内部服务”一致：来源可信、权限最小、网络出口可控。<a href="ch12-security-sandbox.html" class="link-internal">第 12 章</a>的威胁模型适用于 MCP 的每一条连接。</span></div><div class="callout-body">
+</div></div>
+<h2 id="137-web-客户端加界面之前先分清两半">13.7 Web 客户端：加界面之前先分清两半<a class="anchor" href="#137-web-客户端加界面之前先分清两半" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>浏览器侧是一个独立的 Cordis 应用，由若干插件组装而成。它启动时，Host 会把一棵 <code>WebBootGraph</code> 写进页面的 <code>window.__DSH_BOOT__</code>，模块系统按图加载并物化每个 entry；只有声明了 <code>dsh.client</code> 的包才会被送出浏览器半。半侧的挂载规则有一个容易踩的细节：<strong>只有说明符恰为裸包名的那一行才会挂上浏览器半</strong>，从子路径导出的行永远不带半侧。</p>
+<p>UI 扩展的主力是 slot。它有三个动作：拥有位置的组件<strong>声明</strong>子 slot；功能插件用 <code>ctx.slots.inject(key, callback)</code> <strong>等待</strong>；在回调里用 <code>ctx.slots.register</code> <strong>注册</strong>。注册的组件<strong>永远拿不到 <code>ctx</code></strong>——它只收到 owner 传下来的 props、框架提供的标准 hooks、注册项自己的 <code>inject</code> 工厂投影出的数据，以及声明的 store。这条规则是 Host/Client 边界在 UI 侧的延伸：组件不该有能力直接调服务。</p>
+<p>slot 声明固定两个维度：<strong>基数</strong>（<code>single</code> / <code>list</code> / <code>keyed</code> / <code>chain</code> / <code>hoc</code>）与<strong>作用域</strong>（<code>root</code> / <code>session</code> / <code>session-maybe</code>）。增量扩展的正确姿势是“用一个新的 list id 或 hoc id”，复用已有 cell 的 id 则意味着<strong>有意替换</strong>它的展示——后者在插件目录里被标为 <code>shadows-shipped-ui</code>，是升级时最容易断的地方。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>常见需求</th>
+<th>目标 slot</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>在“通用”设置里加一行开关</td>
+<td><code>settings.general.item</code></td>
+<td>list 型；文案、当前值、写入路径都由你自己的 inject face 提供</td>
+</tr>
+<tr>
+<td>加一整页设置</td>
+<td><code>settings.section</code></td>
+<td>list 型；导航里出现一个条目，页面用 <code>settings.section.view</code> 渲染</td>
+</tr>
+<tr>
+<td>会话头部加一个按钮</td>
+<td><code>conversation.session.header.actions</code></td>
+<td>list 型；能拿到 <code>useSession</code> 等标准 hooks</td>
+</tr>
+<tr>
+<td>给某个工具自定义卡片</td>
+<td><code>tool.call.toolview</code></td>
+<td>keyed 型；按 wire 工具名占位，回退到通用行</td>
+</tr>
+<tr>
+<td>加浏览器侧服务或连接器</td>
+<td>无 slot：写 Client 模块</td>
+<td>需要 <code>dsh.client</code> + <code>exports[&quot;./client&quot;]</code> + lazy-CJS 构建</td>
+</tr>
+</tbody></table></div>
+<p>Client 模块的打包形态是这一章唯一必须“照着做”的硬要求：构建出的 <code>./client</code> 文件必须是客户端模块系统认的 lazy-CJS factory 格式——一段向页面模块加载器登记包名和 <code>factory(require)</code> 的脚本；仓库内由 <code>packages/client/tsdown.client.ts</code> 的 preset 生成，仓库之外要自己复刻这一步构建。<code>dsh.client.inject</code> 声明的是“我的 factory 执行前，哪些包的 factory 必须先到”，它影响的是模块到达顺序，不是 Cordis 的激活顺序。</p>
+<p>最后一条包边界规则值得抄进 code review 清单：<strong>功能插件之间只能通过 <code>import type</code> 共享类型，不得运行时导入或转发另一个功能插件的值。</strong> 跨包行为用注入的 Cordis 服务，跨包 UI 用 slot；两者都不满足时，说明你需要的其实是一个新的共享底座包。</p>
+<h2 id="138-动手一个完整的插件骨架">13.8 动手：一个完整的插件骨架<a class="anchor" href="#138-动手一个完整的插件骨架" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>需求：给“Acme 工单”加三样东西——一个只读工具 <code>acme_ticket</code>、一个不花模型轮次的命令 <code>/acme-status</code>、一个部署时可调的接口地址。</p>
+<p>第一个判断：<strong>设置页要不要自己画？</strong> 多数情况下不要。把配置字段声明成 <code>Volatile</code>，产品的设置表单会自动生成编辑入口；自己画一页只在需要解释性内容或复杂交互时才值得。下面的骨架同时给了两条路：Config 的自动表单，以及一个可选的设置页。</p>
+<p>目录结构（一个包同时是组合包与双半插件，仓库里的 <code>packages/experimental/timeline</code> 就是这个形态）：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">acme-tools/
+├── package.json          # dsh.bundle + dsh.client 两个声明
+├── cordis.patch.yml      # 组合包层：插入一行
+├── tsdown.config.ts      # 构建 lib/index.js 与 lib/client.js
+├── locale/en.json        # 可选：插件展示标题与描述
+└── src/
+    ├── index.ts          # Host 半：工具 + 命令 + Config
+    └── client/index.tsx  # Client 半：可选设置页（注册 settings.section）</code></pre></div>
+<div class="code-block"><div class="code-title"><span class="code-file" title="acme-tools/package.json（节选）">acme-tools/package.json（节选）</span><span class="code-lang">json</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-json"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;dsh-acme-tools&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;version&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;0.1.0&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;type&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;module&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;main&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;lib/index.js&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;types&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;lib/types/index.d.ts&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;exports&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;.&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;types&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;./lib/types/index.d.ts&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;default&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;./lib/index.js&quot;</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;./client&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;types&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;./lib/types/client/index.d.ts&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;default&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;./lib/client.js&quot;</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;./cordis.patch.yml&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;./cordis.patch.yml&quot;</span>
+  <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;files&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;lib/index.js&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;lib/client.js&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;cordis.patch.yml&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;lib/types/**/*.d.ts&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;engines&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;dsh&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;&gt;=0.2.0 &lt;0.3.0&quot;</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;dsh&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;bundle&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;patch&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;./cordis.patch.yml&quot;</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;client&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;platform&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;web&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;inject&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;@deepseek-ai/dsh-client-ui-settings&quot;</span><span class="hljs-punctuation">]</span> <span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;peerDependencies&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;@deepseek-ai/cordis&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;*&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;@deepseek-ai/dsh-tools&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;*&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;@deepseek-ai/dsh-client-ui-slots&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;*&quot;</span>
+  <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;dependencies&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;@deepseek-ai/schemastery&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;*&quot;</span> <span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>Host 半把三件事一次做完：工具走执行流水线，命令直接分发给 UI，Config 的两个字段声明为 <code>Volatile</code> 后成为可热更新的设置项。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="acme-tools/src/index.ts（Host 半）">acme-tools/src/index.ts（Host 半）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">import</span> <span class="hljs-keyword">type</span> { <span class="hljs-title class_">Context</span>, <span class="hljs-title class_">Volatile</span> } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;@deepseek-ai/cordis&#x27;</span>
+<span class="hljs-keyword">import</span> <span class="hljs-title class_">Schema</span> <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;@deepseek-ai/schemastery&#x27;</span>
+<span class="hljs-keyword">import</span> { defineTool } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;@deepseek-ai/dsh-tools&#x27;</span>
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> name = <span class="hljs-string">&#x27;acme-tools&#x27;</span>
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> inject = [<span class="hljs-string">&#x27;tools&#x27;</span>, <span class="hljs-string">&#x27;commands&#x27;</span>]
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">Config</span> {
+  <span class="hljs-attr">endpoint</span>: <span class="hljs-title class_">Volatile</span>&lt;<span class="hljs-built_in">string</span> | <span class="hljs-literal">undefined</span>&gt;
+  <span class="hljs-attr">timeoutMs</span>: <span class="hljs-title class_">Volatile</span>&lt;<span class="hljs-built_in">number</span>&gt;
+}
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> <span class="hljs-title class_">Config</span>: <span class="hljs-title class_">Schema</span>&lt;<span class="hljs-title class_">Config</span>&gt; = <span class="hljs-title class_">Schema</span>.<span class="hljs-title function_">object</span>({
+  <span class="hljs-attr">endpoint</span>: <span class="hljs-title class_">Schema</span>.<span class="hljs-title function_">string</span>().<span class="hljs-title function_">volatile</span>(),          <span class="hljs-comment">// 部署时填，设置页可改</span>
+  <span class="hljs-attr">timeoutMs</span>: <span class="hljs-title class_">Schema</span>.<span class="hljs-title function_">number</span>().<span class="hljs-title function_">min</span>(<span class="hljs-number">1000</span>).<span class="hljs-title function_">default</span>(<span class="hljs-number">15000</span>).<span class="hljs-title function_">volatile</span>(),
+})
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">apply</span>(<span class="hljs-params"><span class="hljs-attr">ctx</span>: <span class="hljs-title class_">Context</span>, <span class="hljs-attr">config</span>: <span class="hljs-title class_">Config</span></span>) {
+  ctx.<span class="hljs-property">tools</span>.<span class="hljs-title function_">register</span>(<span class="hljs-title function_">defineTool</span>({
+    <span class="hljs-attr">name</span>: <span class="hljs-string">&#x27;acme_ticket&#x27;</span>,
+    <span class="hljs-attr">description</span>: <span class="hljs-string">&#x27;按工单号查询 Acme 工单系统的当前状态。只读，不修改任何数据。&#x27;</span>,
+    <span class="hljs-attr">parameters</span>: {
+      <span class="hljs-attr">ticketId</span>: { <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;string&#x27;</span>, <span class="hljs-attr">required</span>: <span class="hljs-literal">true</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&#x27;工单号，例如 A-1024&#x27;</span> },
+    },
+    <span class="hljs-attr">output</span>: {
+      <span class="hljs-attr">schema</span>: {
+        <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;object&#x27;</span>,
+        <span class="hljs-attr">properties</span>: { <span class="hljs-attr">ticketId</span>: { <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;string&#x27;</span> }, <span class="hljs-attr">status</span>: { <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;string&#x27;</span> } },
+        <span class="hljs-attr">additionalProperties</span>: <span class="hljs-literal">false</span>,
+      },
+      <span class="hljs-attr">render</span>: <span class="hljs-function">(<span class="hljs-params">_args, value</span>) =&gt;</span> [{ <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;text&#x27;</span>, <span class="hljs-attr">text</span>: value.<span class="hljs-property">ticketId</span> + <span class="hljs-string">&#x27;：&#x27;</span> + value.<span class="hljs-property">status</span> }],
+    },
+    <span class="hljs-keyword">async</span> <span class="hljs-title function_">execute</span>(<span class="hljs-params">args, exec</span>) {
+      <span class="hljs-keyword">const</span> base = config.<span class="hljs-property">endpoint</span>.<span class="hljs-title function_">get</span>()
+      <span class="hljs-keyword">if</span> (base === <span class="hljs-literal">undefined</span>) <span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">Error</span>(<span class="hljs-string">&#x27;acme-tools 未配置 endpoint&#x27;</span>)
+      <span class="hljs-keyword">const</span> res = <span class="hljs-keyword">await</span> <span class="hljs-title function_">fetch</span>(base + <span class="hljs-string">&#x27;/tickets/&#x27;</span> + <span class="hljs-built_in">encodeURIComponent</span>(args.<span class="hljs-property">ticketId</span>), {
+        <span class="hljs-attr">signal</span>: exec.<span class="hljs-property">signal</span>,                        <span class="hljs-comment">// 必须转发取消信号</span>
+      })
+      <span class="hljs-keyword">if</span> (!res.<span class="hljs-property">ok</span>) <span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">Error</span>(<span class="hljs-string">&#x27;Acme 返回 HTTP &#x27;</span> + res.<span class="hljs-property">status</span>)
+      <span class="hljs-keyword">const</span> body = <span class="hljs-keyword">await</span> res.<span class="hljs-title function_">json</span>() <span class="hljs-keyword">as</span> { <span class="hljs-attr">id</span>: <span class="hljs-built_in">string</span>; <span class="hljs-attr">status</span>: <span class="hljs-built_in">string</span> }
+      <span class="hljs-keyword">return</span> { <span class="hljs-attr">ticketId</span>: body.<span class="hljs-property">id</span>, <span class="hljs-attr">status</span>: body.<span class="hljs-property">status</span> }
+    },
+  }))
+
+  ctx.<span class="hljs-property">commands</span>.<span class="hljs-title function_">register</span>({
+    <span class="hljs-attr">name</span>: <span class="hljs-string">&#x27;acme-status&#x27;</span>,
+    <span class="hljs-attr">description</span>: <span class="hljs-string">&#x27;查看 Acme 工单接口配置是否就绪（不经过模型轮次）。&#x27;</span>,
+    <span class="hljs-attr">input</span>: { <span class="hljs-attr">hint</span>: <span class="hljs-string">&#x27;可留空&#x27;</span> },
+    <span class="hljs-attr">handler</span>: <span class="hljs-title function_">async</span> ({ signal }) =&gt; {
+      <span class="hljs-keyword">const</span> base = config.<span class="hljs-property">endpoint</span>.<span class="hljs-title function_">get</span>()
+      <span class="hljs-keyword">if</span> (base === <span class="hljs-literal">undefined</span>) <span class="hljs-keyword">return</span> { <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;error&#x27;</span>, <span class="hljs-attr">text</span>: <span class="hljs-string">&#x27;尚未配置 endpoint&#x27;</span> }
+      <span class="hljs-keyword">const</span> res = <span class="hljs-keyword">await</span> <span class="hljs-title function_">fetch</span>(base + <span class="hljs-string">&#x27;/health&#x27;</span>, { signal })
+      <span class="hljs-keyword">return</span> { <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;success&#x27;</span>, <span class="hljs-attr">text</span>: <span class="hljs-string">&#x27;Acme 接口状态：HTTP &#x27;</span> + res.<span class="hljs-property">status</span> }
+    },
+  })
+}</code></pre></div>
+<p>Client 半只在需要自定义界面时才存在。下面这一页只做两件事：解释这个插件的配置在哪、提示有哪些入口；读写配置走的是自动生成的配置表单。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="acme-tools/src/client/index.tsx（Client 半，可选）">acme-tools/src/client/index.tsx（Client 半，可选）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">import</span> <span class="hljs-keyword">type</span> { <span class="hljs-title class_">Context</span> } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;@deepseek-ai/cordis&#x27;</span>
+
+<span class="hljs-keyword">function</span> <span class="hljs-title function_">AcmeSettingsPage</span>(<span class="hljs-params"></span>) {
+  <span class="hljs-keyword">return</span> (
+    <span class="language-xml"><span class="hljs-tag">&lt;<span class="hljs-name">section</span>&gt;</span>
+      <span class="hljs-tag">&lt;<span class="hljs-name">h2</span>&gt;</span>Acme 工单<span class="hljs-tag">&lt;/<span class="hljs-name">h2</span>&gt;</span>
+      <span class="hljs-tag">&lt;<span class="hljs-name">p</span>&gt;</span>接口地址与超时在插件配置页编辑；本页只提供说明。<span class="hljs-tag">&lt;/<span class="hljs-name">p</span>&gt;</span>
+      <span class="hljs-tag">&lt;<span class="hljs-name">p</span>&gt;</span>工具：acme_ticket；命令：/acme-status。<span class="hljs-tag">&lt;/<span class="hljs-name">p</span>&gt;</span>
+    <span class="hljs-tag">&lt;/<span class="hljs-name">section</span>&gt;</span></span>
+  )
+}
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> inject = [<span class="hljs-string">&#x27;slots&#x27;</span>]
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">apply</span>(<span class="hljs-params"><span class="hljs-attr">ctx</span>: <span class="hljs-title class_">Context</span></span>) {
+  <span class="hljs-comment">// inject 等待 settings.section 的生命周期，owner 卸载时本 entry 自动移除</span>
+  ctx.<span class="hljs-property">slots</span>.<span class="hljs-title function_">inject</span>(<span class="hljs-string">&#x27;settings.section&#x27;</span>, <span class="hljs-function">() =&gt;</span> ctx.<span class="hljs-property">slots</span>.<span class="hljs-title function_">register</span>({
+    <span class="hljs-attr">name</span>: <span class="hljs-string">&#x27;settings.section&#x27;</span>,
+    <span class="hljs-attr">id</span>: <span class="hljs-string">&#x27;acme-tools&#x27;</span>,
+    <span class="hljs-attr">order</span>: <span class="hljs-number">100</span>,
+    <span class="hljs-attr">label</span>: <span class="hljs-string">&#x27;Acme 工单&#x27;</span>,
+  }, <span class="hljs-title class_">AcmeSettingsPage</span>))
+}</code></pre></div>
+<p>安装与验收：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">bash</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-bash">dsh plugin --profile acme add ./acme-tools     <span class="hljs-comment"># 1. 安装并检查 engines.dsh 兼容性</span>
+dsh --profile acme --dump-config               <span class="hljs-comment"># 2. 确认多出 &quot;# == dsh-acme-tools&quot; 一层</span>
+dsh --profile acme                             <span class="hljs-comment"># 3. 启动；确认设置页出现 Acme 工单入口</span></code></pre></div>
+<p>验收清单有四条，逐条对应本章的机制：(1) 让模型“查一下 A-1024”时，它选中 <code>acme_ticket</code> 而不是自己编造状态——说明工具描述写清了用途与参数；(2) 未配置 endpoint 时工具抛出可读错误，而不是静默返回空——说明失败路径被当成信息设计；(3) 敲 <code>/acme-status</code> 后，会话日志里出现 <code>command/run</code> 与 <code>command/done</code>，且没有产生模型消息——说明命令确实不花轮次；(4) 在设置页改超时并保存后，下一次工具调用生效——说明 volatile 字段的读取时机正确（在操作开始时 <code>.get()</code>）。</p>
+<div class="callout callout-lab"><div class="callout-head"><span class="callout-tag">动手实验</span><span class="callout-title">把这个骨架改造成“带审批的写操作”：新增 <code>acme_ticket_update</code> 工具，不要在 <code>execute</code> 里写权限判断，而是监听 <code>tools/pre-execute</code> 返回 <code>{ kind: &#39;ask&#39; }</code>，由审批 seam 决定是否放行。完成后对比：策略写在工具里与写在钩子里，各自的复用边界在哪里？（参考<a href="ch07-tools-pipeline.html" class="link-internal">第 7 章</a>与<a href="ch12-security-sandbox.html" class="link-internal">第 12 章</a>。）</span></div><div class="callout-body">
+</div></div>
+<h2 id="源码考古">源码考古<a class="anchor" href="#源码考古" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>文件</strong>：<code>packages/extensions/cordis-host-runner/src/sandbox.ts</code>（模块头，1–12 行）。这段注释定义了程序侧动态包的“安全等级”，比任何宣传语都准确：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/extensions/cordis-host-runner/src/sandbox.ts（节选）">packages/extensions/cordis-host-runner/src/sandbox.ts（节选）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">/**
+ * The `node:vm` sandbox a dynamic package&#x27;s HOST half evaluates in: a fresh realm whose globals
+ * are a tagged write-through console, the `harness` registration helpers, the encoding primitives
+ * a bare vm context lacks, and callable traps over the Node APIs the sandbox deliberately
+ * withholds. Traps steer filesystem, network, process, and timer work to `ctx.fs`, `ctx.web`,
+ * `ctx.bash`, and Cordis timers. This keeps cooperative packages inspectable and disposable but
+ * is not containment: host-realm helper functions remain an escape route.
+ */</span></code></pre></div>
+<p>解读三点。第一，沙箱的手段是<strong>重定向而不是隔离</strong>：文件、网络、进程、定时器都被导向 <code>ctx.fs</code>、<code>ctx.web</code>、<code>ctx.bash</code> 与 Cordis 定时器，目的是让动态代码“可检查、可销毁”。第二，模块注释自己承认“不是 containment”，并且明确指出宿主 realm 的辅助函数仍是逃逸路径——所以动态包永远不能替代权限与沙箱策略。第三，这段代码是“默认不可信”假设下的诚实工程：不声称能挡住恶意代码，只承诺可观测、可撤销。这也解释了为什么 <code>plugin_manager</code> 这类工具要求 <code>danger-full-access</code> 或逐次审批。</p>
+<p><strong>文件</strong>：<code>packages/extensions/cordis-host-runner/src/index.ts</code>（<code>run()</code> 的审批分支，292–334 行节选）。这段代码回答了“为什么带界面的动态包要人类批准”（这是程序/面板侧 runner 的路径，不是模型工具）：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/extensions/cordis-host-runner/src/index.ts（节选）">packages/extensions/cordis-host-runner/src/index.ts（节选）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">if</span> (plan.<span class="hljs-property">definition</span>.<span class="hljs-property">clientCode</span> === <span class="hljs-literal">undefined</span>) {
+  <span class="hljs-keyword">const</span> started = <span class="hljs-keyword">await</span> <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">activate</span>(plan, <span class="hljs-literal">undefined</span>, <span class="hljs-literal">false</span>, attempt)
+  <span class="hljs-keyword">if</span> (started.<span class="hljs-property">ok</span>) <span class="hljs-keyword">return</span> <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">runResponse</span>(plan.<span class="hljs-property">plugin</span>, started)
+  <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">failAttempt</span>(plan.<span class="hljs-property">plugin</span>, attempt, <span class="hljs-string">&#x27;host-load&#x27;</span>, started)
+  <span class="hljs-keyword">return</span> { ...started, <span class="hljs-attr">reason</span>: <span class="hljs-string">&#x27;host-half-failed&#x27;</span> }
+}
+
+<span class="hljs-keyword">const</span> requestId = brandString&lt;<span class="hljs-title class_">ApprovalRequestId</span>&gt;(<span class="hljs-variable language_">this</span>.<span class="hljs-property">registry</span>.<span class="hljs-title function_">mintApprovalRequestId</span>())
+<span class="hljs-keyword">const</span> requiresApproval = !plan.<span class="hljs-property">plugin</span>.<span class="hljs-property">clientVersionUpdatesApproved</span>
+  &amp;&amp; !plan.<span class="hljs-property">plugin</span>.<span class="hljs-property">approvedClientPackages</span>.<span class="hljs-title function_">has</span>(packageId)
+<span class="hljs-comment">// …（略去 attempt.approvalRequestId / requiresApproval / status 的写入）</span>
+<span class="hljs-variable language_">this</span>.<span class="hljs-property">ctx</span>.<span class="hljs-title function_">emit</span>(<span class="hljs-string">&#x27;cordis/request-run&#x27;</span>, {
+  requestId,
+  <span class="hljs-attr">agentId</span>: agent.<span class="hljs-property">id</span>,
+  pluginId,
+  packageId,
+  mode,
+  <span class="hljs-attr">name</span>: plan.<span class="hljs-property">definition</span>.<span class="hljs-property">name</span>,
+  <span class="hljs-attr">purpose</span>: plan.<span class="hljs-property">definition</span>.<span class="hljs-property">purpose</span>,
+  requiresApproval,
+})
+<span class="hljs-keyword">return</span> {
+  <span class="hljs-attr">ok</span>: <span class="hljs-literal">true</span>,
+  <span class="hljs-attr">status</span>: requiresApproval ? <span class="hljs-string">&#x27;awaiting-approval&#x27;</span> : <span class="hljs-string">&#x27;starting&#x27;</span>,
+  pluginId,
+  packageId,
+  <span class="hljs-attr">pluginRunId</span>: attempt.<span class="hljs-property">pluginRunId</span>,
+  mode,
+  <span class="hljs-comment">// …（略去 waitingFor、currentPackageId、nextPackageId 等返回字段）</span>
+}</code></pre></div>
+<p>解读三点。第一，<strong>只有 Client 半才进审批分支</strong>：没有 Client 代码的 Package 直接 <code>activate</code>，因为它是纯 Host 侧行为（但仍受工具权限与沙箱约束）。第二，授权是<strong>按 Package 粒度</strong>记录的：<code>approvedClientPackages</code> 记具体版本，<code>clientVersionUpdatesApproved</code> 记“整插件后续版本都批准”，两者是不同的信任承诺。第三，<code>run()</code> 返回的是“已进入异步流程”，不是“已成功”：<code>currentPackageId</code> 只在完全成功后才切换，失败时旧版本与目标版本都保留——这就是为什么模型收到的指引反复强调“starting 不等于成功”。</p>
+<blockquote>
+<p>来源：packages/extensions/cordis-host-runner/README.zh.md（run 的行为与审批）、docs/subsystems/extensions.zh.md（<code>ctx.dynamicCordisRunner</code> 生成的方法契约）、packages/extensions/cordis-host-runner/src/index.ts。</p>
+</blockquote>
+<h2 id="失败模式扩展生态的五个坑">失败模式：扩展生态的五个坑<a class="anchor" href="#失败模式扩展生态的五个坑" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>坑一：插件权限过大。</strong> 插件是宿主进程内的代码，不受工作区沙箱限制；一个第三方插件可以读写你的文件、发网络请求、读环境变量。常见症状是“为了装一个便利工具，把整台开发机的权限给了它”。防线在发行侧而非运行时：私有 profile、可信来源、固定 commit、code review，再把插件能做的事限制在它真正需要的服务上（少 <code>inject</code> 一个服务，就少一份能力）。</p>
+<p><strong>坑二：Skill 与工具职责混淆。</strong> 两种方向都会出事。把动作写进 Skill（正文里 <code>curl</code> 一下）——绕过审批、超时、审计；把知识写进工具（在工具描述里塞一大段流程说明）——每轮都付 token，且模型在新情况下无法偏离。判断标准是“这段内容需不需要被执行”。</p>
+<p><strong>坑三：MCP 服务器不可信。</strong> MCP 把三样东西一起引进来：外部代码、工具描述（模型输入）、工具结果（模型输入）。一台恶意服务器可以靠工具描述做提示词注入，也可以靠返回文本诱导模型调用别的工具。防线是来源审查、最小权限凭据、网络出口限制，以及把服务器返回的内容当作不可信数据。</p>
+<p><strong>坑四：UI 插件越界。</strong> Client 半拿不到 <code>ctx</code>，这是设计而不是限制：它不该有能力直接读写权威状态。越界的典型写法是“在 client 插件里直连后端接口”“运行时 import 另一个功能插件的 store”。前者制造了第二份真相，后者在对方重构时直接编译失败。正确姿势是走生成的 Remote 或 slot 注入的 callback。</p>
+<p><strong>坑五：把动态 runner 当生产部署。</strong> 动态 runner 的定义不落盘、不跨重启、没有版本评审，它的审批只覆盖“这一次运行”。用它承载一个团队每天依赖的能力，第一次重启就会消失，而且没人能 review 它到底做了什么。判断标准：<strong>如果它消失只会损失一次演示，用它；如果它消失会让业务停摆，做成静态包。</strong> 模型侧也一样：<code>plugin_manager</code> 能装持久化组合包，但那是 profile 级变更（影响所有会话、以宿主权限运行），装完要按静态包的评审标准补 code review 与来源审查。</p>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">扩展生态的真正成本不在“写插件”，而在“谁为扩展点的选择负责”。同一份需求选对机制，后续的审批、审计、回滚都是免费的；选错机制，这些能力要一样一样重新搭，而且通常搭在流水线之外。所以平台团队最该维护的不是插件数量，而是一张“需求 → 机制”的判定表，以及一个能评审新插件的 checklist。</span></div><div class="callout-body">
+</div></div>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>扩展点由需求的形状决定：动作走工具或命令，知识走 Skill，常驻短文本走 prompt section，外部能力走 MCP，界面走 slot，运行逻辑走 Client 模块。</li>
+<li>“适合”一列容易记，“不适合”一列才防事故：工具不承载知识、Skill 不承载执行、prompt section 不承载长资料。</li>
+<li>静态组合包用于发行（npm 包 + patch 层、<code>engines.dsh</code>、<code>dsh plugin add</code>）；程序侧动态 runner（<code>define</code> → 审批 → <code>run</code> → <code>stop</code>/<code>undefine</code>）只在当前进程、按会话隔离，重启即消失；模型侧没有 define 类工具，装能力走 <code>plugin_manager</code> 安装持久化组合包。</li>
+<li>卸载可逆的唯一原因是“注册即副作用”：每个注册都挂在插件 fiber 上，卸载时按 disposer 撤销；需要顺序的清理放进同一个 <code>ctx.effect</code>。</li>
+<li>Skill 是文件不是代码：目录加 <code>SKILL.md</code>、rank 决定覆盖、description 决定路由、正文写步骤与判据。</li>
+<li>MCP 把外部服务器变成普通工具，因此自动获得取消、权限与日志；代价是常驻 schema 的 token 成本，以及“服务器能向提示词注入文本”的信任转移。</li>
+<li>Web 端先分两半：权威状态与副作用在 Host，渲染与交互在 Client；slot 只承载视图，组件拿不到 <code>ctx</code>。</li>
+<li>插件骨架的最小验证是四条：工具被正确选中、失败可读、命令不花轮次、配置热更新生效。</li>
+</ul>
+<p><strong>决策规则清单：</strong></p>
+<ul>
+<li>如果需求会产生副作用，那么它必须进工具或命令，不能写进 Skill 或提示词。</li>
+<li>如果同一段知识要在多个场景复用，那么做 Skill，不要复制进系统提示词。</li>
+<li>如果外部系统已经提供 MCP 服务器，那么优先接 MCP 并裁剪工具集，不要逐个手写适配器。</li>
+<li>如果这个能力要跨重启、要给别人用、要评审，那么做静态组合包，不要用动态 runner；只有程序或界面侧的一次性定义才用 runner。</li>
+<li>如果需求只是一次界面调整，那么用 slot 注册一个条目，不要新建前端。</li>
+</ul>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>★ 用本章的三条读表规则，判断下列需求该用什么机制，并说明为什么其余机制不合适：① 把“严禁向客户承诺退款”写成 Agent 的行为约束；② 给模型一个“查询库存”的动作；③ 在会话头部显示当前工单号。</li>
+<li>★★ 一个团队把 20 个 MCP 工具全部挂进会话，结果每轮 token 成本上涨 40%、模型选错工具的概率也上升。请用图 13-2 的账本解释原因，并给出三种裁剪方案及其代价。</li>
+<li>★★ 为什么“只有 Client 半的 Package 需要审批，纯 Host 的 Package 直接激活”是合理的？请从攻击面与用户体验两个角度回答，并指出这个设计在什么情况下不够。</li>
+<li>★★★（动手）基于本章骨架，新增一个“带审批的写工具”，要求：策略写在 <code>tools/pre-execute</code> 的监听器里而不是工具内部；再用一个 <code>ctx.effect</code> 注册一个定时清理任务，验证插件卸载时工具、命令、监听器、定时器全部撤销。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><code>docs/cookbook/extension-cookbook.zh.md</code>：本章全景表的底稿，把产品功能逐个映射到扩展点，还有权限门禁与 UI 插件的真实片段。</li>
+<li><code>packages/extensions/cordis-host-runner/README.zh.md</code> 与 <code>docs/subsystems/extensions.zh.md</code>：程序侧动态 runner 的现行行为（定义去向、审批、沙箱立场）与生成的 <code>ctx.dynamicCordisRunner</code> / <code>ctx.cordisInspect</code> 契约；模型侧退役决策见 <code>.agents/notes/implemented/architecture/2026-09-16-creator-persistent-plugin-management.zh.md</code>。</li>
+<li><code>docs/subsystems/skills.zh.md</code> 与 <code>docs/subsystems/mcp.zh.md</code>：两类能力来源的权威说明——技能目录的注册与发现，以及 MCP 的职责与作用域、协议与结果、限制清单。</li>
+<li><code>packages/boot/plugin-manager/README.zh.md</code>：安装、启停、更新、版本豁免与失败恢复的全部行为，运维排障必读。</li>
+<li><code>docs/user/develop/basic/publish.zh.md</code>：从 <code>--patch</code> overlay 到可安装组合包的完整路径，包括 git 安装的构建脚本授权。</li>
+<li>DeepSeek Harness 官方文档：<a href="https://deepseek-harness.github.io/deepseek-harness/" target="_blank" rel="noopener noreferrer">deepseek-harness.github.io</a>，扩展 API 与教程更新比本地快照更快，动手前建议对照。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch12-security-sandbox.html"><span class="pager-label">上一章</span><span class="pager-title">安全、权限与沙箱</span></a>
+<a class="pager-slot pager-next" href="ch14-build-your-own.html"><span class="pager-label">下一章</span><span class="pager-title">构建你自己的 Harness</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子一个真实的问题">引子：一个真实的问题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#131-全景一张表覆盖十类需求">13.1 全景：一张表覆盖十类需求</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#132-三条最容易混淆的边界">13.2 三条最容易混淆的边界</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#工具skill-与-mcp三种让模型多做一件事">工具、Skill 与 MCP：三种“让模型多做一件事”</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#静态组合包与动态-runner一个用来发行一个用来临场">静态组合包与动态 runner：一个用来发行，一个用来临场</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#host-半与-client-半能力在哪边状态就在哪边">Host 半与 Client 半：能力在哪边，状态就在哪边</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#133-插件包从一行配置到一个可安装的产物">13.3 插件包：从一行配置到一个可安装的产物</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#134-动态能力的两条路程序侧-runner-与模型侧-plugin_manager">13.4 动态能力的两条路：程序侧 runner 与模型侧 plugin_manager</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#程序侧-runner定义与运行分离">程序侧 runner：定义与运行分离</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#模型侧没有-cordis_define-只有-plugin_manager">模型侧：没有 cordis_define ，只有 plugin_manager</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#135-skills把怎么做做成可发行资产">13.5 Skills：把“怎么做”做成可发行资产</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#136-mcp把外部服务器接成工具来源">13.6 MCP：把外部服务器接成工具来源</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#137-web-客户端加界面之前先分清两半">13.7 Web 客户端：加界面之前先分清两半</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#138-动手一个完整的插件骨架">13.8 动手：一个完整的插件骨架</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#源码考古">源码考古</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#失败模式扩展生态的五个坑">失败模式：扩展生态的五个坑</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+<script src="assets/js/mechanisms-a.js" defer></script><script src="assets/js/mechanisms-b.js" defer></script><script src="assets/js/mechanism-view.js" defer></script>
+</body>
+</html>

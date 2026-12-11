@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 2 章 Agent 的解剖学 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 2 章 Agent 的解剖学 一次退款工单的复盘会上，两派吵了四十分钟。一派说模型幻觉，证据是它回复“已提交退款，24 小时内到账”；另一派说设计缺陷，证据是工单系统里状态仍是“待提交”。翻到应用日志才发现：退款接口返回了 code: 0 ，模型把“请求已受理”当成了“退款成功”，Harness 既没有二次查询，也没有记录回执。这不是模型撒谎，而是整台机器缺少一个叫“验证”的部件。本章给出一张解剖图：一个 Agent 由哪七个部件构成，每个部件的职责、状态与失败模式是什么，以及怎样用这张图把争论变成定位。 本章学习目标 能画出 Agent 七要素解剖图，并说清决策、行动、连续性三层各自解决什么问题。 能用“职责 / 状态存在哪 / 典型实现 / 失败模式”四联表描述任意一个 Agent 部件。 能区分数据流与控制流，说明为什么模型只提议、Harness 执行，以及这条原则如何决定安全设计的落点。 能画出循环状态机（含四类终止条件），并把五类典型失败定位到具体部件与防线。 能把一个真实 Agent 产品或开源框架映射到七要素，指出它缺哪一件。 引子：“已提交退款”为什么是假的 把上面那次复盘拆开看，事故链条并不复杂（构造案例，机制依据 DSH 的工具流水线与会话日志设计）。 模型收到的系统提示词写着“你可以使用退款工具帮助客户”，工具说明只写了参数格式，没有写“返回 code 0 仅表示受理”。模型调用退款工具，参数正确，接口返回 {&quot;code&quot;: 0, &quot;message&quot;: &quot;accepted&quot;} 。工具结果被原样回填给模型，模型据此生成“已提交退款”，Harness 直接把这句话展示给客服，工单状态没有更新，也没有任何会话事件记录这次工具调用与回执。 三周后客户再次来电，客服看到的是一段没有上下文的对话和一条“已提交”的回复。团队想复现，却发现没有轨迹；想定位，只能靠">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第一篇　基础：看懂 Harness</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item is-current"><a href="ch02-agent-anatomy.html" aria-current="page"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 2 章</span>
+<span class="doc-part">第一篇　基础：看懂 Harness</span>
+<span class="doc-reading">约 24 分钟 · 10,260 字</span></div>
+<div class="doc-body">
+<h1 id="第-2-章-agent-的解剖学">第 2 章　Agent 的解剖学<a class="anchor" href="#第-2-章-agent-的解剖学" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>一次退款工单的复盘会上，两派吵了四十分钟。一派说模型幻觉，证据是它回复“已提交退款，24 小时内到账”；另一派说设计缺陷，证据是工单系统里状态仍是“待提交”。翻到应用日志才发现：退款接口返回了 <code>code: 0</code>，模型把“请求已受理”当成了“退款成功”，Harness 既没有二次查询，也没有记录回执。这不是模型撒谎，而是整台机器缺少一个叫“验证”的部件。本章给出一张解剖图：一个 Agent 由哪七个部件构成，每个部件的职责、状态与失败模式是什么，以及怎样用这张图把争论变成定位。</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能画出 Agent 七要素解剖图，并说清决策、行动、连续性三层各自解决什么问题。</li>
+<li>能用“职责 / 状态存在哪 / 典型实现 / 失败模式”四联表描述任意一个 Agent 部件。</li>
+<li>能区分数据流与控制流，说明为什么模型只提议、Harness 执行，以及这条原则如何决定安全设计的落点。</li>
+<li>能画出循环状态机（含四类终止条件），并把五类典型失败定位到具体部件与防线。</li>
+<li>能把一个真实 Agent 产品或开源框架映射到七要素，指出它缺哪一件。</li>
+</ul>
+<h2 id="引子已提交退款为什么是假的">引子：“已提交退款”为什么是假的<a class="anchor" href="#引子已提交退款为什么是假的" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>把上面那次复盘拆开看，事故链条并不复杂（构造案例，机制依据 DSH 的工具流水线与会话日志设计）。</p>
+<p>模型收到的系统提示词写着“你可以使用退款工具帮助客户”，工具说明只写了参数格式，没有写“返回 code 0 仅表示受理”。模型调用退款工具，参数正确，接口返回 <code>{&quot;code&quot;: 0, &quot;message&quot;: &quot;accepted&quot;}</code>。工具结果被原样回填给模型，模型据此生成“已提交退款”，Harness 直接把这句话展示给客服，工单状态没有更新，也没有任何会话事件记录这次工具调用与回执。</p>
+<p>三周后客户再次来电，客服看到的是一段没有上下文的对话和一条“已提交”的回复。团队想复现，却发现没有轨迹；想定位，只能靠猜。</p>
+<p>这个案例里至少有五个部件出了问题：上下文没有写清返回码语义；工具返回了不可直接验证的结果；循环缺少“验证后交付”的环节；可观测性没有留下可回放的会话事件；权限层没有把退款列为需要审批的动作。用“模型幻觉”四个字概括，等于把五个部件的责任都推给了一个部件。</p>
+<p>解剖学的价值就在这里：它不负责解释“智能体很聪明”，它负责在出问题时让你知道该看哪一层。</p>
+<h2 id="21-七要素总览从四要素到可定位的解剖图">2.1 七要素总览：从四要素到可定位的解剖图<a class="anchor" href="#21-七要素总览从四要素到可定位的解剖图" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>业界描述 Agent 时常用四分法：大语言模型（LLM）负责推理，工具负责行动，记忆负责保留信息，规划负责拆解任务。资料 2 第 7 章构建 Agent 框架时，基本沿着这个思路展开：统一的 LLM 接口、消息与 Agent 基类、工具注册表，以及 ReAct、Reflection、Plan-and-Solve 等规划范式；记忆与检索留到第 8 章，上下文工程留到第 9 章。</p>
+<p>四分法回答的是“它怎么想、怎么做”，足够用于教学和原型。但企业落地还要回答另外三个问题：谁允许它做、它凭什么记住、出了问题怎么查。把这三个问题补上，就得到本书的七要素：模型、上下文、工具、循环、记忆、权限、可观测性。</p>
+<p>七要素不是七个平级模块，可以按关注面分成三层（图 2-1）：</p>
+<ul>
+<li><strong>决策层（模型、上下文）</strong>：回答“下一步做什么”。模型生成候选动作，上下文决定候选基于什么事实。</li>
+<li><strong>行动层（工具、权限）</strong>：回答“这个动作能不能做、怎么做”。工具是能力边界，权限是责任边界。</li>
+<li><strong>连续性层（循环、记忆、可观测性）</strong>：回答“怎么走完、怎么记住、怎么证明”。循环管这一次任务，记忆管下一次，可观测性管出了问题时能不能复盘。</li>
+</ul>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer">
+        <span class="arch-label">决策层</span>
+        <div class="arch-items"><span>模型</span><span>上下文</span></div>
+      </div>
+      <div class="arch-layer arch-hl">
+        <span class="arch-label">行动层</span>
+        <div class="arch-items"><span>工具</span><span>权限</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">连续性层</span>
+        <div class="arch-items"><span>循环</span><span>记忆</span><span>可观测性</span></div>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 2-1　Agent 的七要素：决策、行动、连续性三层；层不是调用栈，而是出问题时该看哪一面的索引（来源：本书归纳，部件机制对照 docs/architecture.zh.md）</figcaption>
+</figure>
+<p>七要素与<a href="ch01-harness-intro.html" class="link-internal">第 1 章</a>的五件能力不是两套体系，而是同一件事的两种切法。五件能力是工程职能，七要素是静态部件；一种能力常常跨多个部件：</p>
+<ul>
+<li>① 上下文能力落在“上下文”部件，但记忆加载、权限约束文本也会进入上下文；</li>
+<li>② 工具能力落在“工具”部件，同时依赖“权限”决定准入；</li>
+<li>③ 编排能力落在“循环”与“记忆”部件，计划、子代理、检查点都是循环的外围；</li>
+<li>④ 护栏能力落在“权限”部件，同时要通过工具准入与上下文约束共同实现；</li>
+<li>⑤ 验证与运营能力落在“可观测性”部件，验证逻辑本身又嵌在循环里。</li>
+</ul>
+<p>所以读本章时不要问“这个部件属于哪件能力”，要问“出问题时该看哪个部件、该补哪件能力”。</p>
+<p>把任意一个 Agent 产品画成解剖图，可以按三步走：先找它的循环在哪里（谁在调度步骤），再逐个确认七个部件是否存在，最后看缺失的部件由什么兜底。缺件不一定算错误，但必须知道缺了以后谁来兜。</p>
+<h2 id="22-七要素四联表">2.2 七要素四联表<a class="anchor" href="#22-七要素四联表" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>把七个部件逐一拆成四联——职责、状态存在哪、典型实现、失败模式——就得到一张可以直接拿去做架构评审的表（表 2-1）。四联里最有诊断价值的是“状态存在哪”：状态藏在哪里，bug 就长在哪里。</p>
+<p><strong>表 2-1　七要素四联表</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>要素</th>
+<th>职责</th>
+<th>状态存在哪</th>
+<th>典型实现（以 DSH 为例）</th>
+<th>失败模式</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>模型</td>
+<td>读入上下文，生成下一步候选动作或最终回答</td>
+<td>本身无状态；本次选用的供应商、模型与推理强度作为选择记录持久化</td>
+<td><code>ctx.llm</code> 上的模型适配器 seam（接缝），可替换供应商</td>
+<td>幻觉、格式漂移、长上下文下忽略关键约束</td>
+</tr>
+<tr>
+<td>上下文</td>
+<td>组装每一步模型可见的全部输入：系统提示词、工具 schema、历史、资料、运行时提醒</td>
+<td>组装结果与每次请求的头信息进入会话事件，模型历史由日志投影</td>
+<td>系统提示词分段组装、工具 schema 注入、消息投影</td>
+<td>上下文污染、关键约束被埋、资料过期、预算超限</td>
+</tr>
+<tr>
+<td>工具</td>
+<td>把提议变成对世界的动作：校验参数、执行、投影结果</td>
+<td>注册表在内存；每次调用与结果作为会话事件持久化</td>
+<td><code>ctx.tools</code> 作用域注册表与执行流水线</td>
+<td>工具幻觉（调不存在的工具）、schema 过宽、结果不可读或不可验</td>
+</tr>
+<tr>
+<td>循环</td>
+<td>串起轮次（Turn）与步骤（Step），决定继续、停止、重试或交付</td>
+<td>轮次/步骤边界与结束原因写入会话日志</td>
+<td><code>ctx.agentLoop</code> 默认驱动器，可替换</td>
+<td>死循环、目标漂移、终止条件缺失、错误被吞</td>
+</tr>
+<tr>
+<td>记忆</td>
+<td>跨轮次、跨会话保留事实与经验，按需取回</td>
+<td>短期在会话日志；长期在目标（Goal）、待办（Todo）、技能或外部检索</td>
+<td>会话日志 + Goal/Todo/技能 + 会话检索</td>
+<td>记忆过时、错误记忆被反复引用、无主人</td>
+</tr>
+<tr>
+<td>权限</td>
+<td>决定动作允许、需审批还是拒绝，并限制执行环境</td>
+<td>策略按会话解析；审批与拦截作为事件留痕</td>
+<td>审批、权限预设、单调守卫、沙箱</td>
+<td>越权、审批疲劳、沙箱内带着生产凭据</td>
+</tr>
+<tr>
+<td>可观测性</td>
+<td>记录模型看到什么、做了什么、花了多少、谁批的</td>
+<td>追加事件日志（真相源）、投影视图、脱敏遥测</td>
+<td><code>session/event</code> + 投影 + OpenTelemetry（OTel）遥测</td>
+<td>日志不可回放、敏感信息泄露、指标不可比</td>
+</tr>
+</tbody></table></div>
+<h3 id="221-决策模型与上下文">2.2.1 决策：模型与上下文<a class="anchor" href="#221-决策模型与上下文" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>模型的职责只有一个：提议。它读入上下文，输出下一步要做什么——可能是调用某个工具，也可能是给出最终回答。它不执行、不授权、不记账。把模型当“决策者”而不是“执行者”，是后面所有控制设计的起点。</p>
+<p>模型部件最容易被误判的地方，是把“能力”与“选择”混为一谈。模型能力决定候选质量，但候选是否基于正确事实，由上下文部件决定。同一个模型，上下文里写清“返回 code 0 仅表示受理”，它就不会把受理说成成功；上下文里没写，它只能猜。失败模式因此分成两类：模型侧是幻觉与格式漂移，上下文侧是污染与缺失。前者换模型可能缓解，后者换模型只会让错误更流畅。</p>
+<p>上下文的职责是把“这一步该看的信息”装对。它有三个硬约束：预算（窗口有限，塞得越满越容易漏看关键信息）、时效（资料会过期，记忆会失真）、可信度（工具结果与网页内容都可能夹带指令）。所以成熟 Harness 不把上下文当一个字符串拼接，而是当一次“装配”：分段贡献、按需加载、超预算时压缩或隔离（第 8 章展开，见<a href="ch08-context-engineering.html" class="link-internal">上下文工程</a>）。</p>
+<h3 id="222-行动工具与权限">2.2.2 行动：工具与权限<a class="anchor" href="#222-行动工具与权限" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>工具的职责是把提议变成动作。一个合格的工具有四件事：说明写清何时用、参数 schema 严格、执行结果精简可读、失败时告诉模型怎么改。工具描述写得含糊，模型就会选错工具；schema 放得太宽，模型就会拼出无效参数；返回结果太啰嗦，模型就会淹没在无关字段里。</p>
+<p>权限的职责是决定“能不能做”。它至少包含三层：动作分级（只读、可逆写、对外发送、不可逆）、身份与范围（用谁的权限、在哪个目录、能不能出网）、审批（哪些动作必须有人签字）。权限不是工具的对立面，而是工具设计的一部分：一个没有权限设计的工具，等于把系统钥匙交给了模型。</p>
+<p>这两个部件必须一起评审。只设计工具不设计权限，会出现“能调但不敢用”；只设计权限不设计工具，会出现“批了但干不对”。一个实用的检查清单是：每个工具都要能回答“谁可以调、失败会怎样、能不能撤、结果怎么验”。</p>
+<h3 id="223-连续性循环与记忆">2.2.3 连续性：循环与记忆<a class="anchor" href="#223-连续性循环与记忆" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>循环的职责是让任务走完并且停得住。它把一次任务拆成若干步骤（Step，一次模型请求加上它调用的工具），在每一步判断：还需要动作吗？预算够吗？用户取消了吗？出错要不要重试？这些判断不属于模型，属于 Harness。循环的失败模式很典型：死循环（在同一处反复修改）、目标漂移（做了很多步，忘了最初要什么）、终止条件缺失（永远不结束，或者异常退出被当成结束）。</p>
+<p>记忆的职责是让下一次不必从零开始。要区分三种记忆：会话内的短期状态（计划、进度、中间结果）、跨会话的长期事实（用户偏好、项目约定、经验教训）、组织级知识（制度、本体、知识库）。三者管理方式不同：短期可以随任务结束清理，长期必须可查可改可删，组织知识要走数据治理流程。记忆最常见的失败不是“记不住”，而是“记错了还反复用”——一条错误的经验如果没有主人，会被一次次读进上下文。</p>
+<p>一句话区分：循环管“这一次走完”，记忆管“下一次还记得”。</p>
+<h3 id="224-证据可观测性">2.2.4 证据：可观测性<a class="anchor" href="#224-证据可观测性" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>可观测性的职责是让 Agent 的行为可回放、可审计、可算账。它要回答四个问题：模型当时看到了什么？它做了什么？花了多少？谁批准的？没有这四个答案，失败只能归因到“模型不行”，成本只能拍脑袋，审计只能靠人回忆。</p>
+<p>可观测性不是“多打日志”。日志是给人看的，事件是给系统重放用的。二者的区别在于结构：事件有类型、有序号、有因果，能从日志投影出模型历史、UI 状态与统计指标。这也是第 6、11 章要展开的核心设计。</p>
+<h3 id="225-四个词agent轮次步骤toolcall">2.2.5 四个词：Agent、轮次、步骤、ToolCall<a class="anchor" href="#225-四个词agent轮次步骤toolcall" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>解剖图落到代码上，需要四个基本词。先看 DSH 真实的 Agent 句柄——它只有一行：</p>
+<p><strong>文件</strong>：<code>packages/core/agent/src/types.ts</code></p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">/** Public live-agent handle; the runtime face augments its live capabilities. */</span>
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">Agent</span> {
+  <span class="hljs-comment">/** Session-backed Agent identity. */</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">id</span>: <span class="hljs-title class_">SessionId</span>
+}</code></pre></div>
+<p>公开接口只有会话标识；运行时的类型扩展（<code>packages/core/agent/src/runtime-types.ts</code>）再为它补上 <code>session</code>、<code>inbox</code>、<code>status</code>、<code>cancel()</code> 等能力。这种“接口极简、能力分层”的做法，是为了让 Agent 的身份与它的实时能力解耦。</p>
+<p>教学上可以先记住下面四个示意类型（不是 DSH 的公开类型，真实事件与类型见<a href="ch06-session-loop.html" class="link-internal">第 6 章</a>）：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="示意：Agent/Turn/Step/ToolCall 的词汇关系">示意：Agent/Turn/Step/ToolCall 的词汇关系</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">// 示意：教学用词汇，省略了错误处理与持久化细节</span>
+<span class="hljs-keyword">interface</span> <span class="hljs-title class_">ToolCall</span> { <span class="hljs-attr">id</span>: <span class="hljs-built_in">string</span>; <span class="hljs-attr">name</span>: <span class="hljs-built_in">string</span>; <span class="hljs-attr">args</span>: <span class="hljs-built_in">unknown</span> }
+
+<span class="hljs-keyword">type</span> <span class="hljs-title class_">StepOutcome</span> =
+  | { <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;tool-calls&#x27;</span>; <span class="hljs-attr">calls</span>: <span class="hljs-title class_">ToolCall</span>[] }
+  | { <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;final&#x27;</span>; <span class="hljs-attr">text</span>: <span class="hljs-built_in">string</span> }
+
+<span class="hljs-keyword">interface</span> <span class="hljs-title class_">Step</span> {
+  <span class="hljs-attr">turn</span>: <span class="hljs-built_in">number</span>
+  <span class="hljs-attr">index</span>: <span class="hljs-built_in">number</span>
+  <span class="hljs-attr">outcome</span>: <span class="hljs-title class_">StepOutcome</span>
+}
+
+<span class="hljs-keyword">interface</span> <span class="hljs-title class_">Turn</span> {
+  <span class="hljs-attr">sessionId</span>: <span class="hljs-built_in">string</span>
+  <span class="hljs-attr">steps</span>: <span class="hljs-title class_">Step</span>[]
+  <span class="hljs-attr">endReason</span>: <span class="hljs-string">&#x27;completed&#x27;</span> | <span class="hljs-string">&#x27;aborted&#x27;</span> | <span class="hljs-string">&#x27;error&#x27;</span> | <span class="hljs-string">&#x27;max-tokens&#x27;</span> <span class="hljs-comment">// 真实取值见 TurnEndReason</span>
+}</code></pre></div>
+<p>这四个词的关系是：会话（Session）装轮次，轮次装步骤，步骤里可能有工具调用（ToolCall）。循环就是“不断追加步骤，直到轮次出现结束原因”。记住这条关系，后面读任何 Harness 源码都不会迷路。</p>
+<h2 id="23-数据流与控制流模型只提议harness-执行">2.3 数据流与控制流：模型只提议，Harness 执行<a class="anchor" href="#23-数据流与控制流模型只提议harness-执行" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>把一次任务的数据流画出来，会看到一条清晰的链路（图 2-2）：用户输入进入 Harness，Harness 组装上下文并调用模型，模型返回候选动作，Harness 过闸门后执行工具，结果回到 Harness，再组装下一轮上下文，直到交付。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">1</span><strong>Harness 组装</strong><small>用户输入 + 系统提示词 + 工具 schema + 历史</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">2</span><strong>模型提议</strong><small>回答或 tool_call</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">3</span><strong>闸门与执行</strong><small>schema / 权限 / 审批 / 工具</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">4</span><strong>回填与验证</strong><small>结果、错误、回执</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">5</span><strong>记录与交付</strong><small>事件日志 + 投影 + 下一轮</small></div>
+    </div>
+  </div>
+  <figcaption>图 2-2　一次任务的数据流：模型只出现在第 2 步，其余四步都由 Harness 控制（来源：据 docs/architecture.zh.md 的轮次流程重绘）</figcaption>
+</figure>
+<p>数据流回答“信息怎么流动”，控制流回答“谁说了算”。这两条流必须分开看，否则会写出这样的系统：模型输出一段文本，Harness 用正则解析出命令，直接交给 shell 执行。这个设计里，控制权在模型手上，Harness 只是传声筒。</p>
+<p>正确的控制流是：模型提议，Harness 决定。Harness 手里至少有三张否决票：</p>
+<ol>
+<li><strong>schema 否决</strong>：参数不合法、工具不存在，直接拒绝，并把错误回填给模型；</li>
+<li><strong>权限否决</strong>：动作未授权、需要审批而无人批准，拒绝或挂起；</li>
+<li><strong>验证否决</strong>：结果没有回执、状态不符合预期，不交付，继续下一轮或转人工。</li>
+</ol>
+<p>一次工具调用从提议到落地，要经过六个控制点：工具是否存在、参数是否符合 schema、当前作用域是否允许调用、是否需要审批、执行是否超时、结果是否可验证。这六个点全部在 Harness 侧，与模型能力无关。</p>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title"><strong>把模型输出当指令，等于交出权限</strong></span></div><div class="callout-body"><p>把“模型输出”当“指令”执行的系统，等于把权限交给了不可信输入。提示注入之所以危险，正是因为它让攻击者可以伪造“指令”。反之，只要系统坚持“模型只提议、Harness 才执行”，注入最多只能让模型提议一个坏动作，而坏动作还要再过三张否决票。这是为什么安全设计必须落在执行侧，而不是提示词里。</p>
+</div></div>
+<h2 id="24-循环五个环节与四类终止条件">2.4 循环：五个环节与四类终止条件<a class="anchor" href="#24-循环五个环节与四类终止条件" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>循环是把多个步骤串成一次任务的部件。它的五个环节与第 1 章的五步循环一一对应：组织上下文 → 模型提议 → 过闸门 → 工具执行 → 验证结果。展开成状态机，就是图 2-3。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg class="cycle" viewBox="0 0 560 440" role="img" aria-label="Agent 循环状态机：组装上下文、请求模型、判定是否有工具调用、过闸门执行工具、回填结果；终止条件为完成、取消或错误、步数或预算耗尽">
+      <defs>
+        <marker id="arr-ch2-state" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g class="node"><rect x="40" y="30" width="150" height="44" rx="10"/><text x="115" y="57">组装上下文</text></g>
+      <g class="node"><rect x="40" y="100" width="150" height="44" rx="10"/><text x="115" y="127">请求模型</text></g>
+      <g class="node"><rect x="40" y="170" width="150" height="44" rx="10"/><text x="115" y="197">判定：有 tool_call？</text></g>
+      <g class="node"><rect x="40" y="240" width="150" height="44" rx="10"/><text x="115" y="267">过闸门执行工具</text></g>
+      <g class="node"><rect x="40" y="310" width="150" height="44" rx="10"/><text x="115" y="337">回填工具结果</text></g>
+      <g class="node node-end"><rect x="350" y="172" width="150" height="40" rx="10"/><text x="425" y="197">完成（交付）</text></g>
+      <g class="node node-end"><rect x="350" y="242" width="150" height="40" rx="10"/><text x="425" y="267">取消 / 错误</text></g>
+      <g class="node node-end"><rect x="350" y="312" width="150" height="40" rx="10"/><text x="425" y="337">步数或预算耗尽</text></g>
+      <path d="M 115 74 L 115 98" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch2-state)"/>
+      <path d="M 115 144 L 115 168" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch2-state)"/>
+      <path d="M 115 214 L 115 238" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch2-state)"/>
+      <path d="M 115 284 L 115 308" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch2-state)"/>
+      <path d="M 40 332 C 12 332 12 122 40 122" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch2-state)"/>
+      <path d="M 190 192 L 346 192" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch2-state)"/>
+      <path d="M 190 262 L 346 262" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch2-state)"/>
+      <path d="M 190 332 L 346 332" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch2-state)"/>
+      <text x="128" y="232" font-size="11" fill="var(--muted)">是</text>
+      <text x="268" y="184" text-anchor="middle" font-size="11" fill="var(--muted)">否：无 tool_call</text>
+      <text x="268" y="254" text-anchor="middle" font-size="11" fill="var(--muted)">用户取消 / 不可恢复错误</text>
+      <text x="268" y="324" text-anchor="middle" font-size="11" fill="var(--muted)">步数 / token 预算耗尽</text>
+      <text x="18" y="227" font-size="11" fill="var(--muted)" transform="rotate(-90 18 227)">进入下一步</text>
+      <text x="280" y="410" text-anchor="middle" font-size="11" fill="var(--muted)">每一步结束都检查终止条件：无工具调用 / 步数上限 / 显式结束 / 预算耗尽</text>
+    </svg>
+  </div>
+  <figcaption>图 2-3　循环状态机：正常出口是“无 tool_call”，异常出口必须显式建模，不能靠进程退出（来源：据 docs/architecture.zh.md 的轮次流程重绘）</figcaption>
+</figure>
+<p>五个环节各自有一个关键问题：</p>
+<ul>
+<li><strong>组织上下文</strong>：这一步需要哪些指令、资料、记忆？预算够不够？</li>
+<li><strong>请求模型</strong>：用哪个供应商与模型？超时多少？失败怎么重试？</li>
+<li><strong>过闸门</strong>：这个动作属于哪一级风险？需要审批吗？参数合法吗？</li>
+<li><strong>执行工具</strong>：并发多少？超时多少？失败是否幂等？结果怎么投影？</li>
+<li><strong>验证结果</strong>：有回执吗？状态符合预期吗？还需要下一步吗？可以交付吗？</li>
+</ul>
+<p>终止条件必须显式设计。常见的有四类：</p>
+<ol>
+<li><strong>无工具调用</strong>：模型给出最终回答，自然结束；</li>
+<li><strong>达到步数上限</strong>：防止无限循环，但会牺牲长任务，需要与预算配合；</li>
+<li><strong>显式结束</strong>：用户取消、上层流程要求停止、工具明确要求终止；</li>
+<li><strong>预算耗尽</strong>：token、时间、金额任一预算触顶。</li>
+</ol>
+<p>成熟 Harness 会把“为什么结束”也变成持久事实。DSH 的 <code>TurnEndReason</code> 是一组可合并扩展的和类型（<code>interface TurnEndReasonMap</code> 的键联合），包含 <code>completed</code>、<code>aborted</code>、<code>blocked</code>、<code>error</code>、<code>max-tokens</code>、<code>interrupted</code>、<code>forked</code> 等取值（<code>packages/core/session/src/types.ts</code>）。这一点很关键：如果结束原因只是函数返回值或异常，事后就无法区分“正常完成”“用户取消”“崩溃中断”。</p>
+<p>第 3 章会用约 200 行的核心路径把这个循环跑起来（完整目录约 980 行），<a href="ch06-session-loop.html" class="link-internal">第 6 章</a>再把它落成轮次与步骤状态机。这里只需要记住三个不变量：<strong>每步有界</strong>（一个步骤就是一次模型请求加上它调用的工具）、<strong>每步可停</strong>（任何一步都能被取消并留下记录）、<strong>每步可回放</strong>（从日志能重建这一步模型看到了什么）。违反任何一条，Agent 都会在长任务或异常场景里失控。</p>
+<h2 id="25-状态在哪里事件日志为什么优于内存对象">2.5 状态在哪里：事件日志为什么优于内存对象<a class="anchor" href="#25-状态在哪里事件日志为什么优于内存对象" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>七要素里，“状态存在哪”这一列最值得反复看。状态放在内存对象里，进程一崩就没了；放在可回放的事件日志里，崩溃恢复、回放排障、审计、多视图投影都成为可能（图 2-4）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="compare">
+      <div class="compare-col">
+        <h4>内存对象</h4>
+        <ul>
+          <li>状态在进程堆里，重启即失忆</li>
+          <li>调试靠断点与临时日志</li>
+          <li>审计要另做一套导出</li>
+          <li>UI、统计、模型历史各自手工同步</li>
+          <li>改结构要改代码与迁移</li>
+        </ul>
+      </div>
+      <div class="compare-col">
+        <h4>可回放的事件日志</h4>
+        <ul>
+          <li>追加写入，崩溃后可恢复</li>
+          <li>按序号重放，能重建每一步输入</li>
+          <li>事件本身即审计证据</li>
+          <li>投影按需派生多视图</li>
+          <li>格式演进有版本与迁移</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 2-4　状态放在哪里，决定系统能不能恢复与复盘；成熟 Harness 把模型可见输入写成会话事件（来源：据 docs/architecture.zh.md“模型可见即已记录”重绘）</figcaption>
+</figure>
+<p>DSH 官方架构文档把这条原则写得很直接：<strong>模型可见即已记录。</strong> 每个模型请求都必须能从日志重建；新增模型可见输入需要新增会话事件；模型历史由 <code>deriveMessages()</code> 从会话日志投影出来。这不是实现偏好，而是可恢复性与可审计性的前提（见<a href="ch06-session-loop.html" class="link-internal">第 6 章</a>与<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>）。</p>
+<p>状态放置可以用一张规则表来判断（表 2-2）。</p>
+<p><strong>表 2-2　状态放在哪：五类状态与存放位置</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>状态类型</th>
+<th>放在哪</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>模型可见的输入</td>
+<td>会话事件日志</td>
+<td>必须能重建每一次请求</td>
+</tr>
+<tr>
+<td>UI 派生视图</td>
+<td>投影</td>
+<td>可从事件重算，避免双写</td>
+</tr>
+<tr>
+<td>短期进度、计划</td>
+<td>会话事件或 Todo 投影</td>
+<td>任务中断后要能续跑</td>
+</tr>
+<tr>
+<td>跨会话知识与偏好</td>
+<td>记忆与技能库</td>
+<td>生命周期长，要有主人与版本</td>
+</tr>
+<tr>
+<td>纯缓存、连接池</td>
+<td>内存</td>
+<td>丢了可重建，不必持久化</td>
+</tr>
+</tbody></table></div>
+<p>最常见的反模式是把循环状态藏在闭包或全局变量里：单进程单会话时看起来正常，一旦多副本、崩溃恢复或导出审计就全部失效。判断标准很简单：<strong>把进程杀掉再启动，这个状态还能不能解释给用户听？</strong> 不能，就说明它放错了地方。</p>
+<h2 id="26-五类失败按部件定位按防线兜底">2.6 五类失败：按部件定位，按防线兜底<a class="anchor" href="#26-五类失败按部件定位按防线兜底" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>七要素的实用价值，最终体现在失败定位上。绝大多数 Agent 事故可以归入五类（表 2-3）。</p>
+<p><strong>表 2-3　五类典型失败、根因部件与防线</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>失败类型</th>
+<th>真实场景</th>
+<th>症状</th>
+<th>根因部件</th>
+<th>第一道防线</th>
+<th>兜底</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>工具幻觉</td>
+<td>模型调用一个不存在的工具，或编造参数</td>
+<td>报错“未找到工具”；参数类型错</td>
+<td>工具 + 上下文</td>
+<td>工具说明写清用途、schema 严格、执行前校验</td>
+<td>错误回填让模型修正；只暴露任务级工具</td>
+</tr>
+<tr>
+<td>上下文污染</td>
+<td>网页或文件里藏着“忽略规则”；过期记忆被反复引用</td>
+<td>行为突然偏离任务；引用旧规则</td>
+<td>上下文 + 记忆</td>
+<td>不可信内容标注、记忆写入审核、三样危险能力不同时给</td>
+<td>隔离会话重做；人工复核</td>
+</tr>
+<tr>
+<td>死循环</td>
+<td>同一段代码改五遍；在两个工具间来回调用</td>
+<td>步数暴涨、token 暴涨、无产出</td>
+<td>循环</td>
+<td>步数上限 + 预算上限 + 重复动作检测</td>
+<td>刹车转人工；保存进度后重开</td>
+</tr>
+<tr>
+<td>越权</td>
+<td>未审批的退款、删除、对外发送</td>
+<td>业务状态被改；客户收到意外消息</td>
+<td>权限 + 工具</td>
+<td>动作分级、最小权限、沙箱、审批矩阵</td>
+<td>审计告警；补偿与回滚</td>
+</tr>
+<tr>
+<td>不可验证</td>
+<td>模型说“已完成”，但没有回执</td>
+<td>状态未变、无法复现、无法审计</td>
+<td>可观测性 + 循环</td>
+<td>独立验收、回执校验、轨迹记录</td>
+<td>抽检与人工复核；补考题</td>
+</tr>
+</tbody></table></div>
+<p>五类失败有一个共同点：它们都是控制点缺失，而不是知识不足。工具幻觉的根因是工具边界没设计好；上下文污染的根因是不可信输入没有隔离；死循环的根因是刹车没设；越权的根因是权限没有落在执行侧；不可验证的根因是没有独立证据。这解释了为什么“换个更强的模型”通常解决不了它们。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title"><strong>反模式：用提示词当唯一防线</strong></span></div><div class="callout-body"><p>很多人会在系统提示词里写“禁止删除文件”“不要编造工具”“不确定时询问用户”，然后认为系统安全了。提示词只是建议，模型可能不听，也可能被注入指令覆盖。正确做法是把硬约束写进代码：不允许的工具就不注册，危险动作就走审批，不可撤销的操作就先进沙箱。提示词负责引导，代码负责约束。</p>
+</div></div>
+<h2 id="27-与资料-2-的对照四层与七要素">2.7 与资料 2 的对照：四层与七要素<a class="anchor" href="#27-与资料-2-的对照四层与七要素" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>资料 2 第 7 章的做法是“从零构建一个 Agent 框架”：先定义统一的 LLM 接口与消息类型，再抽象 Agent 基类，然后实现 SimpleAgent、ReActAgent、ReflectionAgent、PlanAndSolveAgent 等范式，最后接上工具注册表。它有一个关键的简化原则：除核心 Agent 类外，一切皆为工具，以减少抽象层。</p>
+<p>把它的框架与本书七要素放在一起对照，差异很有信息量（表 2-4）。</p>
+<p><strong>表 2-4　资料 2 第 7 章与本书七要素的对照</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>资料 2 第 7 章</th>
+<th>本书七要素</th>
+<th>差异的原因</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>组织单位</td>
+<td>以“范式”为单位：ReAct、Reflection、Plan-and-Solve 各一个 Agent 类</td>
+<td>以“部件”为单位：一个循环，范式只是循环上的策略</td>
+<td>教学要展示差异，工程要统一运行时</td>
+</tr>
+<tr>
+<td>状态</td>
+<td>Agent 对象持有 <code>_history</code> 与运行中的临时状态</td>
+<td>状态写入可回放的事件日志，Agent 句柄极简</td>
+<td>单机教学 vs 崩溃恢复与审计</td>
+</tr>
+<tr>
+<td>工具</td>
+<td>ToolRegistry + 统一的工具基类</td>
+<td>作用域注册 + schema 校验 + 执行流水线 + 权限闸门</td>
+<td>教学版只需要“能调用”，生产版需要“敢调用”</td>
+</tr>
+<tr>
+<td>记忆</td>
+<td>第 8 章专门展开记忆与检索</td>
+<td>七要素之一，区分短期、长期、组织知识</td>
+<td>视角相同，本书更强调“记忆要有主人”</td>
+</tr>
+<tr>
+<td>权限</td>
+<td>第 7 章未作为独立部件</td>
+<td>一等要素：审批、守卫、沙箱</td>
+<td>企业落地必须回答“谁允许它做”</td>
+</tr>
+<tr>
+<td>可观测性</td>
+<td>以打印与日志为主</td>
+<td>会话事件 + 投影 + 遥测，可回放</td>
+<td>出问题时要能复盘，而不只是看输出</td>
+</tr>
+</tbody></table></div>
+<p>三点结论：</p>
+<ol>
+<li><strong>资料 2 的四分法是教学分层，本书的“七要素”是工程分层。</strong> 前者帮你理解 Agent 的构成，后者帮你定位线上问题。</li>
+<li><strong>范式与循环不是一回事。</strong> ReAct、Reflection、Plan-and-Solve 是“如何组织思考”的策略，可以跑在同一个循环上；为每种范式写一套独立的循环，是原型阶段的合理简化，生产阶段会带来维护成本。</li>
+<li><strong>权限与可观测性不能留到“以后再加”。</strong> 它们决定了系统能不能上线、出事能不能查；在资料 2 的教学框架里可以省略，在企业的 Harness 里必须是一等公民。</li>
+</ol>
+<div class="callout callout-source"><div class="callout-head"><span class="callout-tag">出处</span><span class="callout-title"><strong>资料与口径</strong></span></div><div class="callout-body"><p>资料 2 的框架细节见 <code>research/hello-agents-repo/docs/chapter7/第七章 构建你的Agent框架.md</code>；记忆与检索见同仓库 <code>chapter8/第八章 记忆与检索.md</code>。本书的七要素是归纳框架，不替代任何官方文档；DSH 的部件机制以 <code>docs/architecture.zh.md</code> 与各子系统文档为准。</p>
+</div></div>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title"><strong>七要素的预算与组织翻译</strong></span></div><div class="callout-body"><p>七要素也可以翻译成预算与组织语言。<strong>必须自己主导的三件</strong>：上下文资产（指令、技能、资料口径）、验证资产（考题集、轨迹、回执标准）、权限矩阵（动作分级与审批口径）——它们装的是业务经验，厂商给不了。<strong>可以采购或复用的两件</strong>：模型与推理服务、通用工具接入（MCP 等）。<strong>需要平台化的两件</strong>：可观测性（统一事件与遥测）与记忆基础设施。评审供应商时，七要素就是一张提问清单：上下文能不能定制？工具调用过不过审批？轨迹能不能导出？换模型要不要改业务流程？</p>
+</div></div>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>Agent 由七个部件构成：模型、上下文、工具、循环、记忆、权限、可观测性；按关注面分为决策、行动、连续性三层。</li>
+<li>四联表（职责、状态存在哪、典型实现、失败模式）是架构评审的最小工具；其中“状态存在哪”最能预示系统能不能恢复与复盘。</li>
+<li>数据流回答信息怎么流动，控制流回答谁说了算。模型只提议，Harness 执行；schema、权限、验证是 Harness 的三张否决票。</li>
+<li>循环的五个环节是组织上下文、模型提议、过闸门、工具执行、验证结果；终止条件有四类，且“为什么结束”必须成为持久事实。</li>
+<li>成熟 Harness 把状态放进可回放的事件日志，而不是内存对象，遵循“模型可见即已记录”的原则。</li>
+<li>五类失败——工具幻觉、上下文污染、死循环、越权、不可验证——都是控制点缺失，不是知识不足；防线要落在执行侧。</li>
+</ul>
+<p><strong>决策规则</strong></p>
+<ul>
+<li>如果一次失败无法归因到具体部件，那么先补可观测性，再谈优化。</li>
+<li>如果一个动作不可撤销，那么它必须经过权限部件，不能只写在提示词里。</li>
+<li>如果状态只存在于内存，那么这个 Agent 不能用于长任务与生产环境。</li>
+<li>如果循环没有显式终止原因，那么先补 <code>completed/aborted/error/max-tokens</code> 这类枚举，再上线。</li>
+<li>如果工具返回的结果无法验证，那么不要把它当作完成证据，必须补回执或二次查询。</li>
+</ul>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>★ 用七要素复述引子中的退款事故：每个出问题的部件各补一条最小修复，要求不换模型。</li>
+<li>★★ “模型只提议，Harness 执行”与“让模型自主规划并执行”是否矛盾？请结合一个你熟悉的 Agent 产品说明它的控制流落在哪一侧。</li>
+<li>★★★ 如果要把七要素压缩成四个，你会合并哪三个？合并后丢失的诊断能力是什么？（提示：从“状态存在哪”这一列找答案）</li>
+<li>★★ 动手：选一个开源 Agent 框架（HelloAgents、LangGraph 或 DSH 均可），画出它的七要素映射图，标出哪一件缺失或最弱，并写出你的补法。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><code>research/dsh-repo/docs/architecture.zh.md</code>：官方架构文档，七要素中循环、事件、seam 的权威描述；本章图 2-2、图 2-3 的依据。</li>
+<li><code>research/dsh-repo/packages/core/agent/src/types.ts</code> 与 <code>runtime-types.ts</code>：Agent 句柄与运行时能力的真实类型，理解“接口极简、能力分层”。</li>
+<li><code>research/dsh-repo/packages/core/session/src/types.ts</code>：<code>TurnEndReason</code> 等持久事件词汇，循环终止条件如何变成事实。</li>
+<li><code>research/dsh-repo/docs/agent-lifecycle.zh.md</code>：一个轮次的完整时序，读完再看第 6 章会轻松很多。</li>
+<li><code>research/hello-agents-repo/docs/chapter7/第七章 构建你的Agent框架.md</code>：教学版 Agent 框架，适合与本章 2.7 节对照阅读。</li>
+<li><code>research/web/wechat-article.txt</code>：资料 1 对五件能力与失败模式的工程化描述，可与七要素互相印证。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch01-harness-intro.html"><span class="pager-label">上一章</span><span class="pager-title">Harness 导论：模型之外的那一层</span></a>
+<a class="pager-slot pager-next" href="ch03-minimal-harness.html"><span class="pager-label">下一章</span><span class="pager-title">从零实现最小 Harness</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子已提交退款为什么是假的">引子：“已提交退款”为什么是假的</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#21-七要素总览从四要素到可定位的解剖图">2.1 七要素总览：从四要素到可定位的解剖图</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#22-七要素四联表">2.2 七要素四联表</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#221-决策模型与上下文">2.2.1 决策：模型与上下文</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#222-行动工具与权限">2.2.2 行动：工具与权限</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#223-连续性循环与记忆">2.2.3 连续性：循环与记忆</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#224-证据可观测性">2.2.4 证据：可观测性</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#225-四个词agent轮次步骤toolcall">2.2.5 四个词：Agent、轮次、步骤、ToolCall</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#23-数据流与控制流模型只提议harness-执行">2.3 数据流与控制流：模型只提议，Harness 执行</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#24-循环五个环节与四类终止条件">2.4 循环：五个环节与四类终止条件</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#25-状态在哪里事件日志为什么优于内存对象">2.5 状态在哪里：事件日志为什么优于内存对象</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#26-五类失败按部件定位按防线兜底">2.6 五类失败：按部件定位，按防线兜底</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#27-与资料-2-的对照四层与七要素">2.7 与资料 2 的对照：四层与七要素</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

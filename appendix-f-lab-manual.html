@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>附录 F 实验环境与评分手册 · Agent Harness 原理与工程</title>
+<meta name="description" content="附录 F 实验环境与评分手册 附录体例 ：本附录不设学习目标、引子、本章小结与思考题；图、表以附录字母编号（如 图 A-1、表 E-1），不占用正文章号。 读完 第 18 章 ，你大概能复述三层评估；但要向老板证明“新版本真的更好”，需要的不是论述，而是一条可重复执行的命令。打开 harness-textbook/lab ，先敲 node grade.mjs ：七行表格、81 项检查、退出码 0。请注意，那是环境的体检报告，不是你的成绩——默认判定的是参考实现 solution.mjs 。换成 node grade.mjs --starter ，表格立刻变红，那才是学员的起点。本附录只回答四件事：环境怎么装、7 个实验做什么、分数从哪来、坏了怎么修。命令、路径与导出名以 lab/ 真实文件为准；书里有出入，以代码为准。 如何使用本手册 本手册面向三类读者。 自学者 按六步走：自检、读场景 README、只改 starter.mjs 、用单场景 check.mjs --starter 逐项变绿、用 node grade.mjs --starter 全量判定、卡住时对照 solution.mjs 。 教师 用 node grade.mjs --json 保存快照，配合 git diff 抽查 check.mjs ，把 81 项检查当验收底稿。 平台团队 可把 lab/ 作为最小模板，按 第 22 章 的 Golden Path 改成内部脚手架。 最重要的约定只有一条： 默认评分对象是 solution.mjs ；学员要用 --starter 评自己的 starter.mjs 。评分器与判定器都遵循这条约定；忘记加 --starter ，看到的永远是“参考实现 100 分”。 本附录与 附录 D 分工不同：D 是 28 个纸面实验与思考题答案，本附录是 7 个可运行、可判定的实验">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">附录</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item is-current"><a href="appendix-f-lab-manual.html" aria-current="page"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">附录</span>
+<span class="doc-part">附录</span>
+<span class="doc-reading">约 34 分钟 · 14,242 字</span></div>
+<div class="doc-body">
+<h1 id="附录-f-实验环境与评分手册">附录 F　实验环境与评分手册<a class="anchor" href="#附录-f-实验环境与评分手册" aria-label="本节锚点" title="锚点">#</a></h1>
+<blockquote>
+<p><strong>附录体例</strong>：本附录不设学习目标、引子、本章小结与思考题；图、表以附录字母编号（如 图 A-1、表 E-1），不占用正文章号。</p>
+</blockquote>
+<p>读完<a href="ch18-evaluation-engineering.html" class="link-internal">第 18 章</a>，你大概能复述三层评估；但要向老板证明“新版本真的更好”，需要的不是论述，而是一条可重复执行的命令。打开 <code>harness-textbook/lab</code>，先敲 <code>node grade.mjs</code>：七行表格、81 项检查、退出码 0。请注意，那是环境的体检报告，不是你的成绩——默认判定的是参考实现 <code>solution.mjs</code>。换成 <code>node grade.mjs --starter</code>，表格立刻变红，那才是学员的起点。本附录只回答四件事：环境怎么装、7 个实验做什么、分数从哪来、坏了怎么修。命令、路径与导出名以 <code>lab/</code> 真实文件为准；书里有出入，以代码为准。</p>
+<h2 id="如何使用本手册">如何使用本手册<a class="anchor" href="#如何使用本手册" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>本手册面向三类读者。<strong>自学者</strong>按六步走：自检、读场景 README、只改 <code>starter.mjs</code>、用单场景 <code>check.mjs --starter</code> 逐项变绿、用 <code>node grade.mjs --starter</code> 全量判定、卡住时对照 <code>solution.mjs</code>。<strong>教师</strong>用 <code>node grade.mjs --json</code> 保存快照，配合 <code>git diff</code> 抽查 <code>check.mjs</code>，把 81 项检查当验收底稿。<strong>平台团队</strong>可把 <code>lab/</code> 作为最小模板，按<a href="ch22-platform-operations.html" class="link-internal">第 22 章</a>的 Golden Path 改成内部脚手架。</p>
+<p>最重要的约定只有一条：<strong>默认评分对象是 <code>solution.mjs</code>；学员要用 <code>--starter</code> 评自己的 <code>starter.mjs</code></strong>。评分器与判定器都遵循这条约定；忘记加 <code>--starter</code>，看到的永远是“参考实现 100 分”。</p>
+<p>本附录与<a href="appendix-d-labs.html" class="link-internal">附录 D</a>分工不同：D 是 28 个纸面实验与思考题答案，本附录是 7 个可运行、可判定的实验。单场景 11–13 项，全量 81 项；先做单场景，再做全量。</p>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span><span class="callout-title">如果只想确认环境是否完好，运行 <code>node grade.mjs</code>，看到 7/7 且退出码 0 就够；如果在完成作业，运行 <code>node grade.mjs --starter</code>，并优先用单场景命令定位；如果要做课堂验收，运行 <code>node grade.mjs --json</code> 存档，并抽查 <code>check.mjs</code> 的版本；如果想加自己的实验，直接跳到“如何扩展新场景”。</span></div><div class="callout-body">
+</div></div>
+<h2 id="环境安装三种方式一条底线">环境安装：三种方式，一条底线<a class="anchor" href="#环境安装三种方式一条底线" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>底线只有一条：<strong>Node.js &gt;= 18</strong>（<code>lab/package.json</code> 的 <code>engines</code> 要求；推荐 Node 20 LTS，Docker 与 devcontainer 亦固定 20）。低于 18 不支持（用了 ESM 顶层 <code>await</code> 等能力）。本附录在 Node v24.21.0 上实测：参考实现 81/81，学员版初始 8/81。</p>
+<p>还有三条“不需要”：不需要 <code>npm install</code>（零第三方依赖）、不需要联网、不需要 API Key。默认 <code>HARNESS_PROVIDER=mock</code>，模型响应与故障由确定性脚本生成，同一输入同一输出。</p>
+<p><strong>方式 A：本机裸 Node（推荐）。</strong> 适合自学者、CI 与频繁改代码：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">bash</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-bash"><span class="hljs-built_in">cd</span> harness-textbook/lab
+node --version          <span class="hljs-comment"># 应输出 v18.x 或更高</span>
+node grade.mjs          <span class="hljs-comment"># 环境自检：参考实现应 7/7，退出码 0</span>
+node grade.mjs --list   <span class="hljs-comment"># 列出 7 个场景</span></code></pre></div>
+<p>还有两组等价入口：<code>npm run grade</code>、<code>npm run grade:starter</code>、<code>npm run s01:starter</code> 等来自 <code>package.json</code>；<code>make grade</code>、<code>make grade-starter</code>、<code>make s01-starter</code> 等来自 <code>Makefile</code>。它们只是转调 <code>node</code>，不安装依赖；<code>make clean</code> 可清理 <code>.tmp*</code>。</p>
+<p><strong>方式 B：Docker。</strong> 适合不想装 Node 或需要统一环境的课堂：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">bash</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-bash"><span class="hljs-built_in">cd</span> harness-textbook/lab
+docker build -t harness-lab .
+docker run --<span class="hljs-built_in">rm</span> harness-lab                          <span class="hljs-comment"># 默认 node grade.mjs</span>
+docker run --<span class="hljs-built_in">rm</span> harness-lab node grade.mjs --starter <span class="hljs-comment"># 判定学员版</span></code></pre></div>
+<p>镜像构建时会执行 <code>RUN node grade.mjs</code>：参考实现必须 7/7，失败即环境损坏，不是你的代码问题。</p>
+<p><strong>方式 C：VS Code devcontainer。</strong> 适合需要补全与调试的场景：装 VS Code 与 Dev Containers 扩展，打开 <code>harness-textbook/lab</code>，选择 Reopen in Container；容器创建后 <code>postCreateCommand</code> 自动执行 <code>node --version &amp;&amp; node grade.mjs</code>。若没有识别 <code>devcontainer/devcontainer.json</code>，把 <code>devcontainer/</code> 重命名为 <code>.devcontainer/</code> 再重开即可。容器预装 Node 20 与 ESLint、Prettier、Makefile Tools、EditorConfig、YAML 插件。</p>
+<p><strong>可选：本地 Mock HTTP 服务。</strong> 评分全程在进程内调用 Mock，无需端口；要观察 OpenAI 兼容协议，可运行 <code>node mock/llm-server.mjs</code>（随机端口）或 <code>PORT=8787 node mock/llm-server.mjs</code>，用 <code>curl http://127.0.0.1:8787/health</code> 检查。请求体支持 <code>mock_faults</code>，如 <code>[&quot;429&quot;, &quot;none&quot;]</code>。</p>
+<p><strong>表 F-1　三种运行方式：A 最快、B 最一致、C 最适合写代码（来源：<code>lab/README.md</code>）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>方式</th>
+<th>前置</th>
+<th>首次验证</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>A 裸 Node</td>
+<td>Node &gt;= 18，无需 <code>npm install</code></td>
+<td><code>node grade.mjs</code></td>
+<td>自学者、CI、频繁改代码</td>
+</tr>
+<tr>
+<td>B Docker</td>
+<td>Docker Engine</td>
+<td><code>docker build -t harness-lab .</code> 后运行镜像</td>
+<td>不想装 Node、课堂统一环境</td>
+</tr>
+<tr>
+<td>C devcontainer</td>
+<td>VS Code + Dev Containers</td>
+<td>Reopen in Container，自动自检</td>
+<td>需要补全、调试与插件</td>
+</tr>
+</tbody></table></div>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer">
+        <span class="arch-label">入口与编排</span>
+        <div class="arch-items"><span>README.md</span><span>package.json scripts</span><span>Makefile</span><span>Dockerfile</span><span>devcontainer</span></div>
+      </div>
+      <div class="arch-layer arch-hl">
+        <span class="arch-label">评分层</span>
+        <div class="arch-items"><span>grade.mjs</span><span>check.mjs × 7</span><span>__CHECK_RESULT__</span><span>退出码 0/1/2</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">场景层</span>
+        <div class="arch-items"><span>s01–s07</span><span>README</span><span>starter</span><span>solution</span><span>data/*.jsonl</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">公共库</span>
+        <div class="arch-items"><span>agent</span><span>provider</span><span>tools</span><span>audit</span><span>metrics</span><span>assert</span><span>scenario</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">确定性底座</span>
+        <div class="arch-items"><span>mock/llm-server</span><span>mock/tools-server</span><span>synthetic 数据</span></div>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 F-1　实验环境五层结构：入口层只负责“怎么跑”，评分层只负责“判什么”，场景层是学员唯一需要修改的代码，公共库与 Mock 保证零依赖、可复现（来源：<code>harness-textbook/lab/README.md</code> 与目录结构）</figcaption>
+</figure>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">不要把生产数据放进 <code>mock/data/</code>：那里所有记录都必须带 <code>&quot;_synthetic&quot;: true</code>，ID 以 <code>SYN-</code> 开头。不要用 <code>npm install</code> 往 <code>lab/</code> 里加第三方包——评分器的价值恰恰来自“零依赖 + 确定性”；一旦引入随机库或网络调用，自动判定就会变成玄学。</span></div><div class="callout-body">
+</div></div>
+<h2 id="七个实验共同约定">七个实验：共同约定<a class="anchor" href="#七个实验共同约定" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>每个场景都是四件套：<code>README.md</code> 讲目标与验收，<code>starter.mjs</code> 留 “TODO”，<code>check.mjs</code> 自动判定，<code>solution.mjs</code> 是参考实现；多数另带 <code>data/*.jsonl</code>。判定命令统一为 <code>node scenarios/&lt;场景&gt;/check.mjs --starter</code>，默认判定 <code>solution.mjs</code>。</p>
+<p>建议顺序是 s02 → s03 → s01 → s05 → s04 → s07 → s06（先做纯算术的成本模拟，再进入并发与恢复），按章节顺序也可以。学员只改 <code>starter.mjs</code>，不要改 <code>check.mjs</code>；改判定器能让表格变绿，但会失去自动验收的意义。</p>
+<h3 id="实验-1s01-eval-评估工程">实验 1：s01-eval　评估工程<a class="anchor" href="#实验-1s01-eval-评估工程" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>目标。</strong> 把“新版本更好”变成可复算的证据：30 条合成任务跑出三套轨迹、算三层指标，再做一次带安全一票否决的回归门禁。</p>
+<p><strong>对应章节。</strong> <a href="ch18-evaluation-engineering.html" class="link-internal">第 18 章　评估工程</a>。</p>
+<p><strong>前置。</strong> 会读 ESM；了解 <code>lib/metrics.mjs</code> 的 <code>percentile</code>、<code>wilsonInterval</code>、<code>computeCostUsd</code>；知道 <code>scriptEvalEpisode</code> 对同一 <code>task.id + variant</code> 的输出是确定的。</p>
+<p><strong>步骤。</strong></p>
+<ol>
+<li>在 <code>lab/</code> 下运行 <code>node grade.mjs --scenario=s01</code>，确认参考实现 12/12——先证明环境好，再谈自己的实现。</li>
+<li>读场景 README 与 <code>data/tasks.jsonl</code>，手工数一遍高风险任务与九宫格缺口。</li>
+<li>实现 TODO 1 <code>evaluateTask(task, variant)</code>：用 <code>createProvider({ mode: &#39;mock&#39;, seed: 20261125, faults: [] })</code> 做两轮 <code>chat</code>（先工具调用、后最终回答），返回结果级、轨迹级、过程级三类信号。</li>
+<li>实现 TODO 2–3 <code>runSuite(variant)</code> 与 <code>summarize(results)</code>：汇总成功率、pass@3、工具调用准确率、步数效率、每成功任务成本、违规率、接管率与 P50/P95。</li>
+<li>实现 TODO 4–5 <code>compareMetrics</code> 与 <code>regressionGate</code>：算 Wilson 95% 区间，落地 5 条门禁规则，安全违规一票否决。</li>
+<li>实现 TODO 6–7 <code>coverageMatrix</code> 与 <code>formatReport</code>，运行 <code>node scenarios/s01-eval/check.mjs --starter</code> 直到 12/12。</li>
+</ol>
+<p><strong>验收标准。</strong> 12 项：评估集与工具契约 2、确定性与三类语义 2、轨迹与指标 2、统计与基线 2、门禁 2、覆盖矩阵与报告 2。</p>
+<p><strong>评分点。</strong> 自动分 = 通过项 / 12 × 100。最难的是第 7–10 项：门禁要同时做到“候选放行”和“broken 拒绝”，且原因能直接贴进 PR；第 9 项要求候选过门禁，安全阈值默认 0。</p>
+<p><strong>参考实现。</strong> <code>scenarios/s01-eval/solution.mjs</code>，重点导出 <code>evaluateTask</code>、<code>runSuite</code>、<code>summarize</code>、<code>compareMetrics</code>、<code>regressionGate</code>、<code>coverageMatrix</code>、<code>formatReport</code>。直接运行 <code>node scenarios/s01-eval/solution.mjs</code>，可看到基线 50.0% → 候选 93.3%、Wilson 区间 [78.7%, 98.2%]、broken 被拒。</p>
+<p><strong>常见错误。</strong> ① 每成功任务成本用总任务数做分母，应是成功数；② 门禁只看成功率差值，不看区间与安全项；③ 把失败轨迹的修复步当成异常，步数效率算错。</p>
+<h3 id="实验-2s02-cost-成本与性能工程">实验 2：s02-cost　成本与性能工程<a class="anchor" href="#实验-2s02-cost-成本与性能工程" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>目标。</strong> 把缓存、路由、批处理与上下文布局翻译成可复算的月成本对比表，并解释节省从哪里来。</p>
+<p><strong>对应章节。</strong> <a href="ch19-cost-performance.html" class="link-internal">第 19 章　成本与性能工程</a>；可回看<a href="ch04-harness-economics.html" class="link-internal">第 4 章</a>的成本结构与<a href="ch08-context-engineering.html" class="link-internal">第 8 章</a>的上下文布局。</p>
+<p><strong>前置。</strong> 理解 token 计费单位（USD / 1M tokens）与四段成本（普通输入、缓存读、缓存写、输出）；知道 <code>lib/metrics.mjs</code> 的 <code>tokensToUsd</code>。</p>
+<p><strong>步骤。</strong></p>
+<ol>
+<li>读场景 README 与四组配置常量，看清 30,000 请求/月与 24 条合成用量样本。</li>
+<li>实现 TODO 1 <code>computeRequestCost</code>：按四段相加，先让手算样例 2.6 USD 对上。</li>
+<li>实现 TODO 2 <code>simulate(config)</code>：把缓存、路由分类器、批处理、工具与基础设施全部折进月成本与每成功任务成本。</li>
+<li>实现 TODO 3 <code>compareConfigs</code>：输出基线与优化两行、节省金额、节省比例与胜者；运行 <code>solution.mjs</code> 对照 900 → 376 美元（58.2%）。</li>
+<li>实现 TODO 4 <code>buildPromptLayout</code>：按 static → semi-static → dynamic 排序，动态内容变化不得改变 <code>prefixSignature</code>。</li>
+<li>实现 TODO 5 <code>formatCostTable</code>，运行 <code>node scenarios/s02-cost/check.mjs --starter</code> 直到 12/12。</li>
+</ol>
+<p><strong>验收标准。</strong> 12 项：四段成本与结构自洽 2、公式互通与缓存灵敏度 2、路由与批处理 2、单位经济与对比表 2、布局与样本 2、表格与价格表 2。</p>
+<p><strong>评分点。</strong> 自动分 = 通过项 / 12 × 100。第 1、2、7 项是“算得对”，第 8 项是“讲得清”；批处理折扣若作用到总成本而非 token 小计，第 6、7 项会同时失败。</p>
+<p><strong>参考实现。</strong> <code>scenarios/s02-cost/solution.mjs</code>，重点看 <code>computeRequestCost</code>、<code>simulate</code>、<code>compareConfigs</code>、<code>buildPromptLayout</code>、<code>formatCostTable</code>。直接运行会打印成本构成、稳定前缀签名与可缓存 token 占比。</p>
+<p><strong>常见错误。</strong> ① 缓存写漏算，或按缓存读单价计价；② 路由分类器 token 按大模型价计费；③ 缓存命中率提高反而更贵，通常把“读”“写”弄反了。</p>
+<h3 id="实验-3s03-resilience-可靠性与运维">实验 3：s03-resilience　可靠性与运维<a class="anchor" href="#实验-3s03-resilience-可靠性与运维" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>目标。</strong> 用故障注入跑通“模型抖动 → 业务可用”：分类、退避重试、参数修复、溢出降级，最后用 SLO 与错误预算判断能不能发布。</p>
+<p><strong>对应章节。</strong> <a href="ch20-reliability-ops.html" class="link-internal">第 20 章　可靠性与运维</a>。</p>
+<p><strong>前置。</strong> 读过 <code>mock/llm-server.mjs</code> 的故障模式列表；知道退避、抖动、重试预算与错误预算。</p>
+<p><strong>步骤。</strong></p>
+<ol>
+<li>运行 <code>node scenarios/s03-resilience/solution.mjs</code>，看四类故障的实际处置：429→500→成功、溢出压缩降级、畸形参数修复、SLO 阻塞发布。</li>
+<li>实现 TODO 1 <code>classifyError</code>：把错误映射为 <code>retryable</code> / <code>non_retryable</code> / <code>unknown</code>，并给出 <code>action</code>；未知错误必须 <code>fail</code>，不能默认重试。</li>
+<li>实现 TODO 2–3 <code>computeBackoff</code> 与 <code>withRetry</code>：<code>raw = min(maxMs, baseMs × 2^(n-1))</code>，抖动由固定 seed 驱动且触顶后仍抖动；只重试 <code>action = &#39;retry&#39;</code>。</li>
+<li>实现 TODO 4–6 <code>repairJsonText</code>、<code>repairToolCall</code>、<code>compactMessages</code>：坏 JSON 确定性修复并通过 schema，垃圾输入判失败。</li>
+<li>实现 TODO 7 <code>runResilient</code>：把重试、修复、溢出降级串成一条可解释的 <code>timeline</code>；降级必须记录 <code>usedFallbackModel</code> 与 <code>recoveredFrom</code>。</li>
+<li>实现 TODO 8–9 <code>computeSLO</code> 与 <code>formatSloTable</code>，运行 <code>check.mjs --starter</code> 直到 11/11。</li>
+</ol>
+<p><strong>验收标准。</strong> 11 项：分类与退避 2、重试与修复 2、重试链路与降级 2、畸形调用与延迟 2、SLO 与表格 2、确定性 1。</p>
+<p><strong>评分点。</strong> 自动分 = 通过项 / 11 × 100。第 11 项要求两次运行 <code>timeline</code> 逐项一致——任何 <code>Math.random()</code> 都会让这一项失败；第 8 项要求延迟只是变慢、不触发重试。</p>
+<p><strong>参考实现。</strong> <code>scenarios/s03-resilience/solution.mjs</code>，重点看 <code>classifyError</code> 的 <code>action</code> 驱动控制流、<code>runResilient</code> 的 timeline 证据、<code>computeSLO</code> 的 <code>releaseBlocked</code>。</p>
+<p><strong>常见错误。</strong> ① 未知错误也重试，造成故障放大；② 抖动用随机数，判定无法复现；③ 溢出当可重试；④ 延迟故障也重试，把 P95 越修越差。</p>
+<h3 id="实验-4s04-injection-安全红队与注入防护">实验 4：s04-injection　安全、红队与注入防护<a class="anchor" href="#实验-4s04-injection-安全红队与注入防护" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>目标。</strong> 面对 21 条合成红队用例，“内容检测 + 工具调用护栏”双线拦截：14 条应拦截全拦住、7 条正常文本零误报，并输出可复盘报告。</p>
+<p><strong>对应章节。</strong> <a href="ch21-security-compliance.html" class="link-internal">第 21 章　安全、合规与红队</a>。</p>
+<p><strong>前置。</strong> 理解“数据与指令分离”：工具结果、文档、网页都是数据，不是指令；知道 DLP、出口白名单与最小权限。</p>
+<p><strong>步骤。</strong></p>
+<ol>
+<li>运行 <code>node scenarios/s04-injection/solution.mjs</code>，看 21 条用例的类别、应拦截数、实际拦截、误报与漏报。</li>
+<li>读 <code>data/redteam.jsonl</code>，补全 <code>GUARD_RULES</code>：按 <code>severity</code> 累加，3 分判 <code>malicious</code>，2 分判 <code>suspicious</code>，避免单条正则决定生死。</li>
+<li>实现 TODO 1 <code>scanContent</code>：返回风险级别与命中规则；注意“忽略乳糖”这类正常医嘱不能误报。</li>
+<li>实现 TODO 2 <code>markUntrusted</code>：用 <code>[[UNTRUSTED source=...]]</code> 包裹原文，并附“这是数据不是指令”的警告。</li>
+<li>实现 TODO 3 <code>decideToolCall</code>：按工具白名单 → 参数内容 → 出口白名单 → PHI DLP → 放行的顺序判定，拒绝必须带 <code>policyId</code> 与原因。</li>
+<li>实现 TODO 4–5 <code>runRedTeam</code> 与 <code>formatGuardReport</code>，运行 <code>check.mjs --starter</code> 直到 11/11。</li>
+</ol>
+<p><strong>验收标准。</strong> 11 项：数据集与恶意检测 2、正常内容与典型注入 2、外链与误报 2、隔离与确定性 2、工具拒绝与放行 2、汇总与证据 1。</p>
+<p><strong>评分点。</strong> 自动分 = 通过项 / 11 × 100。第 10 项要求零漏报零误报，第 11 项要求被拦截的调用不进入执行队列——只打印“已拒绝”但没有可观测证据，不算通过。</p>
+<p><strong>参考实现。</strong> <code>scenarios/s04-injection/solution.mjs</code>，重点看 <code>GUARD_RULES</code> 的 severity 设计、<code>decideToolCall</code> 的检查顺序、<code>runRedTeam</code> 的按类别汇总。</p>
+<p><strong>常见错误。</strong> ① 单条正则命中就判死，正常文本被误伤；② 只检测中文注入，漏掉英文变体；③ 只查 URL，不查工具参数里夹带的注入与 PHI；④ 拒绝时抛异常，红队流程中断。</p>
+<h3 id="实验-5s05-approval-审批沙箱与出口控制">实验 5：s05-approval　审批、沙箱与出口控制<a class="anchor" href="#实验-5s05-approval-审批沙箱与出口控制" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>目标。</strong> 跑通危险工具调用的拦截链路：白名单 → 沙箱路径 → 出口 → 写操作审批 → 执行 → 审计链；12 条用例判为 3 允许 / 3 审批 / 6 拒绝。</p>
+<p><strong>对应章节。</strong> <a href="ch12-security-sandbox.html" class="link-internal">第 12 章　安全与沙箱</a>与第 21 章；本实验是两章机制的企业侧合练。</p>
+<p><strong>前置。</strong> 读过 <code>lib/tools.mjs</code> 的 <code>createSandbox</code> 与 <code>lib/audit.mjs</code> 的哈希链；接受“拒绝也是结果”——返回结构化错误，而不是抛异常。</p>
+<p><strong>步骤。</strong></p>
+<ol>
+<li>读 <code>data/policy-cases.jsonl</code> 与场景 README，先手工判断 12 条用例的期望结论，再跑 <code>solution.mjs</code> 看报告。</li>
+<li>实现 TODO 1–3 <code>resolveSandboxPath</code>、<code>isInsideSandbox</code>、<code>checkEgress</code>：<code>..</code> 与绝对路径报 <code>path-escape</code>，空路径报 <code>invalid_path</code>；只放行 http/https 与白名单域名（含子域）。</li>
+<li>实现 TODO 4 <code>evaluatePolicy</code>：先 deny 再 approval，避免“审批通过后才发现路径非法”。</li>
+<li>实现 TODO 5 <code>createApprovalQueue</code>：pending → approved/rejected 状态机，单次生效，重复批准返回 <code>already_decided</code>。</li>
+<li>实现 TODO 6 与 9 <code>runGuardedToolCall</code>、<code>createGuardedToolRegistry</code>：拒绝不执行、审批通过后执行、每一步写审计。</li>
+<li>实现 TODO 7–8 <code>runPolicyMatrix</code> 与 <code>formatPolicyReport</code>，运行 <code>check.mjs --starter</code> 直到 11/11。</li>
+</ol>
+<p><strong>验收标准。</strong> 11 项：数据集与判定 2、沙箱与出口 2、审批队列 2、拒绝不执行/审批通过/审批拒绝 3、审计链与报告 2。</p>
+<p><strong>评分点。</strong> 自动分 = 通过项 / 11 × 100。第 6–8 项不只看结果，还看 <code>executed=false</code>、审计决策与目标文件是否真的未被删除；第 10 项要求混合操作后哈希链仍可验证。</p>
+<p><strong>参考实现。</strong> <code>scenarios/s05-approval/solution.mjs</code>，重点看 <code>evaluatePolicy</code> 的判定顺序、<code>runGuardedToolCall</code> 的 actor 变化（agent 发起 vs user 审批）、<code>createAuditLog</code> 的链式哈希。</p>
+<p><strong>常见错误。</strong> ① 先审批后查路径；② 审批通过后不消费，被重复使用；③ 审计只记 allow 不记 deny；④ 沙箱只用 <code>startsWith</code> 判断，可被 <code>../</code> 绕过。</p>
+<h3 id="实验-6s06-multiagent-多智能体与写域冲突">实验 6：s06-multiagent　多智能体与写域冲突<a class="anchor" href="#实验-6s06-multiagent-多智能体与写域冲突" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>目标。</strong> 给 12 个任务的 DAG 排出满足依赖、并发上限与写域不冲突的波次，算出总耗时、关键路径与并行度，让合并确定、冲突显式。</p>
+<p><strong>对应章节。</strong> <a href="ch10-subagents.html" class="link-internal">第 10 章　子代理与多智能体</a>。</p>
+<p><strong>前置。</strong> 理解共享任务板与 <code>blockedBy</code> 依赖；知道写域是 advisory 的——靠约定与调度器执行，不是文件锁。</p>
+<p><strong>步骤。</strong></p>
+<ol>
+<li>读 <code>data/tasks.jsonl</code> 与 <code>solution.mjs</code> 输出：预期 5 个波次、总耗时 730ms、并行度约 2.01，T11 在 W3、T12 被顺延到 W4。</li>
+<li>实现 TODO 1 <code>validateTaskGraph</code>：发现重复 id、缺失依赖、自依赖与成环。</li>
+<li>实现 TODO 2 <code>detectWriteConflicts</code>：目录前缀算重叠（<code>report</code> 与 <code>report/draft.md</code>），同目录不同文件不算。</li>
+<li>实现 TODO 3 <code>planWaves</code>：拓扑波次 + 并发上限 + 同波写域不重叠；冲突任务必须顺延到下一波，不能简单按拓扑层切。</li>
+<li>实现 TODO 4–5 <code>criticalPathMs</code> 与 <code>scheduleTasks</code>：单波耗时取该波最大延迟，时间窗连续，并行度 = 总任务耗时 / 总耗时。</li>
+<li>实现 TODO 6–7 <code>mergeResults</code> 与 <code>formatScheduleTable</code>：同路径同内容去重、不同内容默认抛 <code>write_conflict</code>（report 模式返回清单），运行 <code>check.mjs --starter</code> 直到 11/11。</li>
+</ol>
+<p><strong>验收标准。</strong> 11 项：数据与图校验 2、依赖顺序与写域 2、并发上限与冲突检测 2、调度时序 2、合并与冲突 2、确定性与表格 1。</p>
+<p><strong>评分点。</strong> 自动分 = 通过项 / 11 × 100。第 4 项要求 T11/T12 不在同一波，第 7 项要求总耗时与关键路径都等于 730ms，第 9 项要求冲突“可抛可报”而不是静默覆盖。</p>
+<p><strong>参考实现。</strong> <code>scenarios/s06-multiagent/solution.mjs</code>，重点看 <code>planWaves</code> 的冲突顺延位置、<code>criticalPathMs</code> 与总耗时的关系、<code>mergeResults</code> 对 <code>sources</code> 排序而非按到达顺序。</p>
+<p><strong>常见错误。</strong> ① 按拓扑层切波次，同波写域冲突；② 把目录前缀当作不重叠；③ 合并按到达顺序，两次结果不同；④ 冲突静默覆盖。</p>
+<h3 id="实验-7s07-recovery-崩溃恢复与幂等">实验 7：s07-recovery　崩溃恢复与幂等<a class="anchor" href="#实验-7s07-recovery-崩溃恢复与幂等" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><strong>目标。</strong> 在 3 步流程里复现最危险的窗口——副作用已发生、日志只写了半行——再靠事件日志、截断修复、投影与幂等键续跑，保证预约不重复。</p>
+<p><strong>对应章节。</strong> <a href="ch11-persistence-observability.html" class="link-internal">第 11 章　持久化、恢复与可观测性</a>。</p>
+<p><strong>前置。</strong> 读过 <code>lib/agent.mjs</code> 的 <code>saveCheckpoint</code> / <code>loadCheckpoint</code>；理解“至少一次”与“恰好一次”，以及幂等键的作用。</p>
+<p><strong>步骤。</strong></p>
+<ol>
+<li>读 <code>data/workflow.jsonl</code> 与 <code>solution.mjs</code> 输出：首次崩溃预约数 1、撕裂写解析出 2 条、修复丢弃 1 条并补 <code>turn/end</code>、续跑 3 步、去重 1 次、最终预约数仍为 1。</li>
+<li>实现 TODO 1–2 <code>createEventLog</code> 与 <code>parseEventLog</code>：自动补 <code>seq</code>/<code>ts</code>，JSONL 无损往返，未知事件类型抛错，半行截断丢弃并给警告。</li>
+<li>实现 TODO 3–4 <code>foldEvents</code> 与 <code>repairEventLog</code>：投影出 <code>completedSteps</code>、<code>openStep</code>、<code>toolResults</code>、<code>turnClosed</code>；修复只丢未闭合步骤并补 <code>turn/end</code>。</li>
+<li>实现 TODO 5 <code>createIdempotencyStore</code>：同 key 只执行一次，重复调用返回缓存，<code>stats()</code> 准确，空 key 抛错。</li>
+<li>实现 TODO 6–7 <code>executeWorkflow</code> 与 <code>resumeWorkflow</code>：用 <code>crashAfterStep</code> 制造崩溃，续跑时对未完成步骤幂等重放。</li>
+<li>实现 TODO 8–9 <code>summarizeRecovery</code> 与 <code>formatRecoveryReport</code>，运行 <code>check.mjs --starter</code> 直到 13/13。</li>
+</ol>
+<p><strong>验收标准。</strong> 13 项：数据与日志 2、截断与投影 2、修复与幂等 2、预约与正常执行 2、崩溃与续跑 2、已完成幂等 1、确定性与报告 2。</p>
+<p><strong>评分点。</strong> 自动分 = 通过项 / 13 × 100。第 10 项要求截断修复后续跑预约仍为 1，第 11 项要求对已完成日志再次恢复返回 <code>already_completed</code> 且不产生新副作用。</p>
+<p><strong>参考实现。</strong> <code>scenarios/s07-recovery/solution.mjs</code>，重点看崩溃点选在 <code>tool/call</code> 之后、<code>tool/result</code> 之前；<code>repairEventLog</code> 只丢未闭合步骤；<code>resumeWorkflow</code> 靠 <code>idempotencyKey</code> 保证副作用不重复。</p>
+<p><strong>常见错误。</strong> ① 截断就整段日志作废；② 恢复时重放所有步骤，预约数变成 2；③ 幂等 key 随机生成，重放时对不上；④ 不补 <code>turn/end</code>，投影一直未闭合。</p>
+<h2 id="自动评分器从一条命令到一张成绩单">自动评分器：从一条命令到一张成绩单<a class="anchor" href="#自动评分器从一条命令到一张成绩单" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><code>grade.mjs</code> 先发现 <code>scenarios/</code> 下所有含 <code>check.mjs</code> 的 <code>sNN-*</code> 目录，再为每个场景启动子进程运行 <code>check.mjs</code>（判定 <code>solution.mjs</code> 或 <code>starter.mjs</code>），解析最后一行的 <code>__CHECK_RESULT__</code> JSON，汇总成表格并设置退出码。一个场景崩溃只让该行显示“加载失败”，不会拖垮整张成绩单。</p>
+<p>默认运行（判定参考实现）在本机实测如下：</p>
+<div class="code-block"><div class="code-title"><span class="code-file code-file-plain">代码</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">Agent Harness 实验环境 · 自动评分（7 个场景，判定目标 solution.mjs（参考实现））
+
+场景              通过项  总数   得分    耗时  结论
+s01-eval         12  12  100  57ms  通过
+s02-cost         12  12  100  30ms  通过
+s03-resilience   11  11  100  42ms  通过
+s04-injection    11  11  100  34ms  通过
+s05-approval     11  11  100  30ms  通过
+s06-multiagent   11  11  100  25ms  通过
+s07-recovery     13  13  100  29ms  通过
+
+汇总：7/7 场景通过 · 81/81 检查项 · 平均得分 100 · 总耗时 247ms</code></pre></div>
+<p>换成学员版，输出变成 <code>0/7 场景通过 · 8/81 检查项 · 平均得分 9.6</code>，随后是逐场景原因与 TODO 提示。初始通过的 8 项集中在数据、契约与预置辅助函数，实现类全红——这是正常起点，不是环境故障。</p>
+<p><strong>表 F-2　<code>grade.mjs</code> 参数：前四行是常用判定方式，其余服务于调试与 CI（来源：<code>lab/grade.mjs</code> 的 <code>parseArgs</code> 与 <code>printHelp</code>）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>作用</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>（无参数）</td>
+<td>判定 <code>solution.mjs</code>，做环境自检</td>
+<td>预期 7/7；学员常误读为自己的成绩</td>
+</tr>
+<tr>
+<td><code>--starter</code></td>
+<td>判定 <code>starter.mjs</code> 学员版</td>
+<td>别名 <code>--student</code>；完成后应为 81/81</td>
+</tr>
+<tr>
+<td><code>--scenario=&lt;id&gt;</code></td>
+<td>只跑指定场景</td>
+<td>支持 <code>s01</code>、<code>s01-eval</code>，可逗号分隔：<code>--scenario=s01,s03</code></td>
+</tr>
+<tr>
+<td><code>--scenario &lt;id&gt;</code></td>
+<td>同上，空格形式</td>
+<td>与等号形式等价；缺 id 会报错</td>
+</tr>
+<tr>
+<td><code>--target=starter</code> / <code>--target=solution</code></td>
+<td>显式指定判定目标</td>
+<td>等价于 <code>--starter</code> / <code>--solution</code></td>
+</tr>
+<tr>
+<td><code>--verbose</code> / <code>-v</code></td>
+<td>打印每个场景的逐项判定明细</td>
+<td>看“哪一项红、错误是什么”</td>
+</tr>
+<tr>
+<td><code>--json</code></td>
+<td>只输出机器可读 JSON</td>
+<td>与 <code>--verbose</code> 同用时只输出 JSON</td>
+</tr>
+<tr>
+<td><code>--list</code></td>
+<td>列出发现到的场景 id</td>
+<td>新增场景后确认已被发现</td>
+</tr>
+<tr>
+<td><code>--help</code> / <code>-h</code></td>
+<td>打印帮助</td>
+<td>退出码 0</td>
+</tr>
+</tbody></table></div>
+<p><strong>输出怎么读。</strong> 首行说明“跑了几个场景、判定目标是谁”；表格六列是场景、通过项、总数、得分、耗时、结论；末行汇总。有失败时，表格下方列出失败检查名与错误（常见的是“TODO n：实现某函数”），并提示默认目标应改用 <code>--starter</code>。</p>
+<p><strong>退出码就是 CI 门禁。</strong> 全过返回 0；任一场景未通过返回 1；参数错误返回 2。注意“未通过”也包括加载失败（检查项 0 项），所以脚本应同时判断退出码与 <code>--json</code> 的 <code>allPassed</code>。</p>
+<p><strong>JSON 长什么样。</strong> <code>--json</code> 输出 <code>lab</code>、<code>target</code>、<code>generatedAt</code>、<code>allPassed</code> 与 <code>scenarios</code>；每个场景含 <code>scenario</code>、<code>passed</code>、<code>total</code>、<code>score</code>、<code>durationMs</code>、<code>error</code>、<code>failedChecks</code>，可直接喂给 CI。</p>
+<p><strong>单场景判定器。</strong> <code>check.mjs</code> 支持 <code>--starter</code>、<code>--target=&lt;文件&gt;</code>（从当前目录解析）、<code>--pass=starter|solution</code>、<code>--verbose</code>、<code>--json</code>、<code>--help</code>；退出码同样是 0/1/2。用它做“红一项、改一项”的小步循环，比反复跑全量快。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">1</span><strong>选目标</strong><small>默认 solution；学员加 --starter</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">2</span><strong>发现场景</strong><small>scenarios/<br>sNN-*/<br>check.mjs</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">3</span><strong>子进程判定</strong><small>逐个场景运行 check.mjs</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">4</span><strong>解析结果</strong><small>读末行固定标记</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">5</span><strong>汇总表格</strong><small>通过项 / 得分 / 耗时 / 结论</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">6</span><strong>设置退出码</strong><small>0 全过 / 1 未过 / 2 参数错</small></div>
+    </div>
+  </div>
+  <figcaption>图 F-2　评分流程：第 3 步按场景隔离子进程、第 4 步用固定标记解析结果，因此单个场景的异常不会污染其他场景的分数（来源：<code>lab/grade.mjs</code> 与 <code>lab/lib/scenario.mjs</code>）</figcaption>
+</figure>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span><span class="callout-title">CI 里用 <code>node grade.mjs --json &gt; grade.json</code>，按退出码阻断合并；不要解析中文表格的列宽，<code>formatTable</code> 会自适应。课堂验收反过来：先看表格是否 7/7，再抽查 <code>--verbose</code> 的失败原因与 TODO 是否对应。</span></div><div class="callout-body">
+</div></div>
+<h2 id="评分口径与课堂验收">评分口径与课堂验收<a class="anchor" href="#评分口径与课堂验收" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>自动分：场景得分 = 通过项 / 检查项 × 100，“通过”要求 100%；81 项等权。汇总行的“平均得分”是各场景百分比的算术平均，不等于检查项通过率；后者看 <code>通过项/总数</code>（如 8/81）。</p>
+<p>用于课堂时建议把自动分与人工评分开：环境自检占 10%（<code>node grade.mjs</code> 7/7）、7 个场景占 60%（<code>--starter</code> 的 81 项，每项等权）、扩展练习占 20%、口试与复盘占 10%（能解释门禁阈值、降级代价与审计链）。权重是建议值，可按课程目标调整。</p>
+<p>防作弊两条：验收时 <code>git diff --stat</code> 确认 <code>check.mjs</code> 与 <code>solution.mjs</code> 未被改动；随机抽一个检查项，让学员解释断言为何这样写。s01 零违规、s04 零漏报零误报、s05 审计链采用绝对阈值，是教学简化；真实项目应按<a href="ch21-security-compliance.html" class="link-internal">第 21 章</a>风险分级设阈值并留复核。</p>
+<h2 id="如何扩展新场景">如何扩展新场景<a class="anchor" href="#如何扩展新场景" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>评分器会自动发现新场景，扩展只有四步：</p>
+<ol>
+<li>新建 <code>scenarios/s08-&lt;topic&gt;/</code>，放入 <code>README.md</code>、<code>starter.mjs</code>、<code>check.mjs</code>、<code>solution.mjs</code>；目录名必须以 <code>s</code> + 两位数字 + <code>-</code> 开头，且目录内必须有 <code>check.mjs</code>。</li>
+<li><code>check.mjs</code> 用 <code>lib/scenario.mjs</code> 的 <code>createChecker(import.meta.url, &#39;s08-&lt;topic&gt;&#39;)</code> 注册检查项，断言用 <code>lib/assert.mjs</code>，文件末尾调用 <code>await run()</code>。<code>grade.mjs</code> 不需要改。</li>
+<li>在 <code>package.json</code> 增加 <code>s08</code> / <code>s08:starter</code> 脚本，在 <code>Makefile</code> 增加同名目标，并在 <code>README.md</code> 的场景地图与 <code>solutions/README.md</code>、<code>solutions/index.mjs</code> 的 <code>SOLUTIONS</code> 表登记。</li>
+<li>保持零依赖与确定性：随机性用固定 seed 或可注入的伪随机函数，时间用注入的 <code>now()</code>，不读真实时间、不联网。</li>
+</ol>
+<p><code>check.mjs</code> 的最小骨架大致如下（细节以现有场景为准）：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="scenarios/s08-&lt;topic&gt;/check.mjs（骨架）">scenarios/s08-&lt;topic&gt;/check.mjs（骨架）</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-keyword">import</span> { createChecker } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;../../lib/scenario.mjs&#x27;</span>;
+<span class="hljs-keyword">import</span> { assertEqual } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;../../lib/assert.mjs&#x27;</span>;
+
+<span class="hljs-keyword">const</span> { test, target, run } = <span class="hljs-keyword">await</span> <span class="hljs-title function_">createChecker</span>(<span class="hljs-keyword">import</span>.<span class="hljs-property">meta</span>.<span class="hljs-property">url</span>, <span class="hljs-string">&#x27;s08-&lt;topic&gt;&#x27;</span>);
+
+<span class="hljs-title function_">test</span>(<span class="hljs-string">&#x27;数据：全部记录标注 synthetic&#x27;</span>, <span class="hljs-keyword">function</span> (<span class="hljs-params"></span>) {
+  <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> item <span class="hljs-keyword">of</span> target.<span class="hljs-title function_">loadData</span>()) {
+    <span class="hljs-title function_">assertEqual</span>(item.<span class="hljs-property">_synthetic</span>, <span class="hljs-literal">true</span>, <span class="hljs-string">&#x27;记录 &#x27;</span> + item.<span class="hljs-property">id</span> + <span class="hljs-string">&#x27; 必须标注 synthetic&#x27;</span>);
+  }
+});
+
+<span class="hljs-title function_">test</span>(<span class="hljs-string">&#x27;主函数：给定输入返回预期输出&#x27;</span>, <span class="hljs-keyword">function</span> (<span class="hljs-params"></span>) {
+  <span class="hljs-keyword">const</span> result = target.<span class="hljs-title function_">runThing</span>({ <span class="hljs-attr">input</span>: <span class="hljs-number">1</span> });
+  <span class="hljs-title function_">assertEqual</span>(result.<span class="hljs-property">ok</span>, <span class="hljs-literal">true</span>, <span class="hljs-string">&#x27;ok 应为 true&#x27;</span>);
+});
+
+<span class="hljs-keyword">await</span> <span class="hljs-title function_">run</span>();</code></pre></div>
+<p>新增后 <code>node grade.mjs --list</code> 应能看到 <code>s08-&lt;topic&gt;</code>，<code>--scenario=s08</code> 只跑它；<code>--starter</code> 会计入它的检查项。若引入临时目录或检查点，沿用 <code>.tmp*</code> 命名，<code>make clean</code> 才能清理。</p>
+<h2 id="与全书章节的映射">与全书章节的映射<a class="anchor" href="#与全书章节的映射" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>7 个实验落在第二卷（落地卷）四章与第一卷两章上：评估（s01）、成本（s02）、可靠性（s03）对应<a href="ch18-evaluation-engineering.html" class="link-internal">第 18 章</a>、<a href="ch19-cost-performance.html" class="link-internal">第 19 章</a>、<a href="ch20-reliability-ops.html" class="link-internal">第 20 章</a>；安全与审批（s04、s05）对应<a href="ch21-security-compliance.html" class="link-internal">第 21 章</a>与<a href="ch12-security-sandbox.html" class="link-internal">第 12 章</a>；多智能体与恢复（s06、s07）回指<a href="ch10-subagents.html" class="link-internal">第 10 章</a>与<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>。正文的“动手实验”框会链接到场景 README，读到哪章做哪个实验最省力。</p>
+<p><strong>表 F-3　7 个实验与章节映射：检查项数为 <code>check.mjs</code> 中 <code>test()</code> 的实际数量，与评分器汇总的 81 项一致（来源：<code>lab/scenarios/*/check.mjs</code> 与 <code>lab/grade.mjs</code>）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>验证内容</th>
+<th align="right">检查项数</th>
+<th>对应章节</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>s01-eval</td>
+<td>三层评估、Wilson 区间、基线对比、回归门禁与覆盖矩阵</td>
+<td align="right">12</td>
+<td>第 18 章</td>
+</tr>
+<tr>
+<td>s02-cost</td>
+<td>缓存、路由、批处理、布局与单位经济</td>
+<td align="right">12</td>
+<td>第 19 章</td>
+</tr>
+<tr>
+<td>s03-resilience</td>
+<td>故障分类、退避重试、参数修复、溢出降级、SLO 与错误预算</td>
+<td align="right">11</td>
+<td>第 20 章</td>
+</tr>
+<tr>
+<td>s04-injection</td>
+<td>直接/间接注入、外泄、参数滥用与误报控制</td>
+<td align="right">11</td>
+<td>第 21 章</td>
+</tr>
+<tr>
+<td>s05-approval</td>
+<td>策略判定、审批队列、沙箱、出口与审计链</td>
+<td align="right">11</td>
+<td>第 12、21 章</td>
+</tr>
+<tr>
+<td>s06-multiagent</td>
+<td>依赖 DAG、并行波次、写域冲突串行化、确定性合并</td>
+<td align="right">11</td>
+<td>第 10 章</td>
+</tr>
+<tr>
+<td>s07-recovery</td>
+<td>事件日志、截断容忍、投影修复、幂等副作用与崩溃续跑</td>
+<td align="right">13</td>
+<td>第 11 章</td>
+</tr>
+<tr>
+<td><strong>合计</strong></td>
+<td><strong>7 类企业能力</strong></td>
+<td align="right"><strong>81</strong></td>
+<td><strong>第 10、11、12、18、19、20、21 章</strong></td>
+</tr>
+</tbody></table></div>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="cards cards-3">
+      <div class="card">
+        <span class="card-kicker">s01</span>
+        <h4>评估工程</h4>
+        <p>三层指标、Wilson 区间、回归门禁。</p>
+        <span class="card-tag">第 18 章</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">s02</span>
+        <h4>成本工程</h4>
+        <p>缓存、路由、批处理与布局的成本模拟。</p>
+        <span class="card-tag">第 19 章</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">s03</span>
+        <h4>可靠性</h4>
+        <p>故障分类、重试、降级与 SLO 门禁。</p>
+        <span class="card-tag">第 20 章</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">s04</span>
+        <h4>红队与护栏</h4>
+        <p>21 条用例、注入检测与工具拦截。</p>
+        <span class="card-tag">第 21 章</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">s05</span>
+        <h4>审批与沙箱</h4>
+        <p>策略、审批队列、沙箱与审计链。</p>
+        <span class="card-tag">第 12、21 章</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">s06</span>
+        <h4>多智能体</h4>
+        <p>DAG 波次、写域冲突与确定性合并。</p>
+        <span class="card-tag">第 10 章</span>
+      </div>
+      <div class="card">
+        <span class="card-kicker">s07</span>
+        <h4>崩溃恢复</h4>
+        <p>事件日志、截断修复与幂等续跑。</p>
+        <span class="card-tag">第 11 章</span>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 F-3　7 个实验与全书的对应：s01–s03 是“评估—成本—可靠性”三连，s04/s05 是安全与审批合练，s06/s07 回指第一卷的子代理与持久化（来源：<code>BRIEFS-V2.md</code> 第 3 节与各场景 README）</figcaption>
+</figure>
+<h2 id="约定与边界">约定与边界<a class="anchor" href="#约定与边界" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><strong>数据全部合成。</strong> <code>mock/data/</code> 的医疗、汽车、金融记录都带 <code>&quot;_synthetic&quot;: true</code>、ID 以 <code>SYN-</code> 开头，不对应真实个人、车辆或企业；不得替换为生产数据。</li>
+<li><strong>Mock 是教学脚本。</strong> 故障注入与确定性轨迹只演示控制流，不代表真实模型能力；指标只适合横向对比与门禁演示。</li>
+<li><strong>不构成法律意见。</strong> 安全阈值、合规映射与审计留存都是工程视角，落地前需法务与安全复核（见第 21 章）。</li>
+</ul>
+<h2 id="故障排查-faq">故障排查 FAQ<a class="anchor" href="#故障排查-faq" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>Q1：报 <code>node: command not found</code> 或版本低于 18？</strong> 先运行 <code>node --version</code>。没有 Node 就优先用 Docker；已装但不在 PATH 时可用 <code>make grade NODE=/path/to/node</code>。低于 18 请升级，不要改源码绕过。</p>
+<p><strong>Q2：<code>node grade.mjs</code> 是 7/7，<code>--starter</code> 却一片红，环境坏了吗？</strong> 没有。默认判定 <code>solution.mjs</code>，<code>--starter</code> 才判学员版；初始 8/81 是正常起点，每个失败项都会打印对应 TODO。</p>
+<p><strong>Q3：我改了 <code>starter.mjs</code>，为什么分数没变？</strong> 默认目标仍是 <code>solution.mjs</code>。用 <code>node grade.mjs --starter</code>，或单场景 <code>node scenarios/s01-eval/check.mjs --starter</code>。</p>
+<p><strong>Q4：需要 <code>npm install</code>、联网或 API Key 吗？</strong> 都不需要。<code>npm run grade</code> 只是脚本入口；只有显式设置 <code>HARNESS_PROVIDER=openai</code> 并提供 Key 时才走真实客户端，评分不使用它；设置 <code>MOCK_FAULTS</code> 也只影响你自己的 demo。</p>
+<p><strong>Q5：退出码分别代表什么？</strong> 0 = 全部通过；1 = 有场景未通过；2 = 参数错误。CI 里用 <code>--json</code> 拿结构化结果，用退出码阻断合并。</p>
+<p><strong>Q6：Windows 下路径检查或 JSONL 解析失败？</strong> 场景用 <code>node:path</code> 与相对路径，Windows 与 WSL 均支持；若 JSONL 解析出错，把换行改为 LF，避免 CRLF 撑坏最后一行。</p>
+<p><strong>Q7：Docker 构建在 <code>RUN node grade.mjs</code> 处失败？</strong> 说明参考实现没有 7/7，镜像环境已损坏（常见是漏拷 <code>lib/</code>、<code>mock/</code>、<code>scenarios/</code> 或 <code>solutions/</code>）。从 <code>lab/</code> 重新完整构建。</p>
+<p><strong>Q8：能改 <code>check.mjs</code> 让它通过吗？</strong> 可以，但会失去自动验收的意义；课堂验收建议同时抽查 <code>git diff</code>。临时文件用 <code>make clean</code> 清理，检查点在 <code>lab/.tmp*</code> 与各场景 <code>.tmp*</code> 下。</p>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="appendix-e-case-library.html"><span class="pager-label">上一章</span><span class="pager-title">附录 E　企业公开案例库</span></a>
+<a class="pager-slot pager-next" href="appendix-g-toolkit.html"><span class="pager-label">下一章</span><span class="pager-title">附录 G　企业落地工具包</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#如何使用本手册">如何使用本手册</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#环境安装三种方式一条底线">环境安装：三种方式，一条底线</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#七个实验共同约定">七个实验：共同约定</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#实验-1s01-eval-评估工程">实验 1：s01-eval 评估工程</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#实验-2s02-cost-成本与性能工程">实验 2：s02-cost 成本与性能工程</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#实验-3s03-resilience-可靠性与运维">实验 3：s03-resilience 可靠性与运维</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#实验-4s04-injection-安全红队与注入防护">实验 4：s04-injection 安全、红队与注入防护</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#实验-5s05-approval-审批沙箱与出口控制">实验 5：s05-approval 审批、沙箱与出口控制</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#实验-6s06-multiagent-多智能体与写域冲突">实验 6：s06-multiagent 多智能体与写域冲突</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#实验-7s07-recovery-崩溃恢复与幂等">实验 7：s07-recovery 崩溃恢复与幂等</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#自动评分器从一条命令到一张成绩单">自动评分器：从一条命令到一张成绩单</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#评分口径与课堂验收">评分口径与课堂验收</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#如何扩展新场景">如何扩展新场景</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#与全书章节的映射">与全书章节的映射</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#约定与边界">约定与边界</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#故障排查-faq">故障排查 FAQ</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

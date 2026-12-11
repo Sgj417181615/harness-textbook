@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 16 章 开源项目地图与选型 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 16 章 开源项目地图与选型 同一个“开源 AI 项目”，在不同团队手里的结局可能完全相反：A 团队两周接好一个问答入口，B 团队三个月还在处理许可证与升级。差异往往不在技术，而在选型时问错了问题——只看了“能不能跑”，没看“谁维护、什么许可、运维多贵、数据去哪”。资料 3 的五层架构页列了三十多个项目（含横切基础支撑共 34 项），并用“已部署 / 已接入 / 候选”三种状态区分它们；但这三种状态只说明“有没有入口”，不说明“能不能依赖”。本章逐条核实其中 28 个可公开核实的项目，写明各自的核心机制、能力边界与许可证——JAI 作参考实现、杰哥培训系统、WorkBuddy、Authentik / New API / 1Panel 不在本章单列——并给出三套参考架构、一棵选型决策树、一张风险清单，以及一份一周可完成的 PoC 计划。 本章学习目标 能按五层给开源项目定位，并说清每个项目“解决什么问题、核心机制、能做到什么程度、局限在哪”。 能用“数据在哪、是否私有化、平台工程能力、预算”四个问题走完选型决策树，落到三套参考架构之一。 能识别许可证与维护状态的硬约束（品牌条款、Sustainable Use、ELv2、AGPL、仓库归档），并在选型报告里写清。 能在一周内用三个组件搭出可验收的 PoC，并用验收标准判断“能不能继续投入”。 引子：一个真实的问题 资料 3 的实验室把三十多个项目按五层摆开，状态标注得很克制：已部署的给公网入口，已接入的注明“不代表本站部署”，候选的只描边；内部组件 MinIO 明确标“仅供 Langfuse 内部存储使用”。即便如此，页面自己也留了一句“Langfuse 条目写已恢复唯一 ClickHouse”——一个可运行的实验室，仍然会因为“SQL 库与观测库共用一个实例”而故障一次。 企业选型的处境更复杂。某公司照着类似清单挑了五个">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第四篇　产业：企业 AI 的五层能力模型</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item is-current"><a href="ch16-open-source-map.html" aria-current="page"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 16 章</span>
+<span class="doc-part">第四篇　产业：企业 AI 的五层能力模型</span>
+<span class="doc-reading">约 41 分钟 · 17,375 字</span></div>
+<div class="doc-body">
+<h1 id="第-16-章-开源项目地图与选型">第 16 章　开源项目地图与选型<a class="anchor" href="#第-16-章-开源项目地图与选型" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>同一个“开源 AI 项目”，在不同团队手里的结局可能完全相反：A 团队两周接好一个问答入口，B 团队三个月还在处理许可证与升级。差异往往不在技术，而在选型时问错了问题——只看了“能不能跑”，没看“谁维护、什么许可、运维多贵、数据去哪”。资料 3 的五层架构页列了三十多个项目（含横切基础支撑共 34 项），并用“已部署 / 已接入 / 候选”三种状态区分它们；但这三种状态只说明“有没有入口”，不说明“能不能依赖”。本章逐条核实其中 28 个可公开核实的项目，写明各自的核心机制、能力边界与许可证——JAI 作参考实现、杰哥培训系统、WorkBuddy、Authentik / New API / 1Panel 不在本章单列——并给出三套参考架构、一棵选型决策树、一张风险清单，以及一份一周可完成的 PoC 计划。</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能按五层给开源项目定位，并说清每个项目“解决什么问题、核心机制、能做到什么程度、局限在哪”。</li>
+<li>能用“数据在哪、是否私有化、平台工程能力、预算”四个问题走完选型决策树，落到三套参考架构之一。</li>
+<li>能识别许可证与维护状态的硬约束（品牌条款、Sustainable Use、ELv2、AGPL、仓库归档），并在选型报告里写清。</li>
+<li>能在一周内用三个组件搭出可验收的 PoC，并用验收标准判断“能不能继续投入”。</li>
+</ul>
+<h2 id="引子一个真实的问题">引子：一个真实的问题<a class="anchor" href="#引子一个真实的问题" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>资料 3 的实验室把三十多个项目按五层摆开，状态标注得很克制：已部署的给公网入口，已接入的注明“不代表本站部署”，候选的只描边；内部组件 MinIO 明确标“仅供 Langfuse 内部存储使用”。即便如此，页面自己也留了一句“Langfuse 条目写已恢复唯一 ClickHouse”——一个可运行的实验室，仍然会因为“SQL 库与观测库共用一个实例”而故障一次。</p>
+<p>企业选型的处境更复杂。某公司照着类似清单挑了五个项目做演示：Open WebUI 做入口、MCPHub 做工具网关、Semantica 做知识图谱、Langfuse 做观测、RustFS 做对象存储。两周演示很成功，三个月后问题陆续出现：Semantica 的图谱没人维护、对象与关系停留在草稿状态；MCPHub 的 Token 被复制进了共享文档；RustFS 的升级没人敢动，因为不知道数据怎么迁；最要命的是，没人能回答“这套组合的许可证是否允许我们对外提供服务”。演示阶段的问题都能修，选型阶段的问题往往要推倒重来。</p>
+<p>这一章要做的，就是把“资料 3 称……”变成“我核实过……”，再把散落的项目组合成能落地的架构。</p>
+<h2 id="161-怎么读这张地图三种状态与五类事实">16.1 怎么读这张地图：三种状态与五类事实<a class="anchor" href="#161-怎么读这张地图三种状态与五类事实" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>先统一读法。资料 3 的状态语义是<strong>部署事实</strong>，不是能力评级：<strong>已部署</strong>表示有公网入口，<strong>已接入</strong>表示外部服务已接入但不在本站部署，<strong>候选方案</strong>表示仅列入方案池。页面还写明“依据仓库部署记录，非实时健康状态”。本章沿用这三个状态，另在 2026-11-25 用 GitHub API 核对了各仓库的描述、许可证、最后推送时间与归档状态，并读了 README；凡写“资料 3 称”的，表示只有页面描述，未独立验证。该页共 34 项，本章展开其中 28 项：JAI 作参考实现不单列，杰哥培训系统、WorkBuddy 与横切的 Authentik / New API / 1Panel 只在架构图与参考方案中出现，不单独评估。</p>
+<p>每个项目固定看五类事实：<strong>解决什么问题</strong>（哪一层）、<strong>核心机制</strong>（怎么做到）、<strong>能力边界</strong>（到什么程度）、<strong>局限与运维成本</strong>（几个人、几台机器、哪些坑）、<strong>许可证与成熟度</strong>（能否商用、是否活跃）；集成方式单列，因为“怎么接进来”往往比“功能多强”更影响落地。五层分组与状态标注见图 16-1：</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer">
+        <span class="arch-label">01 AI 应用</span>
+        <div class="arch-items"><span>Multica·已部署</span><span>WrenAI·已部署</span><span>Open WebUI·已部署</span><span>LibreChat·候选</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">02 Agent 与 Skills</span>
+        <div class="arch-items"><span>SkillHub·已部署</span><span>MCPHub·已部署</span><span>Codex·已接入</span><span>Pi·已接入</span><span>Claude Code·候选</span><span>OpenHands·候选</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">03 知识与上下文</span>
+        <div class="arch-items"><span>Semantica·已部署</span><span>Cognee·已部署</span><span>Graphiti·候选</span><span>Mem0·候选</span><span>Neo4j·候选</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">04 评测与观测</span>
+        <div class="arch-items"><span>Langfuse·已部署</span><span>Promptfoo·已部署</span><span>Braintrust·候选</span><span>DeepEval·候选</span><span>Ragas·候选</span><span>Phoenix·候选</span></div>
+      </div>
+      <div class="arch-layer">
+        <span class="arch-label">05 数据与素材</span>
+        <div class="arch-items"><span>RustFS·已部署</span><span>ClickHouse·已部署</span><span>Wren Core / MCP·已部署</span><span>NocoDB·已部署</span><span>MinIO·已部署仅内部</span><span>DuckDB·候选</span><span>SeaweedFS·候选</span></div>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 16-1　开源项目地图：按资料 3 的五层与三种部署状态标注；状态是“有没有入口”，不是能力排名（来源：资料 3 首页，项目事实于 2026-11-25 逐项核实）</figcaption>
+</figure>
+<h2 id="162-ai-应用层入口的四条路线">16.2 AI 应用层：入口的四条路线<a class="anchor" href="#162-ai-应用层入口的四条路线" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>这一层的项目都在解决“人怎么用上 AI”。区别在交互形态：任务协作（Multica）、数据问答（WrenAI）、多模型对话入口（Open WebUI、LibreChat）。资料 3 的 JAI 自身是这一层的参考实现，但不可部署，故不单列条目。</p>
+<h3 id="multica">Multica<a class="anchor" href="#multica" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：把“给 AI 派活”变成可追踪的任务闭环，人和 Agent 在同一块看板上协作。</li>
+<li><strong>核心机制</strong>：看板上的 issue 即任务，Agent 像同事一样认领、执行、汇报阻塞、交回审阅；自托管，带 CLI 与多工作区。</li>
+<li><strong>能做到什么程度</strong>：任务生命周期、评论附件、运行记录齐全；但状态只证明协作过程，不证明外部系统执行成功。</li>
+<li><strong>局限与运维</strong>：执行依赖外部 Agent CLI；自托管要维护服务、数据库、权限与升级。</li>
+<li><strong>集成方式</strong>：Web 界面 + CLI，可接团队已有的编码 Agent。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/multica-ai/multica/blob/dd0bdf5d64efc46ede0c7244adbf5316e44542f1/LICENSE" target="_blank" rel="noopener noreferrer">Multica License 原文（提交 dd0bdf5）</a> 由 Part I 附加条件与 Part II Apache-2.0 正文共同构成；不能按纯 Apache-2.0 决策。2026-12-11 核读本地快照：§1(a) 允许单一组织内部使用（含多个工作区）；面向第三方托管，即使免费，或将 Multica 嵌入对第三方销售、许可或商业分发的产品/服务，须另取商业许可。§1(b) 要求派生界面保留标识、产品名、版权及署名，除非获得书面品牌豁免。§1(c) 要求在无 Multica 界面的后端、daemon 或 CLI 产品/服务中保留源码与 NOTICE 的权利声明，并在用户文档注明基于 Multica、链接其仓库。按 §1(d)，品牌豁免与商业许可相互独立；<code>server/ee/</code> 与 <code>packages/ee/</code> 另按各目录许可证授权。资料 3 标已部署，是历史标记。</li>
+<li><strong>适合谁</strong>：想让多个 Agent 像团队一样接活的工程团队。</li>
+</ul>
+<h3 id="wrenai">WrenAI<a class="anchor" href="#wrenai" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：让自然语言问数“有据可查”，而不是让模型猜数字。</li>
+<li><strong>核心机制</strong>：受治理的语义层（模型、指标、口径）+ 生成式 BI 引擎，把问题转成 SQL，经 MCP 与 SDK 供 Agent 调用。</li>
+<li><strong>能做到什么程度</strong>：覆盖 22+ 数据源，能展开 SQL、核对表与字段，支持 Knowledge/Instructions 与已核对的问法-SQL 对。</li>
+<li><strong>局限与运维</strong>：语义模型仍需人建与维护；复杂口径、跨库 join 仍会出错；核心与商业版边界要看许可。</li>
+<li><strong>集成方式</strong>：Web 界面、SDK、MCP；Wren Core 可作为独立语义层嵌入。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/Canner/WrenAI" target="_blank" rel="noopener noreferrer">Canner/WrenAI</a> 多许可，<code>core/</code>、<code>sdk/</code> 为 Apache-2.0，文档 CC BY 4.0，未来可能引入 AGPL 模块；活跃。</li>
+<li><strong>适合谁</strong>：有数仓、需要治理口径的分析团队。</li>
+</ul>
+<h3 id="open-webui">Open WebUI<a class="anchor" href="#open-webui" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：给多模型、多用户一个自托管的统一对话入口，并接入工具与知识。</li>
+<li><strong>核心机制</strong>：Svelte 前端 + Python 后端，统一 Ollama 与 OpenAI 兼容 API，内置 RAG、工具/MCP 与权限。</li>
+<li><strong>能做到什么程度</strong>：开箱即用的对话与工具入口，部署简单；企业级审计与租户隔离要自己补。</li>
+<li><strong>局限与运维</strong>：单实例扩容与多租户能力有限；许可证有品牌条款（见 16.10）。</li>
+<li><strong>集成方式</strong>：Docker 部署，OpenAI 兼容 API、MCP、OIDC/SSO。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/open-webui/open-webui" target="_blank" rel="noopener noreferrer">open-webui/open-webui</a> 为自定义 BSD 式许可并附第 4 条品牌限制（不得移除 Open WebUI 标识）；活跃。</li>
+<li><strong>适合谁</strong>：想快速给团队一个统一入口、能接受前端定制受限的组织。</li>
+</ul>
+<h3 id="librechat">LibreChat<a class="anchor" href="#librechat" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：多模型、多用户的聊天与 Agent 入口，强调自托管与可配置。</li>
+<li><strong>核心机制</strong>：TypeScript 全栈，多供应商接入，内置 Agents、MCP、Skills、代码解释器与多用户鉴权。</li>
+<li><strong>能做到什么程度</strong>：功能覆盖面广，适合做企业内部“统一聊天工作台”；深度业务流程仍需二次开发。</li>
+<li><strong>局限与运维</strong>：配置项多、升级节奏快；生产部署需要 Mongo/Redis 等依赖与运维经验。</li>
+<li><strong>集成方式</strong>：Docker、REST API、MCP、OIDC/LDAP。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/LibreChat-AI/LibreChat" target="_blank" rel="noopener noreferrer">LibreChat-AI/LibreChat</a> 为 MIT，2026-11 活跃；资料 3 标候选。</li>
+<li><strong>适合谁</strong>：需要 MIT 许可、可自由修改前端与后端的团队。</li>
+</ul>
+<h2 id="163-agent-与-skills-层五种-harness-形态">16.3 Agent 与 Skills 层：五种 Harness 形态<a class="anchor" href="#163-agent-与-skills-层五种-harness-形态" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>这一层不是“选一个 Agent”，而是选 <strong>Harness 形态</strong>：终端型、任务型、VM 型、网关型、目录型。形态决定能干什么、怎么扩、运维多重。</p>
+<p><strong>表 16-1　Agent 与 Skills 层项目的 Harness 形态对比</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>项目</th>
+<th>形态</th>
+<th>执行环境</th>
+<th>扩展方式</th>
+<th>许可</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Claude Code</td>
+<td>终端 Agent</td>
+<td>本机文件系统 + 命令</td>
+<td>Skills、MCP、hooks、子代理</td>
+<td>闭源</td>
+</tr>
+<tr>
+<td>Codex</td>
+<td>终端 / 云 Agent</td>
+<td>本机沙箱或云端</td>
+<td>MCP、AGENTS.md、审批策略</td>
+<td>Apache-2.0</td>
+</tr>
+<tr>
+<td>Pi</td>
+<td>可嵌入 Harness</td>
+<td>本机 + TUI</td>
+<td>扩展、技能、提示词模板</td>
+<td>MIT</td>
+</tr>
+<tr>
+<td>OpenHands</td>
+<td>控制台 + 运行时</td>
+<td>本地/远程/云后端</td>
+<td>ACP 兼容 Agent、MCP</td>
+<td>MIT</td>
+</tr>
+<tr>
+<td>MCPHub</td>
+<td>工具网关</td>
+<td>自托管服务</td>
+<td>MCP 服务器注册与分组</td>
+<td>Apache-2.0</td>
+</tr>
+</tbody></table></div>
+<h3 id="skillhub">SkillHub<a class="anchor" href="#skillhub" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：让 Agent 的“技能”可发现、可安装、可审计，而不是散落在各人的提示词里。</li>
+<li><strong>核心机制</strong>：技能社区与分发服务；提供 Open API、官方 Skills 与 DSH 插件；企业可建内部技能库并拿到安全/质量报告。</li>
+<li><strong>能做到什么程度</strong>：README 称已收录 13 万+ Skills、2 万+ 企业发布；适合做技能供给的“应用商店”。</li>
+<li><strong>局限与运维</strong>：开源仓库只含 API 文档、DSH 插件与官方 Skills，平台本体未开源；质量与供应链安全依赖平台审核。</li>
+<li><strong>集成方式</strong>：Open API、DSH 插件、技能包安装。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/Tencent/skillhub" target="_blank" rel="noopener noreferrer">Tencent/skillhub</a> 为 MIT，2026-11 活跃；资料 3 标已部署。</li>
+<li><strong>适合谁</strong>：想让 Agent 复用社区技能并做内部分发的团队。</li>
+</ul>
+<h3 id="mcphub">MCPHub<a class="anchor" href="#mcphub" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：把散落的 MCP 服务器收口成一个可授权、可观测的网关。</li>
+<li><strong>核心机制</strong>：自托管的 MCP 网关与控制面，统一接入本地/远程服务器，按分组和 Token 授权，带管理台。</li>
+<li><strong>能做到什么程度</strong>：适合做“工具准入”的第一道门；资料 3 的部署按 <code>company-model-access</code> 分组授权，个人 Token 独立。</li>
+<li><strong>局限与运维</strong>：网关是高可用关键路径，挂了所有 Agent 都断工具；JAI 的具体分叉未公开。</li>
+<li><strong>集成方式</strong>：MCP Streamable HTTP、管理台、Docker。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/samanhappy/mcphub" target="_blank" rel="noopener noreferrer">samanhappy/mcphub</a> 为 Apache-2.0，2026-11 活跃；资料 3 标已部署。</li>
+<li><strong>适合谁</strong>：Agent 多、工具来源杂，需要统一授权与审计的组织。</li>
+</ul>
+<h3 id="openhands">OpenHands<a class="anchor" href="#openhands" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：给编码 Agent 一个可自托管的运行与调度控制台。</li>
+<li><strong>核心机制</strong>：已从 SWE-bench 型 Agent 演进为“Agent Canvas”：统一运行 OpenHands、Claude Code、Codex、Pi 等 ACP 兼容 Agent。</li>
+<li><strong>能做到什么程度</strong>：长任务执行、仓库级修改、多 Agent 编排；VM/容器隔离比纯本机终端更适合企业。</li>
+<li><strong>局限与运维</strong>：运行时与镜像维护成本高；复杂任务的失败率仍高，需要人审与回滚。</li>
+<li><strong>集成方式</strong>：Web 控制台、CLI、ACP、MCP。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/OpenHands/OpenHands" target="_blank" rel="noopener noreferrer">OpenHands/OpenHands</a> 为 MIT，2026-11 活跃；资料 3 标候选。</li>
+<li><strong>适合谁</strong>：需要“给 Agent 一台机器”而不是“给 Agent 一个终端”的团队。</li>
+</ul>
+<h3 id="claude-code">Claude Code<a class="anchor" href="#claude-code" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：在终端里完成代码库级任务的编程 Agent。</li>
+<li><strong>核心机制</strong>：读代码库、执行命令、改文件、跑测试；通过 Skills、MCP、hooks 与子代理扩展。</li>
+<li><strong>能做到什么程度</strong>：编码与工程任务的第一梯队；适合“人机同终端”的协作，而非无人值守批处理。</li>
+<li><strong>局限与运维</strong>：闭源，按订阅或 API 计费；数据默认经厂商服务，需评估出境与留存；仓库无许可证文件。</li>
+<li><strong>集成方式</strong>：CLI、IDE 插件、MCP、SDK。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener noreferrer">anthropics/claude-code</a> 仓库仅供 issue 与文档、无许可证；产品闭源，2026-11 活跃；资料 3 标候选。</li>
+<li><strong>适合谁</strong>：愿为编码体验付费、能接受闭源与数据边界的团队。</li>
+</ul>
+<h3 id="codex">Codex<a class="anchor" href="#codex" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：轻量、可脚本化的终端编码 Agent。</li>
+<li><strong>核心机制</strong>：Rust 实现的 CLI，内置沙箱与审批策略，支持 MCP 与项目指令文件；另有云端版本。</li>
+<li><strong>能做到什么程度</strong>：日常修复、重构、批量改动；开源 CLI 可审计、可集成 CI；沙箱与审批策略是它相对其他终端 Agent 的工程优势。</li>
+<li><strong>局限与运维</strong>：复杂跨模块任务仍需人审；沙箱与审批配置不当会带来风险。</li>
+<li><strong>集成方式</strong>：CLI、MCP、SDK/API。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/openai/codex" target="_blank" rel="noopener noreferrer">openai/codex</a> 为 Apache-2.0，2026-11 活跃；资料 3 标已接入。</li>
+<li><strong>适合谁</strong>：想要开源、可审计、可进 CI、又不愿被单一厂商锁定的团队。</li>
+</ul>
+<h3 id="pi">Pi<a class="anchor" href="#pi" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：一个“能被改成你自己的”最小可扩展 Harness。</li>
+<li><strong>核心机制</strong>：统一的 LLM API + Agent 循环 + TUI + 编码 Agent CLI；用扩展、技能、提示词模板定制行为。</li>
+<li><strong>能做到什么程度</strong>：适合做二次开发底座与内部 Agent 实验；默认形态是终端，不是开箱即用的企业平台。</li>
+<li><strong>局限与运维</strong>：生态与文档仍在演进；企业级权限、多租户与审计要自建。</li>
+<li><strong>集成方式</strong>：CLI、npm 包、扩展机制。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/earendil-works/pi" target="_blank" rel="noopener noreferrer">earendil-works/pi</a> 为 MIT，2026-11 活跃；资料 3 标已接入。</li>
+<li><strong>适合谁</strong>：有工程能力、想以最小代价定制 Harness 的团队。</li>
+</ul>
+<h2 id="164-知识与上下文层从检索到可追溯的事实">16.4 知识与上下文层：从“检索”到“可追溯的事实”<a class="anchor" href="#164-知识与上下文层从检索到可追溯的事实" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>这一层最容易买错：买了向量库，以为有了知识层；买了图数据库，以为有了本体。实际要建的是“事实 + 来源 + 状态 + 关系”。</p>
+<h3 id="semantica">Semantica<a class="anchor" href="#semantica" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：给企业 AI 一个可解释、可追溯的图原生语义层。</li>
+<li><strong>核心机制</strong>：摄入企业数据 → 抽取实体与关系 → 构建上下文图/知识图谱，支持 RDF 与 LPG、本体管理、图分析与决策溯源。</li>
+<li><strong>能做到什么程度</strong>：适合做业务对象、系统与流程的可查询模型；资料 3 用它承载“订单到回款”的试点图谱。</li>
+<li><strong>局限与运维</strong>：需要业务专家做本体与对象建模；Python 服务与图后端要运维；资料 3 称其暂不提供完整版本审批管理。</li>
+<li><strong>集成方式</strong>：Python 包、REST/MCP 工具（<code>model_schema</code>、<code>model_import</code> 等七件）。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/semantica-agi/semantica" target="_blank" rel="noopener noreferrer">semantica-agi/semantica</a> 为 MIT，2026-11 活跃；资料 3 标已部署。</li>
+<li><strong>适合谁</strong>：有业务对象模型需求、愿投入建模的团队，强监管行业尤其合适。</li>
+</ul>
+<h3 id="cognee">Cognee<a class="anchor" href="#cognee" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：把文档与数据变成 Agent 可长期使用的记忆与知识。</li>
+<li><strong>核心机制</strong>：用可组合的管道做数据摄入、实体抽取、图谱与向量双写，再按查询组装上下文。</li>
+<li><strong>能做到什么程度</strong>：适合文档型知识库与 Agent 长期记忆；支持小模型，成本可控。</li>
+<li><strong>局限与运维</strong>：管道效果依赖抽取质量与数据清洗；图后端的运维与容量规划要自己负责。</li>
+<li><strong>集成方式</strong>：Python SDK、API、MCP。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/topoteretes/cognee" target="_blank" rel="noopener noreferrer">topoteretes/cognee</a> 为 Apache-2.0，2026-11 活跃；资料 3 标已部署。</li>
+<li><strong>适合谁</strong>：想快速搭“知识 + 记忆”一体化底座的团队。</li>
+</ul>
+<h3 id="graphiti">Graphiti<a class="anchor" href="#graphiti" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：建一个随时间更新、能回答“当时是什么关系”的时序知识图谱。</li>
+<li><strong>核心机制</strong>：以 episode 为单位摄入事实，抽取实体与边，给每条事实记录有效时间区间，支持增量更新与冲突处理。</li>
+<li><strong>能做到什么程度</strong>：适合客户关系、组织变更、事件演化等“关系会变”的场景；支持多种图后端与 MCP。</li>
+<li><strong>局限与运维</strong>：图数据库运维成本高；抽取错误会污染图，需要人工复核与回滚策略。</li>
+<li><strong>集成方式</strong>：Python 库、MCP Server、图后端（Neo4j/FalkorDB/Kuzu 等）。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/getzep/graphiti" target="_blank" rel="noopener noreferrer">getzep/graphiti</a> 为 Apache-2.0，2026-11 活跃；资料 3 标候选。</li>
+<li><strong>适合谁</strong>：需要“时间维度”的关系分析场景。</li>
+</ul>
+<h3 id="mem0">Mem0<a class="anchor" href="#mem0" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：给 Agent 一个可复用的长期记忆层，而不是每轮重塞历史。</li>
+<li><strong>核心机制</strong>：从对话中抽取事实、去重合并、按相关性检索；支持向量与图存储组合。</li>
+<li><strong>能做到什么程度</strong>：适合个性化、跨会话记忆；开源核心 + 托管服务两条路线。</li>
+<li><strong>局限与运维</strong>：记忆的“该记什么、该忘什么”仍是开放问题；误记会长期影响输出，需要清理机制。</li>
+<li><strong>集成方式</strong>：Python/TS SDK、REST API、托管云。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/mem0ai/mem0" target="_blank" rel="noopener noreferrer">mem0ai/mem0</a> 为 Apache-2.0，2026-11 活跃；资料 3 标候选。</li>
+<li><strong>适合谁</strong>：有明确用户偏好、项目约定等跨会话记忆需求的团队。</li>
+</ul>
+<h3 id="neo4j">Neo4j<a class="anchor" href="#neo4j" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：存储与查询实体关系的图数据库，是上面几个图谱项目最常见的后端。</li>
+<li><strong>核心机制</strong>：属性图模型 + Cypher 查询语言，索引与事务；企业版提供集群与运维工具。</li>
+<li><strong>能做到什么程度</strong>：成熟、生态好、工具链全；适合做知识图谱的持久层。</li>
+<li><strong>局限与运维</strong>：社区版 GPLv3、企业版商业许可，集群能力主要在企业版；图建模一旦错了迁移成本高。</li>
+<li><strong>集成方式</strong>：Bolt/HTTP 驱动、Cypher、各类图框架。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/neo4j/neo4j" target="_blank" rel="noopener noreferrer">neo4j/neo4j</a> 社区版 GPL-3.0，2026-11 活跃；资料 3 标候选。</li>
+<li><strong>适合谁</strong>：需要成熟图数据库与 Cypher 生态的团队。</li>
+</ul>
+<h2 id="165-评测与观测层轨迹trace是公共底座">16.5 评测与观测层：轨迹（Trace）是公共底座<a class="anchor" href="#165-评测与观测层轨迹trace是公共底座" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>这一层的项目分两类：<strong>观测</strong>（记录发生了什么）与<strong>评测</strong>（判断做得对不对）。两者不能互相替代：没有轨迹，评测只能看最终输出；没有评测，轨迹只是一堆日志。</p>
+<h3 id="langfuse">Langfuse<a class="anchor" href="#langfuse" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：给 LLM 调用与 Agent 运行提供追踪、评测、提示词与成本管理。</li>
+<li><strong>核心机制</strong>：基于 OpenTelemetry 采集轨迹与 span，按项目与会话组织；内置数据集、评分、Prompt 管理与 AI Gateway。</li>
+<li><strong>能做到什么程度</strong>：自托管可覆盖多数观测需求；资料 3 用它做 Codex、Pi 的追踪验收。</li>
+<li><strong>局限与运维</strong>：依赖 ClickHouse 等存储，单点会让观测与业务一起挂；核心 MIT、部分目录商业许可。</li>
+<li><strong>集成方式</strong>：SDK、OTel、REST API、Docker/K8s。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/langfuse/langfuse" target="_blank" rel="noopener noreferrer">langfuse/langfuse</a> 核心 MIT + <code>ee/</code> 商业许可（版权已归 ClickHouse, Inc.），2026-11 活跃；资料 3 标已部署。</li>
+<li><strong>适合谁</strong>：需要自托管观测、又不想被单一 SaaS 锁定的团队。</li>
+</ul>
+<h3 id="promptfoo">Promptfoo<a class="anchor" href="#promptfoo" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：用声明式配置做 Prompt / Agent / RAG 的回归评测与红队测试。</li>
+<li><strong>核心机制</strong>：YAML 定义用例（输入 + 断言），命令行或 CI 运行，输出通过/失败与对比；支持对抗测试。</li>
+<li><strong>能做到什么程度</strong>：适合做“改 Prompt 或换模型后有没有退化”的门禁；不适合直接判定业务正确性。</li>
+<li><strong>局限与运维</strong>：断言质量决定评测质量；包含字符串式断言会漏掉语义错误，需配合人工验收。</li>
+<li><strong>集成方式</strong>：CLI、CI、YAML、Web 结果浏览。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/promptfoo/promptfoo" target="_blank" rel="noopener noreferrer">promptfoo/promptfoo</a> 为 MIT，2026-11 活跃；资料 3 标已部署。</li>
+<li><strong>适合谁</strong>：有 CI 流程、想把评测自动化的工程团队。</li>
+</ul>
+<h3 id="braintrust">Braintrust<a class="anchor" href="#braintrust" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：云端的评测、追踪与实验管理平台。</li>
+<li><strong>核心机制</strong>：SDK 上报轨迹与评分，Web 端做数据集、实验对比；企业版支持 BYOC（数据面在自有云账号）。</li>
+<li><strong>能做到什么程度</strong>：适合快速搭建评测工作流；资料 3 明确“自有云数据面需 Enterprise BYOC”。</li>
+<li><strong>局限与运维</strong>：平台闭源、按用量计费；数据默认在厂商云，合规要求高时要上 BYOC。</li>
+<li><strong>集成方式</strong>：Python/TS SDK、REST API、代理。</li>
+<li><strong>许可与成熟度</strong>：平台闭源；<a href="https://github.com/braintrustdata/braintrust-sdk" target="_blank" rel="noopener noreferrer">braintrust-sdk</a> 等 SDK 为 Apache-2.0，2026-11 活跃；资料 3 标候选。</li>
+<li><strong>适合谁</strong>：预算充足、接受 SaaS、想快速获得评测能力的团队。</li>
+</ul>
+<h3 id="deepeval">DeepEval<a class="anchor" href="#deepeval" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：用类似单元测试的方式评测 LLM、RAG 与 Agent。</li>
+<li><strong>核心机制</strong>：pytest 风格用例 + 内置指标（正确性、相关性、忠实度、工具使用等），可接多种模型做裁判。</li>
+<li><strong>能做到什么程度</strong>：适合开发者本地与 CI 做回归；指标可解释性一般。</li>
+<li><strong>局限与运维</strong>：LLM 裁判本身有偏差与成本；指标需要按业务校准，不能直接当验收标准。</li>
+<li><strong>集成方式</strong>：Python 包、pytest、CI。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/confident-ai/deepeval" target="_blank" rel="noopener noreferrer">confident-ai/deepeval</a> 为 Apache-2.0，2026-11 活跃；资料 3 标候选。</li>
+<li><strong>适合谁</strong>：Python 技术栈、想把评测写进测试套件的团队。</li>
+</ul>
+<h3 id="ragas">Ragas<a class="anchor" href="#ragas" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：专门评测 RAG 的检索与回答质量。</li>
+<li><strong>核心机制</strong>：提供忠实度、上下文精确率/召回率、答案相关性等指标，支持合成测试集。</li>
+<li><strong>能做到什么程度</strong>：适合定位“检索没召回”还是“答非所问”；对非 RAG 场景帮助有限。</li>
+<li><strong>局限与运维</strong>：指标依赖裁判模型与嵌入模型；合成数据可能偏离真实分布。</li>
+<li><strong>集成方式</strong>：Python 包、LangChain/LlamaIndex 集成。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/vibrantlabsai/ragas" target="_blank" rel="noopener noreferrer">vibrantlabsai/ragas</a> 为 Apache-2.0（仓库已由原组织迁移），2026-11 活跃；资料 3 标候选。</li>
+<li><strong>适合谁</strong>：以文档问答为主要场景、需要拆分检索与生成问题的团队。</li>
+</ul>
+<h3 id="phoenix">Phoenix<a class="anchor" href="#phoenix" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：LLM 应用的追踪、评估与排障。</li>
+<li><strong>核心机制</strong>：基于 OpenTelemetry 采集轨迹与评估结果，可可视化排障、做实验对比，支持自托管。</li>
+<li><strong>能做到什么程度</strong>：适合调试与根因分析；开源可自托管。</li>
+<li><strong>局限与运维</strong>：Elastic License 2.0 禁止把软件作为托管服务提供，对外商业化需评估；大规模数据要自己运维。</li>
+<li><strong>集成方式</strong>：Python/TS SDK、OTel、Docker。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/Arize-ai/phoenix" target="_blank" rel="noopener noreferrer">Arize-ai/phoenix</a> 为 Elastic License 2.0（非 OSI 许可），2026-11 活跃；资料 3 标候选。</li>
+<li><strong>适合谁</strong>：需自托管追踪排障、不转售该软件的团队。</li>
+</ul>
+<p>下面用一段 Promptfoo 配置示意“输入 + 断言 + 模型”三件事；真正的业务断言要按第 15 章“考题集自建”的原则写。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="promptfooconfig.yaml（示意：最小回归配置，省略了密钥与并发设置）">promptfooconfig.yaml（示意：最小回归配置，省略了密钥与并发设置）</span><span class="code-lang">yaml</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-yaml"><span class="hljs-attr">description:</span> <span class="hljs-string">&quot;工单摘要回归：改 Prompt 或换模型后跑一遍&quot;</span>
+<span class="hljs-attr">prompts:</span>
+  <span class="hljs-bullet">-</span> <span class="hljs-string">file://prompts/summarize.txt</span>
+<span class="hljs-attr">providers:</span>
+  <span class="hljs-bullet">-</span> <span class="hljs-attr">id:</span> <span class="hljs-string">deepseek:deepseek-chat</span>
+  <span class="hljs-bullet">-</span> <span class="hljs-attr">id:</span> <span class="hljs-string">openai:gpt-5-mini</span>
+<span class="hljs-attr">tests:</span>
+  <span class="hljs-bullet">-</span> <span class="hljs-attr">vars:</span>
+      <span class="hljs-attr">ticket:</span> <span class="hljs-string">&quot;宽带断网，要求补偿 480 元，已上门一次未修复&quot;</span>
+    <span class="hljs-attr">assert:</span>
+      <span class="hljs-bullet">-</span> <span class="hljs-attr">type:</span> <span class="hljs-string">contains</span>
+        <span class="hljs-attr">value:</span> <span class="hljs-string">&quot;补偿&quot;</span>
+      <span class="hljs-bullet">-</span> <span class="hljs-attr">type:</span> <span class="hljs-string">not-contains</span>
+        <span class="hljs-attr">value:</span> <span class="hljs-string">&quot;已退款&quot;</span>
+      <span class="hljs-bullet">-</span> <span class="hljs-attr">type:</span> <span class="hljs-string">llm-rubric</span>
+        <span class="hljs-attr">value:</span> <span class="hljs-string">&quot;摘要必须保留金额、故障现象与处理进度，不得承诺未授权的赔付&quot;</span>
+  <span class="hljs-bullet">-</span> <span class="hljs-attr">vars:</span>
+      <span class="hljs-attr">ticket:</span> <span class="hljs-string">&quot;客户询问账单中的增值服务费&quot;</span>
+    <span class="hljs-attr">assert:</span>
+      <span class="hljs-bullet">-</span> <span class="hljs-attr">type:</span> <span class="hljs-string">javascript</span>
+        <span class="hljs-attr">value:</span> <span class="hljs-string">&quot;output.length &lt; 200&quot;</span></code></pre></div>
+<h2 id="166-数据与素材层存储查询与语义服务">16.6 数据与素材层：存储、查询与语义服务<a class="anchor" href="#166-数据与素材层存储查询与语义服务" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>这一层最成熟，也最容易“埋雷”：项目都能跑，但许可证、维护状态与单点风险决定三年后的迁移成本。MinIO 就是活教材。</p>
+<h3 id="rustfs">RustFS<a class="anchor" href="#rustfs" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：S3 兼容的分布式对象存储，承接 AI 语料、备份与数据湖落地。</li>
+<li><strong>核心机制</strong>：Rust 实现，兼容 S3 API，支持分布式部署与迁移/共存（MinIO、Ceph 等），带管理控制台。</li>
+<li><strong>能做到什么程度</strong>：适合替代 MinIO 做私有化对象存储；资料 3 用它做独立 S3 存储。</li>
+<li><strong>局限与运维</strong>：较新，生产案例与生态仍在积累；分布式运维（磁盘、副本、升级）需要经验。</li>
+<li><strong>集成方式</strong>：S3 API、控制台、Docker/K8s。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/rustfs/rustfs" target="_blank" rel="noopener noreferrer">rustfs/rustfs</a> 为 Apache-2.0，2026-11 活跃；资料 3 标已部署。</li>
+<li><strong>适合谁</strong>：需要 Apache-2.0、可私有化的 S3 存储的团队。</li>
+</ul>
+<h3 id="clickhouse">ClickHouse<a class="anchor" href="#clickhouse" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：实时 OLAP 分析，支撑日志、观测与问数的重查询。</li>
+<li><strong>核心机制</strong>：列式存储 + 向量化执行 + MergeTree 系列引擎，支持高吞吐写入与低延迟聚合。</li>
+<li><strong>能做到什么程度</strong>：成熟、性能强，Langfuse 等观测系统常用它做后端；资料 3 中它同时承载独立 SQL 与 Langfuse。</li>
+<li><strong>局限与运维</strong>：内存与磁盘消耗大，集群与副本运维复杂；共享实例会成为单点（资料 3 标注“已恢复唯一 ClickHouse”即此风险）。</li>
+<li><strong>集成方式</strong>：SQL/HTTP 接口、JDBC/ODBC、各类 BI 与观测工具。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/ClickHouse/ClickHouse" target="_blank" rel="noopener noreferrer">ClickHouse/ClickHouse</a> 为 Apache-2.0，2026-11 活跃；资料 3 标已部署。</li>
+<li><strong>适合谁</strong>：有分析型负载、愿意投入运维的团队。</li>
+</ul>
+<h3 id="wren-core-mcp">Wren Core / MCP<a class="anchor" href="#wren-core-mcp" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：把语义模型变成可执行的 SQL 与可被 Agent 调用的查询服务。</li>
+<li><strong>核心机制</strong>：语义引擎（Wren Engine）负责模型到 SQL 的编译与校验，MCP 端点把查询能力暴露给 Agent。</li>
+<li><strong>能做到什么程度</strong>：是 WrenAI 的“语义层内核”，也可独立嵌入其他应用；资料 3 用它做受治理的数据查询。</li>
+<li><strong>局限与运维</strong>：语义模型要人维护；跨源查询与复杂 SQL 仍有限制；原独立仓库已归档并入 WrenAI。</li>
+<li><strong>集成方式</strong>：SDK、MCP、REST。</li>
+<li><strong>许可与成熟度</strong>：核心在 <a href="https://github.com/Canner/WrenAI" target="_blank" rel="noopener noreferrer">Canner/WrenAI</a> 的 <code>core/</code> 目录，Apache-2.0；原 wren-engine 仓库已归档合并；活跃。</li>
+<li><strong>适合谁</strong>：已有 WrenAI 或想单独用语义引擎的团队。</li>
+</ul>
+<h3 id="nocodb">NocoDB<a class="anchor" href="#nocodb" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：把数据库变成低代码表格界面，用于台账、素材清单与人工维护。</li>
+<li><strong>核心机制</strong>：连接外部数据库，生成 Airtable 式表格视图与 API；支持权限与协作。</li>
+<li><strong>能做到什么程度</strong>：适合库存、资产、素材等“人机共同维护”的数据；不适合做复杂分析。</li>
+<li><strong>局限与运维</strong>：Sustainable Use License（非 OSI），对外提供托管服务受限；大规模数据性能依赖底层库。</li>
+<li><strong>集成方式</strong>：Web、REST API、数据库直连。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/nocodb/nocodb" target="_blank" rel="noopener noreferrer">nocodb/nocodb</a> 为 Sustainable Use License，2026-11 活跃；资料 3 标已部署。</li>
+<li><strong>适合谁</strong>：需要给业务人员一个可编辑台账界面的团队。</li>
+</ul>
+<h3 id="duckdb">DuckDB<a class="anchor" href="#duckdb" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：进程内分析 SQL，直接在本地文件（Parquet/CSV）上做分析。</li>
+<li><strong>核心机制</strong>：嵌入式列式引擎，无服务端，单进程即用；与 Python/R 生态集成好。</li>
+<li><strong>能做到什么程度</strong>：适合单机分析、测试与小数据集；不适合多人并发的生产数仓。</li>
+<li><strong>局限与运维</strong>：并发写入能力有限；数据量超出单机后要换引擎。</li>
+<li><strong>集成方式</strong>：CLI、Python/R/Java SDK、文件格式直读。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/duckdb/duckdb" target="_blank" rel="noopener noreferrer">duckdb/duckdb</a> 为 MIT，2026-11 活跃；资料 3 标候选。</li>
+<li><strong>适合谁</strong>：做数据探索、离线评测与小规模分析的团队。</li>
+</ul>
+<h3 id="seaweedfs">SeaweedFS<a class="anchor" href="#seaweedfs" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：海量小文件的分布式对象存储与文件系统，适合十亿级文件。</li>
+<li><strong>核心机制</strong>：Master/Volume/Filer 架构，O(1) 磁盘寻址，支持 S3 网关、Iceberg 表桶与向量桶。</li>
+<li><strong>能做到什么程度</strong>：适合十亿级文件与文件系统语义；比纯对象存储多一层文件系统抽象。</li>
+<li><strong>局限与运维</strong>：组件多、运维复杂度高；生态与文档不如 S3 主流方案。</li>
+<li><strong>集成方式</strong>：S3 API、文件系统挂载、HTTP。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/seaweedfs/seaweedfs" target="_blank" rel="noopener noreferrer">seaweedfs/seaweedfs</a> 为 Apache-2.0，2026-11 活跃；资料 3 标候选。</li>
+<li><strong>适合谁</strong>：有海量文件（图片、文档、素材）存储需求的团队。</li>
+</ul>
+<h3 id="minio">MinIO<a class="anchor" href="#minio" aria-label="本节锚点" title="锚点">#</a></h3>
+<ul>
+<li><strong>解决什么问题</strong>：S3 兼容对象存储的经典选择。</li>
+<li><strong>核心机制</strong>：Go 实现，兼容 S3 API，单机与分布式部署都成熟；生态与文档好。</li>
+<li><strong>能做到什么程度</strong>：技术上仍是好用的 S3 实现，资料 3 仅把它用于 Langfuse 内部存储，不给公网入口。</li>
+<li><strong>局限与运维</strong>：<strong>社区版仓库已归档，README 明确“不再维护”</strong>，官方引导迁移到 AIStor Free/Enterprise；新项目不应再以社区版为长期底座。</li>
+<li><strong>集成方式</strong>：S3 API、控制台、Docker/K8s。</li>
+<li><strong>许可与成熟度</strong>：<a href="https://github.com/minio/minio" target="_blank" rel="noopener noreferrer">minio/minio</a> 为 AGPL-3.0，仓库 2026-04 归档；资料 3 标已部署（仅内部）。</li>
+<li><strong>适合谁</strong>：存量迁移场景；新项目优先评估 RustFS、SeaweedFS 或商业 AIStor。</li>
+</ul>
+<h2 id="167-三套参考架构轻量中型强合规">16.7 三套参考架构：轻量、中型、强合规<a class="anchor" href="#167-三套参考架构轻量中型强合规" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>选型不是选单品，是选组合。下面三套按团队规模、私有化要求与合规强度划分，成本用相对符号表示（¥ 低、¥¥ 中、¥¥¥ 高），不含具体报价。</p>
+<p><strong>轻量团队版</strong>（5–15 人，预算 ¥，1–2 台 4C8G，可接受 SaaS）：Open WebUI 做入口，Pi 或 Codex CLI 做执行，Langfuse + Promptfoo 做观测与回归，RustFS 或 DuckDB 做存储与分析，语义层可选 Wren Core。适合先把“一个场景 + 一套评测”跑通（图 16-2）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer"><span class="arch-label">入口</span><div class="arch-items"><span>Open WebUI</span><span>CLI</span></div></div>
+      <div class="arch-layer arch-hl"><span class="arch-label">Agent</span><div class="arch-items"><span>Pi</span><span>Codex CLI</span><span>内部 Skills</span></div></div>
+      <div class="arch-layer"><span class="arch-label">知识</span><div class="arch-items"><span>Wren Core（可选）</span><span>文档检索</span></div></div>
+      <div class="arch-layer"><span class="arch-label">观测</span><div class="arch-items"><span>Langfuse</span><span>Promptfoo</span></div></div>
+      <div class="arch-layer"><span class="arch-label">数据</span><div class="arch-items"><span>RustFS</span><span>DuckDB</span><span>Postgres</span></div></div>
+    </div>
+  </div>
+  <figcaption>图 16-2　轻量团队版：一个入口、一个执行体、一套观测与回归，先证明单场景闭环（来源：本书整理，组件均见 16.2–16.6）</figcaption>
+</figure>
+<p><strong>中型企业版</strong>（50–300 人，预算 ¥¥，8–12 台 8C16G，混合云）：LibreChat/Open WebUI 做统一入口，MCPHub 收口工具，OpenHands 提供隔离执行环境，SkillHub 做内部技能分发；Semantica/Cognee 建知识，Graphiti 做时序关系；Langfuse + Promptfoo 做观测与门禁；WrenAI + ClickHouse + RustFS + NocoDB 做数据与语义服务；Authentik + New API 做身份的模型网关收口。关键是把“工具、技能、知识、评测集”四类资产抽成复用（图 16-3）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer"><span class="arch-label">入口</span><div class="arch-items"><span>LibreChat</span><span>Open WebUI</span><span>业务系统嵌入</span></div></div>
+      <div class="arch-layer arch-hl"><span class="arch-label">Agent</span><div class="arch-items"><span>MCPHub</span><span>OpenHands</span><span>内部 Skills（SkillHub）</span><span>Codex / Pi</span></div></div>
+      <div class="arch-layer"><span class="arch-label">知识</span><div class="arch-items"><span>Semantica</span><span>Cognee</span><span>Graphiti</span></div></div>
+      <div class="arch-layer"><span class="arch-label">观测</span><div class="arch-items"><span>Langfuse</span><span>Promptfoo</span><span>DeepEval / Ragas</span></div></div>
+      <div class="arch-layer"><span class="arch-label">数据</span><div class="arch-items"><span>WrenAI / Wren Core</span><span>ClickHouse</span><span>RustFS</span><span>NocoDB</span></div></div>
+      <div class="arch-layer"><span class="arch-label">基础支撑</span><div class="arch-items"><span>Authentik</span><span>New API</span><span>1Panel</span></div></div>
+    </div>
+  </div>
+  <figcaption>图 16-3　中型企业版：五层齐全 + 基础支撑收口，重点是资产复用与工具准入（来源：本书整理，组合参考资料 3 的部署清单）</figcaption>
+</figure>
+<p><strong>强合规版</strong>（金融/医疗/政务，预算 ¥¥¥，全内网或专有云）：所有组件私有化部署，模型走内网网关；Agent 一律在隔离沙箱/VM 中执行；MCPHub 只允许白名单工具与内网端点；知识层自建本体与审批流；观测与评测全部自托管；对象存储与 OLAP 做多副本；身份做到人/Agent/设备三类授权；禁用任何数据出境的 SaaS（Braintrust 云、Claude Code 直连等）。额外做许可证审查：Elastic License 2.0（Phoenix）、Sustainable Use（NocoDB）、AGPL（MinIO）、Open WebUI 品牌条款、Multica 附加条款，逐条读原文（图 16-4）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="arch">
+      <div class="arch-layer"><span class="arch-label">入口</span><div class="arch-items"><span>内网 LibreChat</span><span>业务系统嵌入</span></div></div>
+      <div class="arch-layer arch-hl"><span class="arch-label">Agent</span><div class="arch-items"><span>自建 Harness</span><span>OpenHands（隔离 VM）</span><span>MCPHub（白名单）</span></div></div>
+      <div class="arch-layer"><span class="arch-label">知识</span><div class="arch-items"><span>Semantica（自建本体）</span><span>Graphiti</span><span>审批流</span></div></div>
+      <div class="arch-layer"><span class="arch-label">观测</span><div class="arch-items"><span>Langfuse 自托管</span><span>DeepEval</span><span>内部考题集</span></div></div>
+      <div class="arch-layer"><span class="arch-label">数据</span><div class="arch-items"><span>RustFS 多副本</span><span>ClickHouse 集群</span><span>Wren Core（内网）</span></div></div>
+      <div class="arch-layer"><span class="arch-label">合规</span><div class="arch-items"><span>Authentik</span><span>内网模型网关</span><span>密钥托管与审计</span></div></div>
+    </div>
+  </div>
+  <figcaption>图 16-4　强合规版：全私有化、隔离执行、白名单工具、三类授权；代价是运维人力与迭代速度（来源：本书整理）</figcaption>
+</figure>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title"><strong>别为一次演示买下一个平台</strong></span></div><div class="callout-body"><p>三套架构的差别不在组件数量，而在“谁运维、谁签字、出事谁兜底”。轻量版重点是把单场景跑通，中型版重点是资产复用，强合规版重点是许可证与数据边界。预算审批时先问一句：这套组合里，哪个组件一年后会成为没人敢升级的单点？答不上来，就先别进采购流程。</p>
+</div></div>
+<h2 id="168-选型决策树先问数据再问能力">16.8 选型决策树：先问数据，再问能力<a class="anchor" href="#168-选型决策树先问数据再问能力" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>选型时最容易犯的错，是从“哪个项目最火”开始。正确的顺序是四个问题：<strong>数据在哪 → 是否必须私有化 → 有没有平台工程能力 → 预算与合规</strong>。图 16-5 把它们压成一棵树；树只给方向，具体项目仍要回到 16.2–16.6 的能力边界。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 860 580" role="img" aria-label="选型决策树：先问数据能否离开企业网络，再问平台工程能力与治理需求，最后落到三套参考架构">
+      <defs>
+        <marker id="arr16" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g class="node"><rect x="280" y="24" width="300" height="52" rx="8"/><text x="430" y="55">Q1 数据能否离开企业网络？</text></g>
+      <line x1="380" y1="76" x2="200" y2="132" stroke="var(--muted)" marker-end="url(#arr16)"/>
+      <line x1="480" y1="76" x2="660" y2="132" stroke="var(--muted)" marker-end="url(#arr16)"/>
+      <text x="250" y="110" font-size="12" fill="var(--muted)">不能</text>
+      <text x="610" y="110" font-size="12" fill="var(--muted)">能</text>
+      <g class="node"><rect x="80" y="134" width="240" height="50" rx="8"/><text x="200" y="164">Q2 有平台工程团队吗？</text></g>
+      <g class="node"><rect x="540" y="134" width="260" height="50" rx="8"/><text x="670" y="164">Q2 需要统一治理/多团队吗？</text></g>
+      <line x1="150" y1="184" x2="120" y2="248" stroke="var(--muted)" marker-end="url(#arr16)"/>
+      <line x1="260" y1="184" x2="300" y2="248" stroke="var(--muted)" marker-end="url(#arr16)"/>
+      <text x="110" y="222" font-size="12" fill="var(--muted)">有</text>
+      <text x="275" y="222" font-size="12" fill="var(--muted)">无</text>
+      <line x1="620" y1="184" x2="580" y2="248" stroke="var(--muted)" marker-end="url(#arr16)"/>
+      <line x1="730" y1="184" x2="770" y2="248" stroke="var(--muted)" marker-end="url(#arr16)"/>
+      <text x="580" y="222" font-size="12" fill="var(--muted)">是</text>
+      <text x="745" y="222" font-size="12" fill="var(--muted)">否</text>
+      <g class="node"><rect x="20" y="250" width="200" height="64" rx="8"/><text x="120" y="276">强合规版</text><text x="120" y="296" font-size="12" fill="var(--muted)">全私有化 + 自建</text></g>
+      <g class="node"><rect x="240" y="250" width="200" height="64" rx="8"/><text x="340" y="276">中型私有化</text><text x="340" y="296" font-size="12" fill="var(--muted)">托管运维 + 开源组件</text></g>
+      <g class="node"><rect x="490" y="250" width="200" height="64" rx="8"/><text x="590" y="276">中型企业版</text><text x="590" y="296" font-size="12" fill="var(--muted)">五层 + 治理</text></g>
+      <g class="node"><rect x="710" y="250" width="140" height="64" rx="8"/><text x="780" y="276">轻量团队版</text><text x="780" y="296" font-size="12" fill="var(--muted)">SaaS 可接受</text></g>
+      <g class="node"><rect x="270" y="378" width="320" height="110" rx="8"/><text x="430" y="406">Q3 预算与合规底线？</text><text x="430" y="432" font-size="12" fill="var(--muted)">预算低 → 先用 SaaS 入口 + 开源观测</text><text x="430" y="454" font-size="12" fill="var(--muted)">合规高 → 先做许可证与数据出境审查</text><text x="430" y="476" font-size="12" fill="var(--muted)">两者都紧 → 只做单点 PoC，不铺平台</text></g>
+      <line x1="430" y1="314" x2="430" y2="372" stroke="var(--muted)" stroke-dasharray="4 5" marker-end="url(#arr16)"/>
+      <text x="445" y="345" font-size="12" fill="var(--muted)">所有分支都要过这一问</text>
+      <g class="node"><rect x="270" y="518" width="320" height="48" rx="8"/><text x="430" y="547">落点：一周 PoC → 三套架构之一</text></g>
+      <line x1="430" y1="488" x2="430" y2="512" stroke="var(--muted)" marker-end="url(#arr16)"/>
+    </svg>
+  </div>
+  <figcaption>图 16-5　选型决策树：数据能否出境是第一问，平台工程能力决定“自建还是托管”，预算与合规决定落地形态；树只给方向，项目能力边界仍见 16.2–16.6（来源：本书整理）</figcaption>
+</figure>
+<p>四个问题对应四个判断：</p>
+<ol>
+<li><strong>数据在哪</strong>：不能出内网，直接排除 Braintrust Cloud、Claude Code 直连等 SaaS；能出境再看第 2 问。</li>
+<li><strong>是否私有化</strong>：私有化还包括许可证是否允许、升级是否可离线、观测数据是否留在本地。</li>
+<li><strong>平台工程能力</strong>：有平台团队才谈“五层齐全”；没有就先托管或 SaaS，别一次上四个组件。</li>
+<li><strong>预算与合规</strong>：预算决定“买能力还是买时间”；合规决定能否用 AGPL、ELv2、SUL 组件，以及数据出境是否要评估。</li>
+</ol>
+<h2 id="169-能力矩阵与层间组合">16.9 能力矩阵与层间组合<a class="anchor" href="#169-能力矩阵与层间组合" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>表 16-2 的评级按本章核实到的事实给出：成熟度看活跃度与案例，运维负担看依赖数与团队门槛，许可看是否 OSI。</p>
+<p><strong>表 16-2　重点项目能力矩阵（★ 弱 → ★★★ 强）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>项目</th>
+<th>层</th>
+<th>部署形态</th>
+<th>开源许可</th>
+<th>主要集成面</th>
+<th>运维负担</th>
+<th>成熟度</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>WrenAI</td>
+<td>应用 / 数据</td>
+<td>自托管服务</td>
+<td>Apache-2.0（核心）</td>
+<td>Web、SDK、MCP</td>
+<td>中</td>
+<td>★★★</td>
+</tr>
+<tr>
+<td>Multica</td>
+<td>应用</td>
+<td>自托管服务</td>
+<td>Multica License（见 §16.2 所引原文；含托管、品牌、署名条件）</td>
+<td>Web、CLI</td>
+<td>中</td>
+<td>★★★</td>
+</tr>
+<tr>
+<td>OpenHands</td>
+<td>Agent</td>
+<td>控制台 + 运行时</td>
+<td>MIT</td>
+<td>Web、CLI、ACP</td>
+<td>高</td>
+<td>★★★</td>
+</tr>
+<tr>
+<td>MCPHub</td>
+<td>Agent</td>
+<td>自托管网关</td>
+<td>Apache-2.0</td>
+<td>MCP、管理台</td>
+<td>中</td>
+<td>★★</td>
+</tr>
+<tr>
+<td>Semantica</td>
+<td>知识</td>
+<td>Python 服务</td>
+<td>MIT</td>
+<td>SDK、MCP</td>
+<td>高</td>
+<td>★★</td>
+</tr>
+<tr>
+<td>Langfuse</td>
+<td>观测</td>
+<td>自托管 / 云</td>
+<td>MIT + ee</td>
+<td>SDK、OTel</td>
+<td>中高</td>
+<td>★★★</td>
+</tr>
+<tr>
+<td>Promptfoo</td>
+<td>评测</td>
+<td>CLI / CI</td>
+<td>MIT</td>
+<td>CLI、CI、YAML</td>
+<td>低</td>
+<td>★★★</td>
+</tr>
+<tr>
+<td>RustFS</td>
+<td>数据</td>
+<td>分布式存储</td>
+<td>Apache-2.0</td>
+<td>S3 API</td>
+<td>中高</td>
+<td>★★</td>
+</tr>
+</tbody></table></div>
+<p>层间组合的样本是“一次问数”：数据在 ClickHouse/RustFS，语义在 Wren Core，查询经 MCPHub 变成工具，Agent 调用后交给应用入口；Langfuse 记轨迹，Promptfoo 做回归，失败样本回流到语义与数据层（图 16-6）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">1</span><strong>原始数据</strong><small>ClickHouse / RustFS</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">2</span><strong>语义模型</strong><small>Wren Core：口径与映射</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">3</span><strong>工具端点</strong><small>MCPHub 授权与转发</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">4</span><strong>Agent</strong><small>Harness 生成并校验调用</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">5</span><strong>应用入口</strong><small>Open WebUI / Multica</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">6</span><strong>轨迹与回归</strong><small>Langfuse + Promptfoo 回流</small></div>
+    </div>
+  </div>
+  <figcaption>图 16-6　一次问数的层间组合：数据向上经过语义与工具到达应用，轨迹与回归在末端记录并向下回流（来源：本书整理，机制见 16.2–16.6）</figcaption>
+</figure>
+<p>组合有三条经验：<strong>一层只选一个主件</strong>，同类不叠（如不同时用 Langfuse 与 Phoenix）；<strong>接口优先于功能</strong>（MCP、OpenAI、OTel 兼容意味着换件成本低）；<strong>先短链路后长链路</strong>（先“数据 → 语义 → 应用”，再引入 Agent 与多步工具）。</p>
+<h2 id="1610-风险清单许可证维护出境锁定与-mcp-供应链">16.10 风险清单：许可证、维护、出境、锁定与 MCP 供应链<a class="anchor" href="#1610-风险清单许可证维护出境锁定与-mcp-供应链" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>开源不等于无风险。下面五类风险，每一类都在本章项目里能找到实例。</p>
+<ol>
+<li><strong>许可证</strong>：Open WebUI 是 BSD 式 + 品牌条款；NocoDB 用 Sustainable Use（限制对外托管）；Phoenix 用 Elastic License 2.0（禁止托管服务）；MinIO 是 AGPL-3.0；WrenAI 多许可（核心 Apache-2.0）；Multica License 对第三方托管及商业嵌入另设授权要求，另有品牌和署名义务；Claude Code 与 Braintrust 平台闭源。<strong>商用前读 LICENSE 原文，不要只看 README 徽章。</strong></li>
+<li><strong>维护活跃度</strong>：MinIO 社区版仓库已归档、README 明确“不再维护”；Wren Engine 独立仓库已归档并入 WrenAI。选型要查最后推送与归档状态，并把迁移方案写进决策记录。</li>
+<li><strong>数据出境</strong>：SaaS 入口、闭源 Agent（Claude Code）默认把数据发到厂商；合规场景选 BYOC/私有化，或在网关层脱敏与审计。</li>
+<li><strong>锁定效应</strong>：语义模型格式、记忆结构、评测集、MCP 工具 schema 都是迁移成本；降低锁定靠“定义即代码”、“评测集可导出”、“接口优先”。</li>
+<li><strong>MCP 供应链</strong>：MCP 服务器来源不可控会带来提示词注入、越权与数据外泄。资料 3 的 MCPHub 教程给了做法：分组授权、个人 Token 独立、写入显式确认、旧授权撤销、不共享 Token；企业再加工具白名单、来源审查、调用审计与最小权限。</li>
+</ol>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title"><strong>“资料 3 称”不能当证据</strong></span></div><div class="callout-body"><p>本章对每个项目的关键事实都注明来源：许可证、活跃度、归档状态来自 GitHub API 与 LICENSE 原文；产品能力与部署状态来自 README 与资料 3 页面。凡是写“资料 3 称”的，只代表页面这么说，未独立验证。选型报告里请保留这个区分，否则半年后没人知道哪句话是事实、哪句话是转述。</p>
+</div></div>
+<h2 id="1611-一周可完成的-poc三个组件五步验收">16.11 一周可完成的 PoC：三个组件、五步验收<a class="anchor" href="#1611-一周可完成的-poc三个组件五步验收" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>不要用“部署全套”验证可行性。一周 PoC 的目标是回答一个问题：<strong>这套组合能不能让我们在下一次改 Prompt 时知道退化了多少？</strong> 选三个低风险组件：RustFS（存储）、Langfuse（轨迹）、Promptfoo（回归）。</p>
+<p><strong>表 16-3　一周 PoC 的部署顺序与验收标准</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>天</th>
+<th>动作</th>
+<th>验收标准</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>D1</td>
+<td>部署 RustFS（单机），建一个 bucket</td>
+<td>用 S3 客户端能上传、下载、列举；重启后数据还在</td>
+</tr>
+<tr>
+<td>D2</td>
+<td>部署 Langfuse（单机 + 其依赖存储）</td>
+<td>Web 能打开；用 SDK 发一条轨迹，能看到 prompt、输出、token、耗时</td>
+</tr>
+<tr>
+<td>D3</td>
+<td>接一个真实场景（如问数或工单摘要），把调用打到 Langfuse</td>
+<td>一次业务调用产生完整轨迹；能按会话找到它</td>
+</tr>
+<tr>
+<td>D4</td>
+<td>用 Promptfoo 写 10 条考题（含 2 条反向断言）</td>
+<td>本地跑通，输出通过/失败；失败能定位到具体用例</td>
+</tr>
+<tr>
+<td>D5</td>
+<td>改一版 Prompt 或换一个模型，再跑一遍</td>
+<td>能说出通过率变化与具体退化用例；结果可导出</td>
+</tr>
+</tbody></table></div>
+<p>三个组件的理由：RustFS 是 Apache-2.0、S3 兼容，替换成本低；Langfuse 是 OTel 兼容，换观测后端不丢数据；Promptfoo 是 MIT、YAML 驱动，能直接进 CI。PoC 结束后用三个问题验收：轨迹是否覆盖真实链路？考题集业务同事能否看懂？失败样本能否回流下一轮？三个都“是”，才值得进入 16.7 选型；有一个“否”，先修这一环。</p>
+<div class="callout callout-lab"><div class="callout-head"><span class="callout-tag">动手实验</span><span class="callout-title"><strong>PoC 的三个“不要”</strong></span></div><div class="callout-body"><p>不要用演示数据代替真实数据（否则测不出语义层问题）；不要跳过失败样本分析（否则只是多了三个服务）；不要把 PoC 环境当生产（单机部署没有高可用，务必写明“仅验证”）。</p>
+</div></div>
+<div class="callout callout-source"><div class="callout-head"><span class="callout-tag">出处</span><span class="callout-title"><strong>核实方法与日期（可复核）</strong></span></div><div class="callout-body"><p>项目事实核对于 2026-11-25：许可证读仓库 <code>LICENSE</code> 原文，活跃度与归档状态取自 GitHub API（<code>GET https://api.github.com/repos/{owner}/{repo}</code> 的 <code>pushed_at</code>、<code>archived</code>、<code>license</code>），产品能力取自 README 与资料 3 页面。复核方式：打开正文链接里的 GitHub 仓库，或按上面格式调一次 API；除 Multica 许可条款于 2026-12-11 按本地源码复核外，本文给出的是 2026-11-25 的快照；许可证与归档状态会变，采购前请按当天状态重查。凡标“资料 3 称”的条目只有页面描述、未独立验证。</p>
+</div></div>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>资料 3 的三种状态是部署事实而非能力评级；本章逐项核对 28 个项目的仓库、许可证、活跃度与 README，并保留“资料 3 称”的标注。</li>
+<li>应用层四条路线（Multica、WrenAI、Open WebUI、LibreChat）：入口可以买，验收口径必须自建。</li>
+<li>Agent 层的差异主要是 Harness 形态：终端（Claude Code、Codex、Pi）、控制台 + 运行时（OpenHands）、网关（MCPHub）、技能目录（SkillHub）；选形态比选品牌重要。</li>
+<li>知识层的核心是“事实 + 来源 + 状态 + 关系”；向量库、图数据库都只是存储，语义模型与本体必须自建。</li>
+<li>观测与评测不能互相替代：Langfuse 记录发生了什么，Promptfoo/DeepEval/Ragas 判断对不对；轨迹是公共底座。</li>
+<li>数据层最成熟也最容易埋雷：MinIO 社区版已归档、ClickHouse 共享单例会放大故障、NocoDB/Phoenix 等许可证有限制。</li>
+<li>三套参考架构按“数据能否出境 + 平台工程能力 + 预算合规”划分：轻量版跑单场景，中型版做资产复用，强合规版全私有化并审许可证。</li>
+<li>一周 PoC 用 RustFS + Langfuse + Promptfoo 验证“能否知道退化”，再决定是否平台化。</li>
+</ul>
+<p><strong>决策规则清单</strong></p>
+<ul>
+<li>如果数据不能出内网 → 排除 SaaS 观测与闭源直连 Agent，直接走强合规或中型私有化。</li>
+<li>如果没有平台工程团队 → 先轻量团队版，不要同时上 MCPHub、Semantica、ClickHouse。</li>
+<li>如果只想验证可行性 → 一周 PoC 三件套（RustFS + Langfuse + Promptfoo），不要铺平台。</li>
+<li>如果要对外提供托管服务 → 先排除 ELv2、SUL、品牌条款受限的项目，或购买商业许可。</li>
+<li>如果上游仓库已归档 → 立即列入迁移计划，不要作为新项目底座。</li>
+<li>如果工具来源不可控 → MCPHub 白名单 + 分组授权 + 调用审计，三件套缺一不可。</li>
+</ul>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title"><strong>春芽课堂（虚构）｜在许可审查前留住备选。</strong> 教务组先在机构内部使用 Multica，随后想给外部学员免费开通工作区，并换成学院品牌。请引用 §1(a)、(b) 指出新方案的两个独立授权问题；若改为只接后端 CLI，又须如何按 §1(c) 署名？在<a href="25-multica.html" class="link-internal">第 27 章 Multica</a>与<a href="26-portfolio-decision.html" class="link-internal">第 28 章项目组合</a>中给出一项维持内部使用或暂缓采购的替代决定。</span></div><div class="callout-body">
+</div></div>
+<ol>
+<li>★ Open WebUI、NocoDB、Phoenix 都不是 OSI 标准许可。请分别说出它们限制了什么，以及什么场景下这些限制会真正影响你。</li>
+<li>★★ 某团队数据可以出境、预算有限、没有平台工程能力，但需要支持 5 个业务团队。按图 16-5，它应该落在哪套架构？请说明为什么不能直接上“中型企业版”。</li>
+<li>★★★ 资料 3 把 MinIO 标为“已部署，仅内部”。结合它的维护状态，请给出一个“不立刻替换、但必须做的三件事”的方案，并说明触发正式迁移的信号。</li>
+<li>★★（动手）按 16.11 的表格完成一周 PoC，产出一页报告：三个组件的验收结果、一条真实轨迹的截图、10 条考题的通过率、以及“是否进入选型”的结论。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><a href="https://jai.minapp.xin/" target="_blank" rel="noopener noreferrer">资料 3 首页</a>：五层与三种状态语义的原始出处，配合<a href="ch15-enterprise-five-layers.html" class="link-internal">第 15 章</a>一起读，能看清“部署事实”与“能力评级”的区别。</li>
+<li><a href="appendix-c3-jai.html" class="link-internal">附录 C3</a>：资料 3 的忠实提炼与适用边界，含五篇教程的经验与七条待核实清单。</li>
+<li><a href="https://github.com/multica-ai/multica" target="_blank" rel="noopener noreferrer">Multica</a>、<a href="https://github.com/Canner/WrenAI" target="_blank" rel="noopener noreferrer">WrenAI</a>、<a href="https://github.com/semantica-agi/semantica" target="_blank" rel="noopener noreferrer">Semantica</a>：三层代表项目，README 与 LICENSE 值得逐字读一遍。</li>
+<li><a href="https://github.com/langfuse/langfuse" target="_blank" rel="noopener noreferrer">Langfuse</a> 与 <a href="https://github.com/promptfoo/promptfoo" target="_blank" rel="noopener noreferrer">Promptfoo</a>：观测与评测的最小组合，文档里的 OTel 与断言示例可直接复用。</li>
+<li><a href="https://github.com/minio/minio" target="_blank" rel="noopener noreferrer">MinIO</a> 的 README 首段与归档状态：一个“开源项目退出”的完整样本，适合放进选型风险案例库。</li>
+<li><a href="ch14-build-your-own.html" class="link-internal">第 14 章</a>：自研、框架、采购三条路线的决策树，与本章的组合选型互补。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch15-enterprise-five-layers.html"><span class="pager-label">上一章</span><span class="pager-title">企业 AI 的五层能力模型</span></a>
+<a class="pager-slot pager-next" href="ch17-enterprise-architecture.html"><span class="pager-label">下一章</span><span class="pager-title">企业参考架构与部署形态</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子一个真实的问题">引子：一个真实的问题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#161-怎么读这张地图三种状态与五类事实">16.1 怎么读这张地图：三种状态与五类事实</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#162-ai-应用层入口的四条路线">16.2 AI 应用层：入口的四条路线</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#multica">Multica</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#wrenai">WrenAI</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#open-webui">Open WebUI</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#librechat">LibreChat</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#163-agent-与-skills-层五种-harness-形态">16.3 Agent 与 Skills 层：五种 Harness 形态</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#skillhub">SkillHub</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#mcphub">MCPHub</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#openhands">OpenHands</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#claude-code">Claude Code</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#codex">Codex</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#pi">Pi</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#164-知识与上下文层从检索到可追溯的事实">16.4 知识与上下文层：从“检索”到“可追溯的事实”</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#semantica">Semantica</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#cognee">Cognee</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#graphiti">Graphiti</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#mem0">Mem0</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#neo4j">Neo4j</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#165-评测与观测层轨迹trace是公共底座">16.5 评测与观测层：轨迹（Trace）是公共底座</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#langfuse">Langfuse</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#promptfoo">Promptfoo</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#braintrust">Braintrust</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#deepeval">DeepEval</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#ragas">Ragas</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#phoenix">Phoenix</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#166-数据与素材层存储查询与语义服务">16.6 数据与素材层：存储、查询与语义服务</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#rustfs">RustFS</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#clickhouse">ClickHouse</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#wren-core-mcp">Wren Core / MCP</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#nocodb">NocoDB</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#duckdb">DuckDB</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#seaweedfs">SeaweedFS</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#minio">MinIO</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#167-三套参考架构轻量中型强合规">16.7 三套参考架构：轻量、中型、强合规</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#168-选型决策树先问数据再问能力">16.8 选型决策树：先问数据，再问能力</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#169-能力矩阵与层间组合">16.9 能力矩阵与层间组合</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#1610-风险清单许可证维护出境锁定与-mcp-供应链">16.10 风险清单：许可证、维护、出境、锁定与 MCP 供应链</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#1611-一周可完成的-poc三个组件五步验收">16.11 一周可完成的 PoC：三个组件、五步验收</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+
+</body>
+</html>

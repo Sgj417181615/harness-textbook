@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 9 章 记忆、目标与计划 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 9 章 记忆、目标与计划 一个跑了两天的数据迁移任务，进程重启后 Agent 忘了自己做到第几张表；另一个团队把“上次这样修过”写进长期记忆，结果一条三年前的临时方案被反复引用，越修越乱。两个事故看起来都是“记忆问题”，修法却完全不同：前者缺的是可回放的日志，后者缺的是写入策略与失效机制。本章要回答的是：Agent 到底把什么写下来、写在哪一层、什么时候再读回去；以及 Goal、Plan、Todo 这三个都像“计划”的东西，各自解决哪一段问题。 本章学习目标 能区分事件日志、检索与记忆、技能与规则三层的职责，并为一个具体信息判断该记在哪一层。 能画出 Goal 的持久状态机，解释 activation 为什么是进程本地的、续跑 Round 如何被预留与计数。 能说清 Plan 模式与 Todo 投影的差别：一个是待评审的协作状态，一个是整表覆盖的执行快照。 能用 session-query 的检索词汇（逻辑会话、surface、全文搜索、有界读取）设计一次“从旧会话里找回证据”的检索。 能识别记忆污染、记忆过时、goal 漂移、计划与执行脱节四类失败模式，并说出各自的防线。 引子：一个真实的问题 资料 1 把跨小时、跨天的长任务比作“工厂交接班”：每一班读写同一份进度文件，记下做了什么、下一步是什么、踩过什么坑；定期存检查点，中断了从检查点续跑。这个比喻点出了记忆问题的真正难点——不是“存不下”，而是“下一班怎么知道上一班做到了哪、说过的话还算不算数”。 把场景具体化（构造案例，机制均可在本章引用的 DSH 源码中找到对应）。某团队让一个 Agent 做依赖升级：三天里它改了四十多个文件，中间进程重启两次、上下文压缩十余次。第四天复盘时发现四件事： 重启后 Agent 忘了升级目标，把“顺手修好的测试”当成主任务，越做越偏； 压缩摘要里写着“已确认 A 库不再被引用”，">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+<link rel="stylesheet" href="assets/css/mechanism.css">
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第二篇　机制：解剖 DeepSeek Harness</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item"><a href="ch06-session-loop.html"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item is-current"><a href="ch09-memory-goal-plan.html" aria-current="page"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 9 章</span>
+<span class="doc-part">第二篇　机制：解剖 DeepSeek Harness</span>
+<span class="doc-reading">约 31 分钟 · 13,228 字</span></div>
+<div class="doc-body">
+<h1 id="第-9-章-记忆目标与计划">第 9 章　记忆、目标与计划<a class="anchor" href="#第-9-章-记忆目标与计划" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>一个跑了两天的数据迁移任务，进程重启后 Agent 忘了自己做到第几张表；另一个团队把“上次这样修过”写进长期记忆，结果一条三年前的临时方案被反复引用，越修越乱。两个事故看起来都是“记忆问题”，修法却完全不同：前者缺的是可回放的日志，后者缺的是写入策略与失效机制。本章要回答的是：Agent 到底把什么写下来、写在哪一层、什么时候再读回去；以及 Goal、Plan、Todo 这三个都像“计划”的东西，各自解决哪一段问题。</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能区分事件日志、检索与记忆、技能与规则三层的职责，并为一个具体信息判断该记在哪一层。</li>
+<li>能画出 Goal 的持久状态机，解释 activation 为什么是进程本地的、续跑 Round 如何被预留与计数。</li>
+<li>能说清 Plan 模式与 Todo 投影的差别：一个是待评审的协作状态，一个是整表覆盖的执行快照。</li>
+<li>能用 session-query 的检索词汇（逻辑会话、surface、全文搜索、有界读取）设计一次“从旧会话里找回证据”的检索。</li>
+<li>能识别记忆污染、记忆过时、goal 漂移、计划与执行脱节四类失败模式，并说出各自的防线。</li>
+</ul>
+<h2 id="引子一个真实的问题">引子：一个真实的问题<a class="anchor" href="#引子一个真实的问题" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>资料 1 把跨小时、跨天的长任务比作“工厂交接班”：每一班读写同一份进度文件，记下做了什么、下一步是什么、踩过什么坑；定期存检查点，中断了从检查点续跑。这个比喻点出了记忆问题的真正难点——不是“存不下”，而是“下一班怎么知道上一班做到了哪、说过的话还算不算数”。</p>
+<p>把场景具体化（构造案例，机制均可在本章引用的 DSH 源码中找到对应）。某团队让一个 Agent 做依赖升级：三天里它改了四十多个文件，中间进程重启两次、上下文压缩十余次。第四天复盘时发现四件事：</p>
+<ol>
+<li>重启后 Agent 忘了升级目标，把“顺手修好的测试”当成主任务，越做越偏；</li>
+<li>压缩摘要里写着“已确认 A 库不再被引用”，而那条结论在压缩前就被推翻了，Agent 却照摘要执行，删掉了一个仍在用的依赖；</li>
+<li>待办列表显示全部完成，但其中三项只改了状态、没有跑验证；</li>
+<li>无人能回答“当时它为什么认为 A 库可以被删”——工具调用记录在，但串不成证据链。</li>
+</ol>
+<p>四件事分别对应四层缺口：目标没有持久化、被遮蔽的旧结论被当成当前事实、执行进度只有投影没有对账、检索只覆盖“看过什么”而不覆盖“依据是什么”。本章按这四层展开，先建立三层记忆的总图，再逐个拆 Goal、Plan、Todo 与检索。</p>
+<h2 id="91-三层记忆日志检索规则">9.1 三层记忆：日志、检索、规则<a class="anchor" href="#91-三层记忆日志检索规则" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>模型本身不记事。所谓“记住”，都是 Harness 写下来、下次再读进去（资料 1 第 4 节的原话是“写下来，才算记住”）。这句话把记忆问题改写成了两个工程问题：<strong>写什么、写在哪；以及下一次由谁、在什么时机读回去。</strong></p>
+<p>资料 1 把需要记住的东西分三种：本次任务的计划与进度、跨会话的偏好与经验、组织的制度与知识，并提醒“长期记忆尤其要有主人，否则一条错误的‘经验’会被一次次读进去”。这条提醒是本章的纲领：记忆的风险不在容量，而在<strong>写入策略与失效机制</strong>。把这句话落到 DSH 的机制上，可以分成三层（图 9-1）。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg class="cycle" viewBox="0 0 780 390" role="img" aria-label="记忆三层读写图：技能与规则层、检索与记忆层、事件日志层，各自有写入来源与读取方式">
+      <defs>
+        <marker id="arr-ch9-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <text x="115" y="24" text-anchor="middle" font-size="12" fill="var(--muted)">写入：谁、什么时机</text>
+      <text x="400" y="24" text-anchor="middle" font-size="12" fill="var(--muted)">层</text>
+      <text x="675" y="24" text-anchor="middle" font-size="12" fill="var(--muted)">读法</text>
+      <g class="node"><rect x="10" y="40" width="210" height="76" rx="10"/><text x="115" y="68" font-size="13">人：评审后改文件</text><text x="115" y="92" font-size="12" fill="var(--muted)">AGENTS.md / SKILL.md</text></g>
+      <g class="node"><rect x="290" y="40" width="220" height="76" rx="10"/><text x="400" y="68" font-size="13">技能与规则层</text><text x="400" y="92" font-size="12" fill="var(--muted)">稳定 · 版本化 · 慢变</text></g>
+      <g class="node"><rect x="570" y="40" width="200" height="76" rx="10"/><text x="670" y="68" font-size="13">按需加载</text><text x="670" y="92" font-size="12" fill="var(--muted)">命中才读全文</text></g>
+      <g class="node"><rect x="10" y="156" width="210" height="76" rx="10"/><text x="115" y="184" font-size="13">策略：筛选、摘要、笔记</text><text x="115" y="208" font-size="12" fill="var(--muted)">只在值得时写</text></g>
+      <g class="node"><rect x="290" y="156" width="220" height="76" rx="10"/><text x="400" y="184" font-size="13">检索与记忆层</text><text x="400" y="208" font-size="12" fill="var(--muted)">长期 · 模糊 · 可检索</text></g>
+      <g class="node"><rect x="570" y="156" width="200" height="76" rx="10"/><text x="670" y="184" font-size="13">检索</text><text x="670" y="208" font-size="12" fill="var(--muted)">全文搜索 + 回读证据</text></g>
+      <g class="node"><rect x="10" y="272" width="210" height="76" rx="10"/><text x="115" y="300" font-size="13">运行时：每一步</text><text x="115" y="324" font-size="12" fill="var(--muted)">每个工具结果都写</text></g>
+      <g class="node"><rect x="290" y="272" width="220" height="76" rx="10"/><text x="400" y="300" font-size="13">事件日志层</text><text x="400" y="324" font-size="12" fill="var(--muted)">精确 · 可回放 · 短期</text></g>
+      <g class="node"><rect x="570" y="272" width="200" height="76" rx="10"/><text x="670" y="300" font-size="13">回放</text><text x="670" y="324" font-size="12" fill="var(--muted)">投影 / 恢复 / fork</text></g>
+      <path d="M 220 78 L 286 78" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch9-mem)"/>
+      <path d="M 510 78 L 566 78" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch9-mem)"/>
+      <path d="M 220 194 L 286 194" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch9-mem)"/>
+      <path d="M 510 194 L 566 194" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch9-mem)"/>
+      <path d="M 220 310 L 286 310" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch9-mem)"/>
+      <path d="M 510 310 L 566 310" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch9-mem)"/>
+    </svg>
+  </div>
+  <figcaption>图 9-1　记忆不是一块硬盘，而是三条读写路径：日志层由运行时自动写、用于回放；检索层由策略筛选后写、用于跨会话找回；规则层由人评审后写、按需加载（来源：据资料 1 第 4 节与 DSH 会话、session-query、skills、agent-instructions 文档重绘）</figcaption>
+</figure>
+<p>三层的关键差别不在存储介质，而在<strong>写入者与失效方式</strong>：</p>
+<ul>
+<li><strong>事件日志层</strong>写的是“发生过什么”，由运行时全量自动写入，只追加、可回放，失效方式是“被压缩遮蔽”而不是删除（详见 <a href="ch06-session-loop.html" class="link-internal">第 6 章</a>与 <a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>）。</li>
+<li><strong>检索与记忆层</strong>写的是“值得下次再看的结论”，必须有人或策略决定写什么、写多细、什么时候作废。DSH 这一层由会话检索（session-query）加外部记忆工具、工作笔记共同承担，9.3 节详述。</li>
+<li><strong>技能与规则层</strong>写的是“以后每次都要遵守的东西”——项目约定、操作流程、红线。它慢、稳定、可评审，代价是写错的成本最高：一条错误的规则会被每一次请求读进去（资料 1 的警告正是针对这一层）。</li>
+</ul>
+<p>一句话结论：<strong>日志层解决“记得准”，检索层解决“找得到”，规则层解决“下次自动生效”；三层不能互相替代。</strong> 常见的架构错误只有两类：把日志当记忆（什么都想从日志里现查，慢且贵），或者把记忆当日志（期望一个摘要能还原全部事实）。</p>
+<h2 id="92-日志层模型可见即已记录">9.2 日志层：模型可见即已记录<a class="anchor" href="#92-日志层模型可见即已记录" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>DSH 的会话日志是一条只追加的事件流：每个 <code>SessionEvent</code> 带会话内单调的 <code>seq</code>、类型与载荷。轮次（turn）与步骤（step）的状态机、模型看到的消息、工具调用与结果、压缩记录、Goal、Todo、Plan 状态，都是这条流上的事件。这条设计有一条被反复强调的不变式——“模型可见即已记录”：任何进入模型请求的输入，都必须能从会话日志重建（见 <a href="ch06-session-loop.html" class="link-internal">第 6 章</a>与 <a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>）。</p>
+<p>为什么这条不变式重要？因为它是记忆可信度的地基。会话恢复、fork、压缩之后，上层看到的“记忆”不是某份缓存，而是对同一条日志的<strong>折叠（fold）</strong>：</p>
+<ul>
+<li>模型历史是事件流的 surface 折叠；</li>
+<li>Goal 是 <code>goal/change</code> 事件加“准入的 goal 来源 user/message”的折叠；</li>
+<li>Todo 是最近一次 <code>todo/write</code> 的折叠；</li>
+<li>Plan 模式是 <code>plan/mode</code> 事件的折叠；</li>
+<li>项目的 AGENTS.md 指令也不是隐藏状态，而是被注入为带来源的 <code>user/message</code> 事件，因此同样可回放、可压缩、可恢复。</li>
+</ul>
+<p>这也解释了压缩（compaction）为什么不破坏记忆：压缩不删除旧事件，而是写入 <code>compaction/summary</code> 与一条带 <code>surfaceOp: replace</code> 的替换消息，把一段 surface 标记为被遮蔽（<code>shadowedSeqs</code> 记录了被遮蔽的事件序号）。原始事件仍在日志里，只是不再进入模型当前上下文。<strong>被压缩的内容没有消失，只是从“当前”退到了“历史”。</strong> 这一点在 9.3 节会变成一个可用的能力，也会变成一个必须防的坑。</p>
+<p>日志层的边界同样清晰：它是给运行时用的，不是给检索用的。理论上可以把整条日志塞进上下文，但那既贵又慢，还会把大量中间过程重新灌回模型。日志解决的是“事实在不在”，不解决“怎么在几百个会话里找到那一条”。</p>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">把记忆做在日志上，最大的收益不是回放，而是<strong>责任可追溯</strong>：任何一条“记忆”都能追到它由哪次工具结果、哪条用户消息产生。没有这层追溯，长期记忆只是一个无法审计的黑盒。</span></div><div class="callout-body">
+</div></div>
+<h2 id="93-检索层把日志变成可查的语料">9.3 检索层：把日志变成可查的语料<a class="anchor" href="#93-检索层把日志变成可查的语料" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>DSH 没有内置一个“长期记忆库”，它提供的是<strong>检索 seam（接缝）</strong>：<code>ctx.sessionQuery</code> 把持久化存储里的会话日志组织成一个“逻辑会话语料库”，优先使用 live 数据，其余从持久化读取。检索层的对象是逻辑会话与事件，而不是向量化的“记忆条目”。</p>
+<h3 id="六个检索词汇">六个检索词汇<a class="anchor" href="#六个检索词汇" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>先看它暴露的词汇，因为这决定了你能问出什么问题：</p>
+<ul>
+<li><code>SessionRecord</code>：一个逻辑会话的元数据，分别标注 <code>live</code>（当前在内存中）、<code>persisted</code>（持久化后端能列出）、<code>formatStatus</code>（格式是否需要迁移）。它把“会话存在”拆成几件可分别判断的事，避免把“没加载”误判为“不存在”。</li>
+<li><code>SessionEventRecord</code>：事件的轻量投影，带 <code>seq</code>、<code>type</code>、<code>time</code>，以及最重要的 <code>surface</code>——三态之一：<code>current</code>（当前模型上下文）、<code>shadowed</code>（被替换/压缩遮蔽的上下文）、<code>log-only</code>（只存在于原始日志、从不进入模型）。这个字段是检索层与“记忆污染”之间的防火墙：<strong>命中一条 <code>shadowed</code> 事件，说明它是旧结论，不是当前事实。</strong></li>
+<li>语义文本：检索并不是对原始 JSON 做全文匹配，而是对从事件里提取的语义文本做扫描与索引。消息、工具调用与工具结果、待办事项、失败与状态详情会纳入；推理块、被阻止的提示词、结构事件和流分片不会。</li>
+<li>过滤器：会话级过滤器（id、cwd、创建时间、父会话、可用性）与事件级过滤器（seq 范围、时间、类型、surface、文本）。过滤器数组内的各项按逻辑与组合，单个列表子句内的值按逻辑或组合；文本子句按字面量处理，大小写不敏感、空白灵活匹配。</li>
+<li>全文搜索：<code>searchSessions()</code> 跨会话分组、按最强命中事件排序；<code>searchEvents()</code> 在单个会话内搜索。请求把不透明游标与规范化后的查询、过滤器、页大小绑定，避免翻页时结果漂移。</li>
+<li>精确读取：<code>observeSession()</code> 返回一次原子观测；<code>SessionLogSnapshot</code> 带完整原始日志与 <code>inheritedEventCount</code>（fork 继承的事件数）；有界读取（<code>SessionEventReadRequest</code> 的 <code>before</code>/<code>after</code>）取某条事件前后若干条原始日志；事件追踪（<code>SessionEventTraceRequest</code>）区分“位置替换”与“被引用为来源”的事件。</li>
+</ul>
+<p>把这套词汇用起来，一次“从旧会话里找回证据”的检索应该长这样：先用 <code>filterSessions</code> 按 cwd 与时间缩小到几个候选会话，再用 <code>searchSessions</code> 找到命中最强的那条事件，然后用有界读取取它前后的原始日志确认上下文，最后用事件追踪判断它有没有被后来的替换链遮蔽。<strong>检索命中只是线索，回读日志才是证据。</strong></p>
+<h3 id="检索层不决定写什么">检索层不决定写什么<a class="anchor" href="#检索层不决定写什么" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>这里有一个容易被忽略的设计取舍：DSH 的检索层<strong>不决定写什么</strong>。日志是运行时全量写的，检索层只是在已有日志上建索引与查询。真正需要“写入策略”的是跨会话记忆——偏好、经验、项目约定。DSH 把这件事交给三类机制：项目指令文件（AGENTS.md 风格，注入为持久基线消息）、技能（Skill 目录，按需加载全文）、以及外部记忆工具（资料 2 第 8 章那类工具，DSH 侧由插件或 MCP 接入）。</p>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title">某团队把“回滚时必须先冻结写入”这条经验写进了长期记忆，但没写“只对本次发布有效”。三个月后另一个项目复用这条经验，在只读分析任务里也冻结了写入，导致整条流水线卡死。事后追溯，这条记忆的来源是一次事故复盘的会话摘要，原文里带着“本次发布”的限定，被摘掉限定后就成了错误规则。这正是 9.1 节说的“长期记忆必须有主人”。</span></div><div class="callout-body">
+</div></div>
+<h2 id="94-goal目标是一份带预算与停止条件的持久状态">9.4 Goal：目标是一份带预算与停止条件的持久状态<a class="anchor" href="#94-goal目标是一份带预算与停止条件的持久状态" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>普通对话里，“目标”只存在于模型的上下文里：压缩一次、重启一次就可能变形。Goal 要解决的是这个问题：<strong>把“要完成什么、已经推进到第几轮、什么时候该停”写进会话日志，并让运行时据此授权续跑。</strong></p>
+<p>DSH 的 Goal 由 <code>packages/goal</code> 提供，服务是 <code>ctx.goals</code>。先看它的数据模型（源码摘录见本章“源码考古”）：<code>GoalRef { id, revision }</code> 是比较并设置的标识；<code>GoalSnapshot { objective, phase, maxGoalRounds, blockedReason? }</code> 是每次变更都完整写入的持久快照；<code>GoalView</code> 在快照之上加了从日志派生的 <code>roundsStarted</code>、时间戳，以及一个<strong>永不持久化</strong>的 <code>activation</code>。</p>
+<h3 id="状态与激活持久与进程本地分开">状态与激活：持久与进程本地分开<a class="anchor" href="#状态与激活持久与进程本地分开" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><code>phase</code> 只有四个值：<code>active</code>、<code>paused</code>、<code>blocked</code>、<code>complete</code>。四个值里最有讲究的是 <code>blocked</code>：它是唯一表示“因问题而停止”的持久状态，携带一个稳定的小写连字符代码（如 <code>round-limit</code>、<code>model-reported</code>）和一段给人读的说明。这样设计的好处是：提供方限制、预算耗尽、执行错误、等待人工输入这些完全不同的原因，共用同一个 phase，而把差异放进 <code>blockedReason.code</code> 里路由，不扩增生命周期状态。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg class="cycle" viewBox="0 0 640 400" role="img" aria-label="Goal 生命周期状态机：create 进入 active，active 可 pause、block 或 complete，resume 回到 active，clear 留下墓碑；activation 是进程本地状态">
+      <defs>
+        <marker id="arr-ch9-goal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g class="node"><rect x="255" y="30" width="130" height="44" rx="10"/><text x="320" y="57">create</text></g>
+      <g class="node"><rect x="245" y="140" width="150" height="48" rx="10"/><text x="320" y="169">active</text></g>
+      <g class="node"><rect x="40" y="140" width="140" height="48" rx="10"/><text x="110" y="169">paused</text></g>
+      <g class="node"><rect x="460" y="140" width="140" height="48" rx="10"/><text x="530" y="169">blocked</text></g>
+      <g class="node"><rect x="250" y="290" width="140" height="48" rx="10"/><text x="320" y="319">complete</text></g>
+      <g class="node"><rect x="460" y="290" width="140" height="48" rx="10"/><text x="530" y="312">clear</text><text x="530" y="328" font-size="11" fill="var(--muted)">墓碑</text></g>
+      <path d="M 320 74 L 320 136" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch9-goal)"/>
+      <path d="M 245 164 L 184 164" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch9-goal)"/>
+      <path d="M 184 176 L 245 176" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch9-goal)"/>
+      <path d="M 395 164 L 456 164" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch9-goal)"/>
+      <path d="M 456 176 L 395 176" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch9-goal)"/>
+      <path d="M 320 188 L 320 286" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch9-goal)"/>
+      <path d="M 390 314 L 456 314" fill="none" stroke="var(--muted)" marker-end="url(#arr-ch9-goal)"/>
+      <path d="M 388 160 L 462 306" fill="none" stroke="var(--line)" stroke-dasharray="4 6" marker-end="url(#arr-ch9-goal)"/>
+      <text x="182" y="146" font-size="11" fill="var(--muted)">pause</text>
+      <text x="182" y="200" font-size="11" fill="var(--muted)">resume</text>
+      <text x="412" y="146" font-size="11" fill="var(--muted)">block</text>
+      <text x="412" y="200" font-size="11" fill="var(--muted)">resume</text>
+      <text x="330" y="250" font-size="11" fill="var(--muted)">complete（须有证据）</text>
+      <text x="8" y="364" font-size="12" fill="var(--accent)">进程本地：armed（可自动续跑）／disarmed（停用续跑，不写 revision）；</text>
+      <text x="8" y="381" font-size="12" fill="var(--accent)">每次会话开始边界后 active 一律 disarmed，须显式 resume</text>
+    </svg>
+  </div>
+  <figcaption>图 9-2　Goal 的持久状态只有四种 phase，但“能不能自动续跑”是另一个进程本地维度：恢复或 fork 之后，active 的 goal 默认 disarmed，必须由人显式 resume（来源：docs/subsystems/goal.zh.md 与 packages/goal/goal/README.zh.md）</figcaption>
+</figure>
+<p>图 9-2 最值得记的一点是：<strong>持久状态与续跑授权是两件事。</strong> <code>phase</code> 写进日志，<code>activation</code> 只存在于进程缓存；新缓存或每次 <code>agent/created</code> 边界都会把续跑设为 <code>disarmed</code>，即使回放发现 phase 是 <code>active</code>。这不是实现细节，而是安全设计：进程崩溃或会话 fork 后，Agent 不应该自己复活一份“未完成的授权”，必须有人明确说“继续”。</p>
+<h3 id="续跑先预留后准入">续跑：先预留，后准入<a class="anchor" href="#续跑先预留后准入" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>续跑本身由独立的 <code>goal-round-driver</code> 负责，机制是“先预留、后准入”：Agent 进入空闲且存在 active、已启用续跑、还有额度的 goal 时，驱动器为当前 <code>{ goalId, revision }</code> 预留下一轮，排入一条 <code>&lt;goal_round&gt;</code> 提示词；只有这条消息真正进入步骤、成为 <code>user/message</code> 事件，才推进 <code>roundsStarted</code>。陈旧预留不消耗轮次编号。每一轮都带一个正数 Round 编号和上限，续跑提示词要求模型“以当前工作区、工具结果和持久会话状态为准，检查而不是假设”——这是对 goal 漂移的正面防御：目标可以持久，但对现状的判断必须重新取证。</p>
+<p>几个工程约束值得单独记：</p>
+<ul>
+<li><strong>一个会话只有一个当前 goal</strong>，不支持并行目标；已完成的 goal 可以被新 goal 直接替换，其他 phase 必须先 edit、pause、resume、block 或 clear。</li>
+<li><strong>只有 Round 数量预算</strong>。<code>maxGoalRounds</code> 默认 256，但不计量 token、货币或时间；预算与成本控制是两件事（成本见 <a href="ch04-harness-economics.html" class="link-internal">第 4 章</a>）。</li>
+<li><strong>阻塞有机械下限</strong>。模型自主标记 blocked 时，同一条件必须连续持续默认 3 个 Round，且必须写明具体条件；“难、不确定、还有活没干完”不算阻塞理由。</li>
+<li><strong>goal 状态变更不注入模型上下文</strong>。模型通过 <code>get_goal</code> 读，不靠“被通知”。这意味着 goal 的价值不在提示词里，而在运行时的准入与计数里。</li>
+</ul>
+<div class="callout callout-decision"><div class="callout-head"><span class="callout-tag">决策</span><span class="callout-title">如果任务需要跨自动续跑轮次持续推进（迁移、批量修复、长文档），那么创建 goal；如果只是本轮多步工作，那么用 Todo 与普通轮次即可，不要为了“显得正式”创建 goal——它会带来续跑授权与轮次预算两套需要治理的状态。</span></div><div class="callout-body">
+</div></div>
+<p>创建与续跑在 API 层长这样（示意，服务 API 取自 <code>docs/subsystems/goal.zh.md</code>；模型侧工具见 <code>packages/goal/tool-goal</code>）：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="示意：创建 goal、读回精确修订、在恢复后重新授权续跑">示意：创建 goal、读回精确修订、在恢复后重新授权续跑</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">// 示意：省略了错误处理与权限检查（真实工具强制要求&quot;直接人类请求&quot;）</span>
+<span class="hljs-keyword">const</span> created = ctx.<span class="hljs-property">goals</span>.<span class="hljs-title function_">create</span>(agent, {
+  <span class="hljs-attr">objective</span>: <span class="hljs-string">&#x27;把所有包从 Node 20 迁移到 Node 24，并让 CI 全绿&#x27;</span>,
+  <span class="hljs-attr">maxGoalRounds</span>: <span class="hljs-number">40</span>,
+})
+
+<span class="hljs-comment">// 每次变更都使用最近一次读到的精确 { id, revision }</span>
+<span class="hljs-keyword">const</span> view = ctx.<span class="hljs-property">goals</span>.<span class="hljs-title function_">get</span>(agent)!
+ctx.<span class="hljs-property">goals</span>.<span class="hljs-title function_">resume</span>(agent, { <span class="hljs-attr">id</span>: view.<span class="hljs-property">id</span>, <span class="hljs-attr">revision</span>: view.<span class="hljs-property">revision</span> })
+
+<span class="hljs-comment">// 会话恢复或 fork 之后：phase 仍是 active，但 activation 已 disarmed</span>
+<span class="hljs-keyword">const</span> restored = ctx.<span class="hljs-property">goals</span>.<span class="hljs-title function_">get</span>(agent)!
+<span class="hljs-comment">// restored.phase === &#x27;active&#x27; &amp;&amp; restored.activation === &#x27;disarmed&#x27;</span>
+ctx.<span class="hljs-property">goals</span>.<span class="hljs-title function_">resume</span>(agent, { <span class="hljs-attr">id</span>: restored.<span class="hljs-property">id</span>, <span class="hljs-attr">revision</span>: restored.<span class="hljs-property">revision</span> })</code></pre></div>
+<p>这段代码里最容易踩的是最后一段：很多人以为“恢复后 goal 还在，就会自己接着跑”。实际行为相反——恢复后必须重新授权，这是刻意的 fail-closed 设计。</p>
+<h2 id="95-plan-模式把先方案后执行做成协作状态">9.5 Plan 模式：把“先方案后执行”做成协作状态<a class="anchor" href="#95-plan-模式把先方案后执行做成协作状态" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>Plan 模式是另一个常被误解的机制。它经常被描述成“让模型先想清楚再动手”，但 DSH 的实现把它定位得更窄：<strong>它是逐 agent、记录到日志的协作状态，是一种软性指引。</strong></p>
+<p>具体机制是：<code>plan/mode</code> 事件（<code>{ active: boolean }</code>）仅写入日志、整值替换，<strong>绝不进入模型 transcript</strong>；恢复、fork、压缩都能从日志折叠出状态。激活期间，每个模型请求都会包含一段部署提供的 <code>plan:policy</code> 系统提示词段落（order 50），内容由部署方配置。也就是说，Plan 模式真正做的是两件事：往请求里加一段“先探索、再提交计划”的指引，以及在会话里保持一个可恢复的协作状态。</p>
+<p>它不强制任何事。计划模式激活时，所有工具仍然可用，沙箱与审批也不会因为进入计划模式而收紧——DSH 文档明确说明三者互相独立，需要硬限制时分别配置（沙箱见 <a href="ch12-security-sandbox.html" class="link-internal">第 12 章</a>）。这是理解 Plan 的关键：<strong>它是流程约定，不是权限系统。</strong></p>
+<p>退出流程则体现了“状态 + 评审”的配合。<code>exit_plan_mode</code> 工具采用渐进式披露：从会话首次进入计划模式的步骤起才出现在工具声明里，之后的开关只改变指引。模型调用时必须提交一份以 <code>#</code> 标题开头的完整 Markdown 计划，否则以参数错误拒绝；随后通过用户交互 seam 呈交评审。三种结果对应三种状态转换：</p>
+<ul>
+<li><strong>批准</strong>：返回 <code>{ approved: true }</code>，并记录一个静默的待生效退出，由下一个被接受的轮内 pre-step 追加。因此当前这批工具调用的剩余部分仍在计划指引下，计划模式在步骤边界才真正关闭。</li>
+<li><strong>继续规划</strong>：以 <code>PlanModeError</code> <code>PLAN_REVISION_REQUESTED</code> 失败并携带用户反馈，模型据此修订后再次呈交。</li>
+<li><strong>放弃评审</strong>：返回 <code>{ approved: false }</code>，结束当前轮次，计划模式保持激活，直到用户下一条消息。</li>
+</ul>
+<p>还有两个边界值得工程上注意：其一，选择是“待生效”的——轮次开启期间切换模式要等下一个被接受的轮内 pre-step 才追加，如果进程在那之前退出，只存在于进程内的选择会丢；其二，子代理不能打开评审，来源为子代理的会话调用 <code>exit_plan_mode</code> 会失败，被要求把未决决策写进最终结果。</p>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title">Plan 模式的产品价值不是“让模型更谨慎”——谨慎靠提示词永远不稳定；它的价值是<strong>把评审点变成协议</strong>：计划以固定格式出现、评审以结构化选项返回、退出以事件记录。模型可以忘记自己承诺过什么，日志不会。</span></div><div class="callout-body">
+</div></div>
+<h2 id="96-todo投影出来的执行进度">9.6 Todo：投影出来的执行进度<a class="anchor" href="#96-todo投影出来的执行进度" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>Todo 是三者里最“轻”的机制，也最容易被高估。它的数据模型刻意最小：<code>TodoItem { content, status }</code>，<code>status</code> 只有 <code>pending</code>、<code>in_progress</code>、<code>completed</code> 三态。没有 id、没有优先级、没有 activeForm，原因写在源码注释里：列表每次写入都是<strong>整表替换</strong>（last-write-wins），条目不需要稳定身份。</p>
+<p>工具 <code>todo_write</code> 接收完整列表并整体覆盖；成功时返回新的计数（<code>Updated todo list: &lt;pending&gt; pending, &lt;inProgress&gt; in progress, &lt;completed&gt; completed.</code>）。约束有三条：描述非空且不重复；条目不能带描述与状态之外的字段；当部署配置 <code>allowParallelInProgress: false</code> 时，最多一个条目处于 <code>in_progress</code>（这个开关是必填的部署策略，因为工具无法观测运行时并发）。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="todo_write 的一次整表写入与被替换的结果">todo_write 的一次整表写入与被替换的结果</span><span class="code-lang">plaintext</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-plaintext">// 示意：模型每次提交完整列表，服务端整表替换并返回新计数
+todo_write({ todos: [
+  { content: &#x27;读第 9 章相关文档&#x27;, status: &#x27;completed&#x27; },
+  { content: &#x27;写 ch09 草稿&#x27;, status: &#x27;in_progress&#x27; },
+  { content: &#x27;写 ch10 草稿&#x27;, status: &#x27;pending&#x27; },
+] })
+// 结果：Updated todo list: 1 pending, 1 in progress, 1 completed.</code></pre></div>
+<p>持久化上，每次调用追加一条 <code>todo/write</code> 会话事件，携带完整替换列表；当前列表就是日志里最近一次 <code>todo/write</code>。UI 看到的则是 <code>todos</code> 投影单元：首次写入前为 <code>null</code>，下一轮开始时清空，而 <code>turn/end</code> 保留刚完成的清单——这样用户能看到“上一轮做完了什么”，新一轮又从干净状态开始。</p>
+<p>Todo 的单一所有权是硬约束：列表属于唯一的调用 agent 会话，子代理各自维护自己的列表，没有跨 agent 共享列表的方式。这带来一个容易被误用的边界——<strong>团队任务板是共享的（第 10 章），Todo 不是。</strong> 需要多人协作时用任务板，不要指望 Todo。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="flow">
+      <div class="flow-step"><span class="flow-num">1</span><strong>进入计划模式</strong><small>/plan 注入 plan:policy 软指引</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">2</span><strong>提交并评审计划</strong><small>exit_plan_mode，批准 / 继续规划 / 放弃</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">3</span><strong>写整表 Todo</strong><small>todo_write，每次覆盖整个列表</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">4</span><strong>逐步执行</strong><small>工具 / 子代理，pending → in_progress → completed</small></div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step"><span class="flow-num">5</span><strong>日志与投影</strong><small>todo/write 事件 → todos 投影 → 下一轮清空</small></div>
+    </div>
+  </div>
+  <figcaption>图 9-3　Plan 到 Todo 再到执行的流转：Plan 是一次性提交、人工评审的方案；Todo 是可反复覆盖的执行快照；两者之间没有自动同步，靠模型自己保持一致性（来源：docs/subsystems/plan.zh.md、todo.zh.md 与 tool-catalog.zh.md）</figcaption>
+</figure>
+<p>图 9-3 最后一句是本章最该被工程化对待的断言：<strong>Plan 与 Todo 之间没有自动一致性机制。</strong> 计划评审通过后，模型可能写出一个与计划不对应的 Todo 列表；执行到一半计划作废了，Todo 仍按旧计划推进。计划、Todo、日志三者之间的对账，必须由外层验收或人来做。</p>
+<h2 id="97-什么记在哪一张决策表">9.7 什么记在哪：一张决策表<a class="anchor" href="#97-什么记在哪一张决策表" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>把前三层与 Goal、Plan、Todo 放在一起，就能回答最常见的架构问题：“这件事到底该记在哪？”判断维度有五个：<strong>失效方式</strong>（怎么作废）、<strong>读取频率</strong>（每次请求都读，还是用时才读）、<strong>权威性</strong>（错了的代价有多大）、<strong>写入成本</strong>（谁来写、写多细）、<strong>可回放性</strong>（未来能不能追溯依据）。五个维度加权之后，可以落成一张表（表 9-1）。</p>
+<p><strong>表 9-1　“什么记在哪”决策表：同一件信息若被放进错误的层，要么每次都要重新查（放高了），要么一次写错就长期生效（放死了）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>要记住的东西</th>
+<th>写在哪</th>
+<th>谁写</th>
+<th>怎么读</th>
+<th>怎么失效</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>本轮工具结果、中间输出</td>
+<td>事件日志（自动）</td>
+<td>运行时</td>
+<td>回放 / 投影</td>
+<td>被压缩遮蔽，不删除</td>
+</tr>
+<tr>
+<td>跨会话的用户偏好与经验</td>
+<td>检索与记忆层（记忆工具 / 笔记）</td>
+<td>策略或人</td>
+<td>全文检索或工具读取</td>
+<td>人工修订或遗忘策略</td>
+</tr>
+<tr>
+<td>项目约定与红线</td>
+<td>AGENTS.md（注入为基线消息）</td>
+<td>人（评审合并）</td>
+<td>每次请求自动带入</td>
+<td>改文件、跑门禁</td>
+</tr>
+<tr>
+<td>反复使用的操作流程</td>
+<td>Skill（SKILL.md）</td>
+<td>人</td>
+<td>命中才加载全文</td>
+<td>版本化替换</td>
+</tr>
+<tr>
+<td>跨轮的完成目标</td>
+<td>goal/change 事件</td>
+<td>人（直接请求），模型按策略</td>
+<td>get_goal / 续跑提示词</td>
+<td>complete / clear / 新目标</td>
+</tr>
+<tr>
+<td>本轮任务清单</td>
+<td>todo/write 事件</td>
+<td>模型</td>
+<td>投影到 UI 与工具结果</td>
+<td>整表覆盖或下一轮清空</td>
+</tr>
+<tr>
+<td>方案与评审结论</td>
+<td>plan/mode 事件 + 计划正文</td>
+<td>模型 + 人</td>
+<td>日志折叠、历史可见</td>
+<td>退出计划模式或提交新方案</td>
+</tr>
+<tr>
+<td>组织知识与制度</td>
+<td>企业知识库（见第 15、16 章）</td>
+<td>数据治理流程</td>
+<td>RAG / 检索</td>
+<td>治理流程</td>
+</tr>
+<tr>
+<td>密钥与凭据</td>
+<td>不写进任何记忆，走凭据引用（见第 12 章）</td>
+<td>—</td>
+<td>按操作解析</td>
+<td>轮换</td>
+</tr>
+</tbody></table></div>
+<blockquote>
+<p>来源：综合 <code>docs/subsystems/goal.zh.md</code>、<code>plan.zh.md</code>、<code>todo.zh.md</code>、<code>session-query.zh.md</code> 与 <code>packages/context/agent-instructions/README.zh.md</code>。</p>
+</blockquote>
+<p><strong>先预测：</strong> 教研交班时，「验完三份」「第一份已查」「今后统一写版号」分别该留下什么？哪一种可以证明真的验完了？</p>
+<div id="mechanism-ch09" data-mechanism="ch09">教学推演：把三份指定版本的验收条件写成 Goal；把当前步骤写成 Todo；把长期版号约定交给负责人评审后写进项目规则。三条路径都要看证据：Todo 打勾不等于目标达成，持久目标也不会自己安排下一轮。</div>
+<h3 id="三条规则">三条规则<a class="anchor" href="#三条规则" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>这张表可以压缩成三条规则：</p>
+<ol>
+<li><strong>能重放的不要另存。</strong> 工具结果、中间产物、模型输出已经进了日志，再存一份到记忆库只会产生两份可能不一致的副本。需要的时候检索日志即可。</li>
+<li><strong>需要检索的才建索引。</strong> 检索层存在的理由是“下次未必在读同一个会话”；如果一条信息永远只在当前会话内使用，日志加投影就够了。</li>
+<li><strong>需要“下次自动生效”的，才进规则层。</strong> 规则层的成本是每一次请求都要读、每一次改动都要评审、写错一次会持续生效。把它当作发布流程，而不是笔记本。</li>
+</ol>
+<h3 id="对照资料-2四类记忆与-dsh-的三层">对照资料 2：四类记忆与 DSH 的三层<a class="anchor" href="#对照资料-2四类记忆与-dsh-的三层" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>资料 2 第 8 章给的是另一套切法。它把记忆分成四类——工作记忆、情景记忆、语义记忆、感知记忆；生命周期五阶段——编码、存储、检索、整合、遗忘；遗忘策略三种——按重要性阈值、按时间、按容量。这套框架把“记忆管理”讲全了：它明确回答了“什么时候忘、按什么规则忘”。DSH 的机制里没有统一的遗忘策略——日志不遗忘（只遮蔽），规则层靠版本控制，检索层的遗忘交给外部记忆工具或数据治理。两者的差异是定位差异，可以逐项对照：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>资料 2（Hello-Agents 第 8 章）</th>
+<th>DSH</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>记忆类型</td>
+<td>工作、情景、语义、感知四类模块</td>
+<td>无独立记忆模块；日志 + 检索 + 规则层</td>
+</tr>
+<tr>
+<td>写入方式</td>
+<td><code>MemoryTool.add</code>，带 importance 评分</td>
+<td>运行时全量写日志；规则层由人评审写入</td>
+</tr>
+<tr>
+<td>检索</td>
+<td>向量 + 图 + 文档存储，多策略检索</td>
+<td>全文检索 + 过滤器 + 有界读取</td>
+</tr>
+<tr>
+<td>遗忘</td>
+<td>重要性阈值、时间、容量三种策略</td>
+<td>日志只遮蔽；规则层靠版本控制；检索层交给外部</td>
+</tr>
+<tr>
+<td>定位</td>
+<td>教学框架：造一个可运行的记忆库</td>
+<td>运行时：让事实可回放、可检索、可治理</td>
+</tr>
+</tbody></table></div>
+<h2 id="98-失败模式记忆污染目标漂移与计划脱节">9.8 失败模式：记忆污染、目标漂移与计划脱节<a class="anchor" href="#98-失败模式记忆污染目标漂移与计划脱节" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>把机制放一边，记忆类系统出问题的方式相当集中，下面四类可以直接对照排查。</p>
+<p><strong>失败模式一：记忆污染。</strong> 一条错误或过期的结论被写进长期层，之后被反复引用，越引用越像事实。典型路径是：一次成功的临时操作 → 复盘时被写成“经验” → 摘要丢掉限定条件 → 进入规则层或记忆库 → 下次自动生效。资料 1 的警告就是这个：“一条错误的‘经验’会被一次次读进去。”防线有三条：写入时带来源与适用范围；规则层走评审与版本控制；定期做“用到这条记忆的任务”的抽样复核。</p>
+<p><strong>失败模式二：把被遮蔽的记忆当成当前事实。</strong> 压缩摘要说“已确认 A 库不再被引用”，而那条结论在压缩前已被推翻。压缩只保留摘要，被遮蔽的原始事件仍在日志里，但模型看不到；检索层能查到，<code>surface: &#39;shadowed&#39;</code> 也标出了它的身份。防线是：任何“依据某条旧结论”的动作，先回读原始事件；把 <code>surface</code> 当作检索结果的必读字段，<code>shadowed</code> 只能当线索，不能当结论。</p>
+<p><strong>失败模式三：goal 漂移。</strong> 表现为三种：objective 被反复 edit，目标越改越模糊；没有完成证据就标记 complete；把 goal 当验收标准，以为 phase 是 complete 就等于交付。机制上 DSH 已经加了几道闸：complete 需要“目标确实达成”的判断、blocked 有连续轮次下限、续跑提示词要求重新取证。但最终判断仍由模型做，所以工程上要补的是<strong>外部验收</strong>：goal 的 complete 只是运行时状态，交付物是否合格由测试、审查或业务验收决定（见 <a href="ch04-harness-economics.html" class="link-internal">第 4 章</a>）。</p>
+<p><strong>失败模式四：Plan 与执行脱节、Todo 假进度。</strong> 计划评审通过后，执行走的却是另一条路；Todo 全部标 completed，实际只改了状态。两者共同点是：<strong>投影看起来一致，日志与交付物不一致。</strong> 防线是做四方对账——计划文本、Todo 状态、日志里的工具调用、实际交付物。任何一方对不上，就说明有一步是“说完成”而不是“做完成”。</p>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">这四类失败的共同根因不是“记忆不够强”，而是<strong>没有主人</strong>。日志层的主人是谁都能查，规则层的主人是代码评审，检索层与记忆库的主人必须被显式指定——否则它会退化成“谁写谁有理”的垃圾场。</span></div><div class="callout-body">
+</div></div>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title">管理者评估一套记忆方案，最少问四个问题：<strong>谁有权写入长期层</strong>（有没有评审流程）、<strong>失效由谁负责</strong>（一条错误经验多久会被发现）、<strong>检索命中之后有没有回读原始证据的强制步骤</strong>、<strong>目标与待办的状态由谁验收</strong>。四个问题里有任何一个答不上来，这套记忆就只是一个更大的幻觉来源。成本上，长期记忆的存储与检索通常不是主要开销，真正贵的是策展（谁写、谁审、谁清理）与治理（谁来对账）；这也是为什么“先有日志与检索、再谈长期记忆库”通常是更稳的顺序。</span></div><div class="callout-body">
+</div></div>
+<h2 id="源码考古">源码考古<a class="anchor" href="#源码考古" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>Goal 的持久状态与激活状态是两套类型，这是整章最值得读的一段源码。文件 <code>packages/goal/goal/src/types.ts</code>（第 44–99 行）把“持久”与“进程本地”分得很清楚：</p>
+<p><strong>文件</strong>：<code>packages/goal/goal/src/types.ts</code></p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/goal/goal/src/types.ts">packages/goal/goal/src/types.ts</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">/** Durable continuation phase. Activation is process-local and separate. */</span>
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">type</span> <span class="hljs-title class_">GoalPhase</span> =
+  | <span class="hljs-string">&#x27;active&#x27;</span>
+  | <span class="hljs-string">&#x27;paused&#x27;</span>
+  | <span class="hljs-string">&#x27;blocked&#x27;</span>
+  | <span class="hljs-string">&#x27;complete&#x27;</span>
+
+<span class="hljs-comment">/** Full durable state written by every non-clear goal mutation. */</span>
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">GoalSnapshot</span> <span class="hljs-keyword">extends</span> <span class="hljs-title class_">GoalRef</span> {
+  <span class="hljs-comment">/** Human-requested completion objective. */</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">objective</span>: <span class="hljs-built_in">string</span>
+  <span class="hljs-comment">/** Durable lifecycle phase. */</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">phase</span>: <span class="hljs-title class_">GoalPhase</span>
+  <span class="hljs-comment">/** Present exactly while `phase` is `blocked`. */</span>
+  <span class="hljs-keyword">readonly</span> blockedReason?: <span class="hljs-title class_">GoalBlockReason</span>
+  <span class="hljs-comment">/** Total admitted goal-round cap. */</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">maxGoalRounds</span>: <span class="hljs-built_in">number</span>
+}
+
+<span class="hljs-comment">/** Whether this live process may automatically continue an active goal. */</span>
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">type</span> <span class="hljs-title class_">GoalActivation</span> = <span class="hljs-string">&#x27;armed&#x27;</span> | <span class="hljs-string">&#x27;disarmed&#x27;</span>
+
+<span class="hljs-comment">/** Current goal projection, including values derived from the session log. */</span>
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">GoalView</span> <span class="hljs-keyword">extends</span> <span class="hljs-title class_">GoalSnapshot</span> {
+  <span class="hljs-comment">/** Highest admitted round number for this goal. */</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">roundsStarted</span>: <span class="hljs-built_in">number</span>
+  <span class="hljs-comment">/** Epoch milliseconds of the create mutation. */</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">createdAt</span>: <span class="hljs-built_in">number</span>
+  <span class="hljs-comment">/** Epoch milliseconds of the latest mutation. */</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">updatedAt</span>: <span class="hljs-built_in">number</span>
+  <span class="hljs-comment">/** Process-local continuation eligibility; never persisted. */</span>
+  <span class="hljs-keyword">readonly</span> <span class="hljs-attr">activation</span>: <span class="hljs-title class_">GoalActivation</span>
+}</code></pre></div>
+<p>读法：<code>GoalSnapshot</code> 是写进 <code>goal/change</code> 事件的那一半，<code>GoalView</code> 是给消费方看的那一半；<code>roundsStarted</code> 不在快照里，因为它由日志里准入的 goal 轮次派生，而不是每次变更都写一遍；<code>activation</code> 的注释直接写着 never persisted。这段类型把一个常见的设计错误挡在了编译期——把“授权续跑”混进持久状态，恢复后就再也分不清“它本来该继续”和“有人允许它继续”。</p>
+<p>第二段源码是续跑提示词本身，它在每轮把“重新取证”写进了模型输入：</p>
+<p><strong>文件</strong>：<code>packages/goal/goal-round-driver/src/prompt.ts</code></p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/goal/goal-round-driver/src/prompt.ts">packages/goal/goal-round-driver/src/prompt.ts</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">renderGoalRoundPrompt</span>(<span class="hljs-params"><span class="hljs-attr">goal</span>: <span class="hljs-title class_">GoalView</span>, <span class="hljs-attr">round</span>: <span class="hljs-built_in">number</span></span>): <span class="hljs-title class_">ContentBlock</span>[] {
+  <span class="hljs-keyword">return</span> [{
+    <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;text&#x27;</span>,
+    <span class="hljs-attr">text</span>: <span class="hljs-string">&#x27;&lt;goal_round&gt;\n&#x27;</span>
+      + <span class="hljs-string">`Objective: <span class="hljs-subst">${<span class="hljs-built_in">JSON</span>.stringify(goal.objective)}</span>\n`</span>
+      + <span class="hljs-string">`Round: <span class="hljs-subst">${round}</span>/<span class="hljs-subst">${goal.maxGoalRounds}</span>\n\n`</span>
+      + <span class="hljs-string">&#x27;Continue working toward the objective in this same session. Treat the current workspace, &#x27;</span>
+      + <span class="hljs-string">&#x27;tool results, and durable session state as authoritative; inspect them instead of assuming &#x27;</span>
+      + <span class="hljs-string">&#x27;earlier narration is still current. Make concrete progress and verify the result. Before &#x27;</span>
+      + <span class="hljs-string">&#x27;claiming completion, gather evidence that the whole objective is achieved, read the current &#x27;</span>
+      + <span class="hljs-string">&#x27;goal, and mark it complete. If work remains, leave the goal active for the next round. Follow &#x27;</span>
+      + <span class="hljs-string">&#x27;the configured goal-tool policy before reporting a blocker.\n&#x27;</span>
+      + <span class="hljs-string">&#x27;&lt;/goal_round&gt;&#x27;</span>,
+  }]
+}</code></pre></div>
+<p>这段提示词值得逐句读：目标用 JSON 引用（避免目标文本里的换行或引号破坏结构）、Round 与上限显式给出、明确要求“检查而不是假设”、完成前必须取证并回读 goal、未完则保持 active。它不是“鼓励模型努力”的鸡汤，而是一份可执行的续跑契约。</p>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>记忆不是一块硬盘，而是三条读写路径：事件日志（精确、可回放、短期）、检索与记忆（长期、模糊、需写入策略）、技能与规则（稳定、版本化、慢变）；判断标准是写入者与失效方式。</li>
+<li>“模型可见即已记录”是记忆可信度的地基：模型历史、Goal、Todo、Plan、指令文件都是同一条事件日志的折叠，压缩只遮蔽、不删除。</li>
+<li>session-query 把日志变成可查的语料：逻辑会话、三态 surface、语义文本、过滤器、全文搜索、有界读取与事件追踪。检索命中只是线索，回读日志才是证据。</li>
+<li>Goal 把“目标 + 轮次预算 + 停止条件”写进日志，但续跑授权是进程本地的：恢复或 fork 后必须显式 resume。一个会话只有一个当前 goal。</li>
+<li>Goal 状态机只有 active / paused / blocked / complete；blocked 是唯一表示“因问题停止”的相位，携带可路由的代码与说明，且有连续轮次下限。</li>
+<li>Plan 模式是仅记日志的协作状态与软性指引，与沙箱、审批互不替代；exit_plan_mode 是一次结构化评审，不是权限升级。</li>
+<li>Todo 是最小、整表替换、单一所有的执行快照；它是投影不是真相，也是单 agent 列表而非共享任务板。</li>
+<li>四类失败模式：记忆污染、把被遮蔽记忆当事实、goal 漂移、Plan 与执行脱节（含 Todo 假进度）。共同根因是“没有主人”。</li>
+</ul>
+<p><strong>决策规则</strong></p>
+<ul>
+<li>如果一条信息未来需要被检索，那么写进日志并建索引，不要另存一份记忆副本。</li>
+<li>如果一条信息要对后续每一次请求生效，那么进规则层（AGENTS.md 或 Skill），并走评审与版本控制。</li>
+<li>如果任务需要无人值守地跨多轮推进，那么创建 goal 并设好轮次上限；如果只是本轮多步，那么用 Todo 就够。</li>
+<li>如果 Agent 刚从恢复或 fork 回来，那么先确认 goal 的 activation，再决定要不要 resume，不要假设它会自己继续。</li>
+<li>如果检索命中一条 <code>shadowed</code> 事件，那么把它当线索并回读原始事件；不要把它当当前事实。</li>
+<li>如果计划、Todo、日志、交付物四者对不上，那么以日志与交付物为准，先做对账再谈优化。</li>
+</ul>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<div class="callout callout-case"><div class="callout-head"><span class="callout-tag">案例</span><span class="callout-title"><strong>春芽课堂（虚构）｜写一张交接卡。</strong> 六节课已有五节校对完毕；支付页文案待确认，校对进程中断。请分别写下目标、已完成工作的证据、下一步及必须停止等待人的条件。假如只保留一句“完成 83%”，下一班能否安全续做？到<a href="24-melon-autoloop.html" class="link-internal">第 26 章 MelonAgentAutoLoop</a>核对持续目标的状态与边界。</span></div><div class="callout-body">
+</div></div>
+<ol>
+<li>★ 用三层记忆模型解释：“为什么把工具结果同时写进日志和长期记忆库是坏设计？”请给出至少两个具体后果。</li>
+<li>★★ 某任务恢复后 goal 的 phase 是 active、activation 是 disarmed。有人主张“active 就是没做完，应该自动继续”，请从安全与责任两个角度反驳，并说明恢复授权的正确路径。</li>
+<li>★★★ Plan 模式只加提示词、不限制工具，那它和一个普通提示词模板的差别到底在哪？请从状态持久化、评审协议、步骤边界三个角度回答。</li>
+<li>★★ 动手：用 session-query 的过滤器设计一次检索——在自己的会话库里找到“曾经确认过但后来被推翻”的结论。要求写出：会话过滤器、事件过滤器、如何用 surface 与 seq 窗口验证结论已被推翻。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><code>research/dsh-repo/docs/subsystems/goal.zh.md</code>：Goal 的类型、持久变更与生成的服务 API，本章 9.4 节的主要依据。</li>
+<li><code>research/dsh-repo/packages/goal/goal-round-driver/README.zh.md</code> 与 <code>research/dsh-repo/packages/plan/plan-mode/README.zh.md</code>：续跑驱动器的预留/准入与 Plan 模式的日志状态、待生效追加、exit_plan_mode 交互，比子系统页更细。</li>
+<li><code>research/dsh-repo/docs/subsystems/session-query.zh.md</code>：逻辑记录、surface、过滤器、全文搜索与有界读取的权威定义。</li>
+<li><code>research/hello-agents-repo/docs/chapter8/第八章 记忆与检索.md</code>：记忆四类型、生命周期五阶段与遗忘三策略的教学版本，适合与 9.7 节对照。</li>
+<li><code>research/web/wechat-article.txt</code>：资料 1 第 4 节关于“记忆靠外置”与三种记忆的论述，是本章分层框架的起点。</li>
+<li><a href="https://deepseek-harness.github.io/deepseek-harness/" target="_blank" rel="noopener noreferrer">DeepSeek Harness 官方文档</a>：机制细节的第一手来源；读源码前先读文档。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch08-context-engineering.html"><span class="pager-label">上一章</span><span class="pager-title">上下文工程</span></a>
+<a class="pager-slot pager-next" href="ch10-subagents.html"><span class="pager-label">下一章</span><span class="pager-title">子代理与多智能体</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子一个真实的问题">引子：一个真实的问题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#91-三层记忆日志检索规则">9.1 三层记忆：日志、检索、规则</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#92-日志层模型可见即已记录">9.2 日志层：模型可见即已记录</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#93-检索层把日志变成可查的语料">9.3 检索层：把日志变成可查的语料</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#六个检索词汇">六个检索词汇</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#检索层不决定写什么">检索层不决定写什么</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#94-goal目标是一份带预算与停止条件的持久状态">9.4 Goal：目标是一份带预算与停止条件的持久状态</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#状态与激活持久与进程本地分开">状态与激活：持久与进程本地分开</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#续跑先预留后准入">续跑：先预留，后准入</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#95-plan-模式把先方案后执行做成协作状态">9.5 Plan 模式：把“先方案后执行”做成协作状态</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#96-todo投影出来的执行进度">9.6 Todo：投影出来的执行进度</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#97-什么记在哪一张决策表">9.7 什么记在哪：一张决策表</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#三条规则">三条规则</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#对照资料-2四类记忆与-dsh-的三层">对照资料 2：四类记忆与 DSH 的三层</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#98-失败模式记忆污染目标漂移与计划脱节">9.8 失败模式：记忆污染、目标漂移与计划脱节</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#源码考古">源码考古</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+<script src="assets/js/mechanisms-a.js" defer></script><script src="assets/js/mechanisms-b.js" defer></script><script src="assets/js/mechanism-view.js" defer></script>
+</body>
+</html>

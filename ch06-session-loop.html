@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>第 6 章 会话与循环 · Agent Harness 原理与工程</title>
+<meta name="description" content="第 6 章 会话与循环 一次跑了 27 轮的重构任务在第 8 步崩溃。用户重新打开会话，发现模型居然接着上次的进度往下做，连那条失败测试的错误输出都记得；而工程同学在会话文件里看到一条 assistant/attempt ，模型历史里却没有它。这两件事都不是魔法：DSH 把一次 Agent 运行建模成一份仅追加的会话事件日志，模型看到的每一句话都能从日志重新推导；成功与失败的模型调用则被记成两种不同的事件。本章要回答：轮次与步骤的边界在哪、一个步骤的完整时序长什么样、取消与重试各自改变什么，以及如何从一份会话 JSONL 把消息数组重建出来。 本章学习目标 能解释“仅追加日志 + 投影”为什么能同时支撑崩溃恢复、回放与审计，并说出“模型可见即已记录”的准确含义。 能画出轮次/步骤状态机，说明一个轮次何时打开、何时关闭，以及为什么可能存在零步骤的轮次。 能复述一次带工具调用的步骤的完整事件时序，并区分 waterfall 钩子与 serial 钩子的权力边界。 能判断取消、失败、重试分别写入哪些事件、哪些进入模型历史，以及 TurnEndReason 各取值的来源。 能从 session.vN.jsonl 重建最小消息数组，并说明 generation 与 seq 的关系。 引子：一个真实的问题 某团队用 DSH 跑“读代码 → 改代码 → 跑测试”的任务。一次会话在第 8 步崩溃：最后写入的事件是 step/start ， assistant/message 之后只有 tool/call ，没有对应的 tool/result ，也没有 step/end 与 turn/end 。进程重启后，他们让 DSH 恢复这个会话，然后提出了三个运维级的问题。 第一，机器怎么知道“欠了什么工作”？如果日志尾部是悬空的，恢复时应该补什么、不该补什么？第二，那个没有结果的工具调用怎么办？模型">
+<meta name="generator" content="harness-textbook build.cjs">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314564b'/%3E%3Cpath d='M8 23V9h3.2l4.8 7 4.8-7H24v14h-3v-8.6L16 21l-5-6.6V23z' fill='%23f8f4ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/vendor/highlight/github.min.css" data-hljs-theme="light">
+<link rel="stylesheet" href="assets/vendor/highlight/github-dark.min.css" data-hljs-theme="dark" disabled>
+<link rel="stylesheet" href="assets/css/book.css">
+<link rel="stylesheet" href="assets/css/decision-lab.css">
+<link rel="stylesheet" href="assets/css/mechanism.css">
+<script>(function(){try{var t=localStorage.getItem('harness-textbook-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var ls=document.querySelectorAll('link[data-hljs-theme]');for(var i=0;i<ls.length;i++){ls[i].disabled=(ls[i].getAttribute('data-hljs-theme')!==t);}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+</head>
+<body class="is-doc">
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>
+  <div class="site-header-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开课程目录">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">AH</span>
+      <span class="brand-text"><strong>Agent Harness 原理与工程</strong><small>商学院教材版 v1.3 · 可点击的 DSH 机制图解</small></span>
+    </a>
+    <span class="header-context">第二篇　机制：解剖 DeepSeek Harness</span>
+    <div class="header-actions">
+      <button type="button" class="search-trigger" data-search-open aria-label="搜索全书（快捷键 Ctrl+K）"><svg class="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.6 12.6 17 17"/></svg><span class="search-trigger-text">搜索全书</span><kbd class="search-trigger-kbd">Ctrl K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13.6A8.2 8.2 0 0 1 10.4 4a8.2 8.2 0 1 0 9.6 9.6z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar-overlay" data-sidebar-overlay></div>
+  <aside class="sidebar" id="sidebar" aria-label="全课程目录">
+<nav class="sidebar-nav" aria-label="全课程目录">
+  <a class="toc-home" href="index.html"><span class="toc-home-mark" aria-hidden="true"></span><span>课程首页</span></a>
+<section class="toc-part">
+  <h2 class="toc-part-title">第一篇　基础：看懂 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch01-harness-intro.html"><span class="toc-num">01</span><span class="toc-label">Harness 导论：模型之外的那一层</span></a></li>
+<li class="toc-item"><a href="ch02-agent-anatomy.html"><span class="toc-num">02</span><span class="toc-label">Agent 的解剖学</span></a></li>
+<li class="toc-item"><a href="ch03-minimal-harness.html"><span class="toc-num">03</span><span class="toc-label">从零实现最小 Harness</span></a></li>
+<li class="toc-item"><a href="ch04-harness-economics.html"><span class="toc-num">04</span><span class="toc-label">Harness 的经济学</span></a></li>
+  </ol>
+</section>
+<section class="toc-part is-current-part">
+  <h2 class="toc-part-title">第二篇　机制：解剖 DeepSeek Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch05-dsh-overview.html"><span class="toc-num">05</span><span class="toc-label">DSH 总览：一切皆插件</span></a></li>
+<li class="toc-item is-current"><a href="ch06-session-loop.html" aria-current="page"><span class="toc-num">06</span><span class="toc-label">会话与循环</span></a></li>
+<li class="toc-item"><a href="ch07-tools-pipeline.html"><span class="toc-num">07</span><span class="toc-label">工具系统与执行流水线</span></a></li>
+<li class="toc-item"><a href="ch08-context-engineering.html"><span class="toc-num">08</span><span class="toc-label">上下文工程</span></a></li>
+<li class="toc-item"><a href="ch09-memory-goal-plan.html"><span class="toc-num">09</span><span class="toc-label">记忆、目标与计划</span></a></li>
+<li class="toc-item"><a href="ch10-subagents.html"><span class="toc-num">10</span><span class="toc-label">子代理与多智能体</span></a></li>
+<li class="toc-item"><a href="ch11-persistence-observability.html"><span class="toc-num">11</span><span class="toc-label">持久化、恢复与可观测性</span></a></li>
+<li class="toc-item"><a href="ch12-security-sandbox.html"><span class="toc-num">12</span><span class="toc-label">安全、权限与沙箱</span></a></li>
+<li class="toc-item"><a href="ch13-extensions.html"><span class="toc-num">13</span><span class="toc-label">扩展生态</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第三篇　工程：构建你自己的 Harness</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch14-build-your-own.html"><span class="toc-num">14</span><span class="toc-label">构建你自己的 Harness</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第四篇　产业：企业 AI 的五层能力模型</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch15-enterprise-five-layers.html"><span class="toc-num">15</span><span class="toc-label">企业 AI 的五层能力模型</span></a></li>
+<li class="toc-item"><a href="ch16-open-source-map.html"><span class="toc-num">16</span><span class="toc-label">开源项目地图与选型</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第五篇　落地：企业 Harness 实战</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch17-enterprise-architecture.html"><span class="toc-num">17</span><span class="toc-label">企业参考架构与部署形态</span></a></li>
+<li class="toc-item"><a href="ch18-evaluation-engineering.html"><span class="toc-num">18</span><span class="toc-label">评估工程</span></a></li>
+<li class="toc-item"><a href="ch19-cost-performance.html"><span class="toc-num">19</span><span class="toc-label">成本与性能工程</span></a></li>
+<li class="toc-item"><a href="ch20-reliability-ops.html"><span class="toc-num">20</span><span class="toc-label">可靠性与运维</span></a></li>
+<li class="toc-item"><a href="ch21-security-compliance.html"><span class="toc-num">21</span><span class="toc-label">安全、合规与红队</span></a></li>
+<li class="toc-item"><a href="ch22-platform-operations.html"><span class="toc-num">22</span><span class="toc-label">平台化运营</span></a></li>
+<li class="toc-item"><a href="ch23-industry-patterns.html"><span class="toc-num">23</span><span class="toc-label">行业落地模式</span></a></li>
+<li class="toc-item"><a href="ch24-scale-up.html"><span class="toc-num">24</span><span class="toc-label">从试点到规模化</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">第六篇　项目决策：从一项工作到一组项目</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="ch25-control-loops.html"><span class="toc-num">25</span><span class="toc-label">一节课上线以前</span></a></li>
+<li class="toc-item"><a href="24-melon-autoloop.html"><span class="toc-num">26</span><span class="toc-label">MelonAgentAutoLoop</span></a></li>
+<li class="toc-item"><a href="25-multica.html"><span class="toc-num">27</span><span class="toc-label">Multica</span></a></li>
+<li class="toc-item"><a href="26-portfolio-decision.html"><span class="toc-num">28</span><span class="toc-label">项目组合的部署决策</span></a></li>
+<li class="toc-item"><a href="27-practicum.html"><span class="toc-num">29</span><span class="toc-label">项目经理实训</span></a></li>
+  </ol>
+</section>
+<section class="toc-part">
+  <h2 class="toc-part-title">附录</h2>
+  <ol class="toc-list">
+<li class="toc-item"><a href="appendix-a-glossary.html"><span class="toc-num"></span><span class="toc-label">附录 A　术语表</span></a></li>
+<li class="toc-item"><a href="appendix-b-source-map.html"><span class="toc-num"></span><span class="toc-label">附录 B　DSH 源码地图</span></a></li>
+<li class="toc-item"><a href="appendix-c1-article-figures.html"><span class="toc-num"></span><span class="toc-label">附录 C1　资料 1 图表精读</span></a></li>
+<li class="toc-item"><a href="appendix-c2-hello-agents.html"><span class="toc-num"></span><span class="toc-label">附录 C2　资料 2 第 7–12 章导读</span></a></li>
+<li class="toc-item"><a href="appendix-c3-jai.html"><span class="toc-num"></span><span class="toc-label">附录 C3　资料 3 五层模型提炼</span></a></li>
+<li class="toc-item"><a href="appendix-d-labs.html"><span class="toc-num"></span><span class="toc-label">附录 D　实验手册与练习答案</span></a></li>
+<li class="toc-item"><a href="appendix-e-case-library.html"><span class="toc-num"></span><span class="toc-label">附录 E　企业公开案例库</span></a></li>
+<li class="toc-item"><a href="appendix-f-lab-manual.html"><span class="toc-num"></span><span class="toc-label">附录 F　实验环境与评分手册</span></a></li>
+<li class="toc-item"><a href="appendix-g-toolkit.html"><span class="toc-num"></span><span class="toc-label">附录 G　企业落地工具包</span></a></li>
+  </ol>
+</section>
+</nav>
+  </aside>
+  <main class="main" id="main">
+<article class="doc" id="content">
+<div class="doc-meta"><span class="doc-kicker">第 6 章</span>
+<span class="doc-part">第二篇　机制：解剖 DeepSeek Harness</span>
+<span class="doc-reading">约 34 分钟 · 14,147 字</span></div>
+<div class="doc-body">
+<h1 id="第-6-章-会话与循环">第 6 章　会话与循环<a class="anchor" href="#第-6-章-会话与循环" aria-label="本节锚点" title="锚点">#</a></h1>
+<p>一次跑了 27 轮的重构任务在第 8 步崩溃。用户重新打开会话，发现模型居然接着上次的进度往下做，连那条失败测试的错误输出都记得；而工程同学在会话文件里看到一条 <code>assistant/attempt</code>，模型历史里却没有它。这两件事都不是魔法：DSH 把一次 Agent 运行建模成一份仅追加的会话事件日志，模型看到的每一句话都能从日志重新推导；成功与失败的模型调用则被记成两种不同的事件。本章要回答：轮次与步骤的边界在哪、一个步骤的完整时序长什么样、取消与重试各自改变什么，以及如何从一份会话 JSONL 把消息数组重建出来。</p>
+<h2 id="本章学习目标">本章学习目标<a class="anchor" href="#本章学习目标" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>能解释“仅追加日志 + 投影”为什么能同时支撑崩溃恢复、回放与审计，并说出“模型可见即已记录”的准确含义。</li>
+<li>能画出轮次/步骤状态机，说明一个轮次何时打开、何时关闭，以及为什么可能存在零步骤的轮次。</li>
+<li>能复述一次带工具调用的步骤的完整事件时序，并区分 waterfall 钩子与 serial 钩子的权力边界。</li>
+<li>能判断取消、失败、重试分别写入哪些事件、哪些进入模型历史，以及 <code>TurnEndReason</code> 各取值的来源。</li>
+<li>能从 <code>session.vN.jsonl</code> 重建最小消息数组，并说明 generation 与 <code>seq</code> 的关系。</li>
+</ul>
+<h2 id="引子一个真实的问题">引子：一个真实的问题<a class="anchor" href="#引子一个真实的问题" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>某团队用 DSH 跑“读代码 → 改代码 → 跑测试”的任务。一次会话在第 8 步崩溃：最后写入的事件是 <code>step/start</code>，<code>assistant/message</code> 之后只有 <code>tool/call</code>，没有对应的 <code>tool/result</code>，也没有 <code>step/end</code> 与 <code>turn/end</code>。进程重启后，他们让 DSH 恢复这个会话，然后提出了三个运维级的问题。</p>
+<p>第一，机器怎么知道“欠了什么工作”？如果日志尾部是悬空的，恢复时应该补什么、不该补什么？第二，那个没有结果的工具调用怎么办？模型下一步看到的是“工具没跑”还是“工具跑了但结果未知”？第三，用户重开后模型看到的历史，和崩溃前那一刻是否逐字一致？如果不一致，是哪里漏了。</p>
+<p>这三个问题分别对应本章的三条主线：<strong>轮次/步骤的边界语义</strong>（欠工作的判定）、<strong>失败与取消的结算规则</strong>（缺失结果如何补）、<strong>日志到模型历史的投影规则</strong>（逐字一致靠什么保证）。它们也解释了为什么同一个会话在 CLI 与 Web 上打开，看到的历史是一致的。DSH 的答案不是“保存一个状态快照”，而是“只存事实，其余全部重新推导”——这正是本章要拆的机制。</p>
+<h2 id="会话是事件日志不是聊天记录">会话是事件日志，不是聊天记录<a class="anchor" href="#会话是事件日志不是聊天记录" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>DSH 的 <code>Session</code> 是一份由类型化 <code>SessionEvent</code> 组成的<strong>仅追加日志</strong>，是 Agent 完整交互历史的唯一真源；LLM 消息历史从日志<strong>派生</strong>，从不单独存储。每个条目带三个字段：单调递增的 <code>seq</code>、epoch 毫秒的 <code>time</code>、按 <code>type</code> 判别的 <code>data</code> payload。</p>
+<blockquote>
+<p>来源：docs/subsystems/session.zh.md（会话子系统参考）</p>
+</blockquote>
+<p>事件分两类。<strong>surface 事件</strong>会产生模型可见的消息，共五种：<code>system/message</code>、<code>developer/message</code>、<code>user/message</code>、<code>assistant/message</code>、<code>tool/result</code>；它们必须携带 <code>surfaceOp</code>，声明“如何加入有序 surface”。<strong>仅日志事件</strong>不产生消息：<code>turn/start</code>、<code>turn/end</code>、<code>step/start</code>、<code>step/end</code>、<code>assistant/attempt</code>、<code>request/header</code>、<code>request/context</code> 等。区分方式写在类型上：<code>session.append()</code> 在编译期要求 surface 事件给 <code>surfaceOp</code>，并禁止仅日志事件携带它。</p>
+<p>投影的入口是 <code>deriveMessages()</code>：它把事件日志投影成模型看到的 <code>Message[]</code>，结果是缓存的（每个 surface 节点首次出现时投影一次，surface 重写触发重建）且冻结的（每次调用返回新数组，引用共享的深冻结消息）。投影规则可以压缩成四条：</p>
+<ul>
+<li><code>user/message</code> → 一条 user 消息，原样携带 <code>content</code>；注入上下文（如运行时提醒）也是 user 角色，靠 <code>source</code> 区分。</li>
+<li><code>assistant/message</code> → 一条 assistant 消息；<strong>内容为空的会被跳过</strong>，即使该事件仍需记录 stream、usage 与提供方信息。</li>
+<li><code>tool/result</code> → 一条一等 tool-role 消息，带工具调用标识。</li>
+<li>其余事件（轮次/步骤边界、<code>assistant/attempt</code>、插件自有事件）不投影。</li>
+</ul>
+<p>投影还有一个容易忽略的分支：<strong>面向人的 transcript 与面向模型的 surface 不是同一个视图</strong>。transcript 读取日志里追加来源的事件，因为 surface 会遮蔽被替换概括的范围（例如压缩摘要盖住的原始消息）；surface 才是模型真正看到的那一份。调试“模型为什么没看到某条消息”时，先看它在不在 surface 上，再看它是否被后续事件替换。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 340" role="img" aria-label="从会话 JSONL 到模型消息数组的投影链路">
+      <defs>
+        <marker id="arr-proj" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g class="node"><rect x="20" y="60" width="130" height="64" rx="10"/><text x="85" y="86" text-anchor="middle" font-size="13">session.vN.jsonl</text><text x="85" y="106" text-anchor="middle" font-size="11" fill="var(--muted)">header + 事件行</text></g>
+      <path d="M 152 92 L 180 92" fill="none" stroke="var(--muted)" marker-end="url(#arr-proj)"/>
+      <g class="node"><rect x="184" y="60" width="130" height="64" rx="10"/><text x="249" y="86" text-anchor="middle" font-size="13">SessionEvent[]</text><text x="249" y="106" text-anchor="middle" font-size="11" fill="var(--muted)">按 seq 排序</text></g>
+      <path d="M 316 92 L 344 92" fill="none" stroke="var(--muted)" marker-end="url(#arr-proj)"/>
+      <g class="node"><rect x="348" y="60" width="150" height="64" rx="10"/><text x="423" y="86" text-anchor="middle" font-size="13">surface 折叠</text><text x="423" y="106" text-anchor="middle" font-size="11" fill="var(--muted)">append / replace</text></g>
+      <path d="M 500 92 L 528 92" fill="none" stroke="var(--muted)" marker-end="url(#arr-proj)"/>
+      <g class="node"><rect x="532" y="60" width="120" height="64" rx="10"/><text x="592" y="86" text-anchor="middle" font-size="13">deriveMessages()</text><text x="592" y="106" text-anchor="middle" font-size="11" fill="var(--muted)">缓存 + 冻结</text></g>
+      <path d="M 654 92 L 682 92" fill="none" stroke="var(--muted)" marker-end="url(#arr-proj)"/>
+      <g class="node"><rect x="686" y="60" width="60" height="64" rx="10"/><text x="716" y="86" text-anchor="middle" font-size="13">请求</text><text x="716" y="106" text-anchor="middle" font-size="11" fill="var(--muted)">LLM</text></g>
+      <g class="node"><rect x="348" y="220" width="150" height="60" rx="10"/><text x="423" y="246" text-anchor="middle" font-size="13">assistant/attempt</text><text x="423" y="266" text-anchor="middle" font-size="11" fill="var(--muted)">失败/重试/取消的流</text></g>
+      <path d="M 423 218 L 423 124" fill="none" stroke="var(--danger)" stroke-dasharray="4 6"/>
+      <text x="432" y="176" font-size="12" fill="var(--danger)">不投影为消息</text>
+      <text x="20" y="320" font-size="11" fill="var(--muted)">结构事件（turn/*、step/*、request/*）只参与重建与审计，不进入模型历史</text>
+    </svg>
+  </div>
+  <figcaption>图 6-1　模型历史是事件日志的投影：同一份日志同时供恢复、回放与请求构造，assistant/attempt 只留证据、不进历史（来源：docs/subsystems/session.zh.md）</figcaption>
+</figure>
+<p>这条设计有一条硬约束：<strong>模型可见即已记录</strong>。每个模型请求都必须能从日志重建；新增模型可见输入就必须新增会话事件。所以“让模型看到一段新内容”在 DSH 里不是“往请求里塞一段字符串”，而是“先定义一种事件，再让它投影成消息”（如图 6-1）——这也是插件扩展持久状态的入口（扩展 <code>SessionEventMap</code>，见第 11 章）。</p>
+<p><strong>结论：</strong> 日志存事实，投影算视图；恢复与回放不是两套逻辑，而是同一套投影的两次执行。</p>
+<h2 id="轮次与步骤两个边界三种语义">轮次与步骤：两个边界，三种语义<a class="anchor" href="#轮次与步骤两个边界三种语义" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>先给定义，DSH 官方架构文档的措辞很精确：</p>
+<ul>
+<li><strong>步骤（Step）</strong>：一次模型请求加上它调用的工具。</li>
+<li><strong>轮次（Turn）</strong>：包含零个或多个步骤。它在<strong>领取首条输入之前打开</strong>，在<strong>不再欠下任何工作时关闭</strong>。</li>
+</ul>
+<p>这两个定义里有三个容易读漏的点。</p>
+<p>第一，<strong>轮次可以没有步骤</strong>。如果 <code>agent/pre-step</code> 拒绝了这个提案（<code>decision.kind === &#39;reject&#39;</code>），轮次以 <code>blocked</code> 关闭；如果首次领取到的批次被改写为空，轮次以 <code>completed</code> 关闭，一次模型调用都不发生。这正是“在领取首条输入之前打开、在不再欠工作时关闭”的字面含义：边界先立，内容后填，内容为空也合法。</p>
+<p>第二，<strong>步骤的边界是模型请求 + 工具</strong>。<code>step/start</code> 与 <code>step/end</code> 之间，恰好有一次模型请求，以及这次请求里提出的工具调用；如果模型在同一响应里提了三个工具，它们仍属于同一个步骤。工具结果如何回到模型？靠下一个步骤的新请求，而不是同一个步骤内的再次生成。</p>
+<p>第三，<strong>结轮条件是“不欠工作”</strong>，不是“模型说完了”。工具刚返回结果时，DSH 还欠模型一次请求，所以不能关轮；只有当没有待执行的工具、也没有新的下一步输入（排序、steering、注入上下文）时，才算不欠工作。DSH 在 <code>step/end</code> 之后还会跑一次 <code>agent/turn-stopping</code> serial 检查点，监听器可以在这个时刻“反悔”：它调用 <code>agent.steer(...)</code> 塞一条新输入，机器重新读 inbox，于是又开一个步骤。</p>
+<p>还有一个与轮次边界直接相关的设计：inbox 分成 <code>next-turn</code> 与 <code>next-step</code> 两个有序列表，对应三种投递方式。<code>followup()</code> 排到下一轮，独占一个普通轮次；<code>steer()</code> 排到最近的步骤边界，正在跑的驱动器会在下一步消费它；<code>inject()</code> 只排 <code>next-step</code> 且<strong>不唤醒</strong>驱动器——空闲的 agent 会让这份上下文一直等待，直到后续的 followup 或 steer 把它带进某个 pre-step 批次。三者都通过同一个 inbox 进入 <code>agent/pre-step</code>，区别只在“什么时候醒、属于哪一轮”。</p>
+<p>状态机长这样（如图 6-2）：</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 300" role="img" aria-label="Turn 与 Step 状态机：Turn 在领取输入前打开，Step 在模型请求与工具结算后关闭">
+      <defs>
+        <marker id="arr-state" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <rect x="14" y="14" width="732" height="236" rx="14" fill="none" stroke="var(--line)" stroke-dasharray="8 6"/>
+      <text x="26" y="36" font-size="12" fill="var(--muted)">Turn：turn/start 打开 → turn/end 关闭（0..N 个 Step）</text>
+      <rect x="196" y="52" width="504" height="150" rx="12" fill="none" stroke="var(--accent-2)" stroke-dasharray="6 5"/>
+      <text x="206" y="72" font-size="12" fill="var(--accent-2)">一个 Step：step/start … step/end</text>
+      <g class="node"><rect x="26" y="90" width="150" height="62" rx="10"/><text x="101" y="116" text-anchor="middle" font-size="13">领取输入 + pre-step</text><text x="101" y="136" text-anchor="middle" font-size="11" fill="var(--muted)">claim / reject / enter</text></g>
+      <g class="node"><rect x="216" y="90" width="140" height="62" rx="10"/><text x="286" y="116" text-anchor="middle" font-size="13">模型流式</text><text x="286" y="136" text-anchor="middle" font-size="11" fill="var(--muted)">request → llm/stream</text></g>
+      <g class="node"><rect x="386" y="90" width="140" height="62" rx="10"/><text x="456" y="116" text-anchor="middle" font-size="13">assistant/message</text><text x="456" y="136" text-anchor="middle" font-size="11" fill="var(--muted)">或 assistant/attempt</text></g>
+      <g class="node"><rect x="556" y="90" width="130" height="62" rx="10"/><text x="621" y="116" text-anchor="middle" font-size="13">工具执行</text><text x="621" y="136" text-anchor="middle" font-size="11" fill="var(--muted)">tool/call → result</text></g>
+      <g class="node"><rect x="216" y="188" width="140" height="52" rx="10"/><text x="286" y="219" text-anchor="middle" font-size="13">step/end</text></g>
+      <g class="node"><rect x="386" y="188" width="140" height="52" rx="10"/><text x="456" y="219" text-anchor="middle" font-size="13">turn-stopping</text></g>
+      <g class="node"><rect x="556" y="188" width="130" height="52" rx="10"/><text x="621" y="219" text-anchor="middle" font-size="13">turn/end</text></g>
+      <path d="M 178 121 L 214 121" fill="none" stroke="var(--muted)" marker-end="url(#arr-state)"/>
+      <path d="M 358 121 L 384 121" fill="none" stroke="var(--muted)" marker-end="url(#arr-state)"/>
+      <path d="M 528 121 L 554 121" fill="none" stroke="var(--muted)" marker-end="url(#arr-state)"/>
+      <path d="M 621 154 L 621 186" fill="none" stroke="var(--muted)" marker-end="url(#arr-state)"/>
+      <path d="M 556 214 L 528 214" fill="none" stroke="var(--muted)" marker-end="url(#arr-state)"/>
+      <path d="M 286 186 L 286 154" fill="none" stroke="var(--muted)" marker-end="url(#arr-state)"/>
+      <path d="M 214 208 C 160 200 120 180 104 156" fill="none" stroke="var(--muted)" stroke-dasharray="5 5" marker-end="url(#arr-state)"/>
+      <text x="96" y="182" font-size="11" fill="var(--muted)">仍欠工作 / 新输入</text>
+      <path d="M 364 214 L 386 214" fill="none" stroke="var(--muted)" marker-end="url(#arr-state)"/>
+      <text x="26" y="272" font-size="11" fill="var(--muted)">零 Step 的关闭路径：pre-step 拒绝 → turn/end { blocked }；首批次为空或取消 → 直接关闭</text>
+      <text x="26" y="289" font-size="11" fill="var(--muted)">（来源：packages/core/agent-loop/src/agent.ts）</text>
+    </svg>
+  </div>
+  <figcaption>图 6-2　Turn 是外层事务，Step 是内层循环：Step 可以连续多个，Turn 也可以零个 Step；关闭时机由“是否还欠工作”决定（来源：docs/architecture.zh.md#turn-flow）</figcaption>
+</figure>
+<p>轮次编号也有讲究：<code>turn</code> 每次新轮从 1 递增，<code>phase.step</code> 在新轮开始时归零（<code>agent.ts</code> 里新轮重置后 <code>return true</code> 继续驱动）。所以 <code>(turn, step)</code> 这个坐标在整份日志里唯一标识“第几轮的第几步”，也是 <code>request/header</code>、<code>step/start</code> 等事件共用的定位参数。</p>
+<p><strong>结论：</strong> 记住三句话就够：轮次管“欠不欠”，步骤管“做没做完一次请求”；轮次可以空，步骤不能半开；关闭轮次之前先跑收尾检查点。</p>
+<p><strong>先预测再点图：</strong> 同一张校对单，分别遇到首步被拒、编辑直接答复、先读文件再答复。先在纸上写下三种情况各有几次模型请求，再按分支核对；不要把取文件单独算一步。</p>
+<div id="mechanism-ch06" data-mechanism="ch06">首步提案被拒：先开轮，再以 blocked 关轮，零个 step。直接答复且无新输入：一步，一对 step 边界。先读文件再答复：第一步包含模型请求和工具结果；第二步消费结果并作答。两个 step 共用一个 turn。示意依据：本机 DSH 0.2.2-rc.5，dsh-agent-loop/src/agent.ts 的 preStep 与 step/end 分支。</div>
+<h2 id="一个步骤的完整时序">一个步骤的完整时序<a class="anchor" href="#一个步骤的完整时序" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>把一次带工具调用的步骤展开，事件顺序如下（持久事件与实时事件交替出现）：</p>
+<ol>
+<li><code>turn/start</code> 打开轮次；随后从 inbox 领取“全部 next-step 输入 + 一条 next-step 之外的排队消息”。</li>
+<li>快照会话的模型选择，组装提示词段落与该步准入的工具 schema，投影运行时上下文候选。</li>
+<li><code>agent/pre-step</code>（waterfall）：监听器可 reject、可替换进入步骤的消息批次，也可以声明 <code>startsRequestSeries</code> 开启新的消息序列。</li>
+<li><code>step/start</code> 落盘；<code>agent/request</code>（waterfall，已弃用）调整控制参数后，<code>prepareCall()</code> 绑定适配器。</li>
+<li>按节点协调 <code>system/message</code>，逐条提交 <code>user/message</code>，按需写 <code>request/header</code> 与 <code>request/context</code>。</li>
+<li>从日志派生并冻结请求，通过绑定调用发起流式请求：<code>llm/stream</code>（waterfall），同时把 <code>agent/assistant-stream</code> 的 start/chunk 帧实时外发。</li>
+<li>成功则提交 <code>assistant/message</code>（内嵌精确的紧凑带时间 stream）；失败、取消、流错误则提交 <code>assistant/attempt</code>。两者都结算后，实时流发出 committed 的 end 帧。</li>
+<li><code>tool/call</code> → <code>tools/pre-execute</code> → <code>tools/execute</code> → <code>tools/post-execute</code> → <code>tool/result</code>；工具结果按模型顺序落盘。</li>
+<li><code>step/end</code>；若还欠下一次请求或来了新输入，回到第 1 步的领取动作；否则 <code>agent/turn-stopping</code>（serial）→ <code>turn/end</code>。</li>
+</ol>
+<p>顺带澄清一个容易误读的状态：驱动器在领取唤醒输入时同步进入 <code>running</code>，在排空、关轮与检查点完成后回到 <code>idle</code>；<code>running</code> 覆盖整个排空区间，可能跨越多个连续轮次，因此它不能证明“某个轮次还开着”——轮次是否打开要看日志里的 <code>turn/start</code> 有没有配对。</p>
+<p>注意第 5、6 步的先后：<strong>先提交 system/user，再派生请求</strong>。这不只是顺序问题——官方文档明确写了“在任一异步阶段取消都不会提交这两者”。也就是说，如果用户在 <code>prepareCall</code> 期间取消，系统提示词与已接纳的用户消息都不会出现在日志里，恢复后不会出现“看起来回复过、实际没发请求”的幽灵输入。</p>
+<p>顺带说清 <code>request/header</code> 的地位：它记录调用配置、适配器默认值标记与工具 schema，因此每个对话请求都是日志的纯函数；它只在首次（<code>initial</code>）、恢复（<code>resume</code>）、信封变化（<code>change</code>）或显式开启消息序列（<code>series</code>）时追加完整快照，同一序列内的后续轮次与重试继承最新快照。系统提示词<strong>不在</strong> header 里——它是 surface 第 0 号节点的 <code>system/message</code> 事件，因此提示词变化靠替换或追加系统节点表达，header 保持不变。把上面的九步时序合并起来，就是图 6-3 的八个关键时刻。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <ol class="timeline">
+      <li><span class="tl-time">T+1</span><div><strong>turn/start</strong><p>轮次边界先落盘，再领取输入。</p></div></li>
+      <li><span class="tl-time">T+2</span><div><strong>组装 + agent/pre-step</strong><p>提示词段落、工具 schema、运行时上下文候选；监听器决定 accept / rewrite / reject。</p></div></li>
+      <li><span class="tl-time">T+3</span><div><strong>step/start → 提交输入</strong><p>system/message、user/message、request/header 按需写入；取消在此前发生则不提交。</p></div></li>
+      <li><span class="tl-time">T+4</span><div><strong>llm/stream</strong><p>流式 chunk 实时外发；日志侧等待 settlement。</p></div></li>
+      <li><span class="tl-time">T+5</span><div><strong>assistant/message 或 attempt</strong><p>成功进历史，失败/取消只留证据。</p></div></li>
+      <li><span class="tl-time">T+6</span><div><strong>tool/call → tool/result</strong><p>每段模型可见事实先落盘，再进入下一请求。</p></div></li>
+      <li><span class="tl-time">T+7</span><div><strong>step/end</strong><p>关闭步骤边界；工具结果所属批次结算完毕。</p></div></li>
+      <li><span class="tl-time">T+8</span><div><strong>turn-stopping → turn/end</strong><p>serial 检查点；不欠工作才关轮。</p></div></li>
+    </ol>
+  </div>
+  <figcaption>图 6-3　一个 Turn 的八个关键时刻（对应上文九步时序的合并视图）：前四个时刻决定“模型看见了什么”，后四个时刻决定“这次工作算不算完成”（来源：docs/agent-lifecycle.zh.md）</figcaption>
+</figure>
+<p>把上表做成可点击的演示更直观。下面这张交互图（图 6-4）对应“一次带工具调用的步骤”，点击“下一步”可以看到每一步写了哪些事件：</p>
+<figure class="fig">
+  <div class="fig-body">
+    <div class="demo" id="demo-step">
+      <div class="demo-bar"><strong>交互演示：走完一次带工具调用的 Step</strong><span class="demo-hint">点击“下一步”逐步执行</span></div>
+      <div class="demo-stage">
+        <div class="demo-line" data-step="1">① 领取输入：inbox 里取出 next-step 批次，turn/start 已落盘</div>
+        <div class="demo-line" data-step="2">② 组装：system-prompt/assemble + 该步准入的工具 schema</div>
+        <div class="demo-line" data-step="3">③ agent/pre-step：监听器 accept / rewrite / reject</div>
+        <div class="demo-line" data-step="4">④ step/start：步骤边界写入会话日志</div>
+        <div class="demo-line" data-step="5">⑤ agent/request → prepareCall：绑定适配器，确定路由</div>
+        <div class="demo-line" data-step="6">⑥ 提交 system/message 与 user/message；按需写 request/header</div>
+        <div class="demo-line" data-step="7">⑦ llm/stream：流式 chunk；agent/assistant-stream 实时外发</div>
+        <div class="demo-line" data-step="8">⑧ assistant/message 落盘（内嵌精确紧凑 stream）</div>
+        <div class="demo-line" data-step="9">⑨ tool/call → tools/pre-execute → execute → post-execute → tool/result</div>
+        <div class="demo-line" data-step="10">⑩ step/end；不欠工作则 turn-stopping → turn/end</div>
+      </div>
+      <div class="demo-controls">
+        <button type="button" data-act="next">下一步</button>
+        <button type="button" data-act="reset">重置</button>
+      </div>
+    </div>
+  </div>
+  <figcaption>图 6-4　一次 Step 的十步执行路径：第 3、5、7、9 步都有钩子可介入，但只有第 4、6、8、9 步会写入持久事件（第 3、5、7 步是实时钩子与流）（来源：按 docs/agent-lifecycle.zh.md 时序图整理）</figcaption>
+</figure>
+<script>
+(function () {
+  var root = document.getElementById('demo-step');
+  if (!root) return;
+  var lines = root.querySelectorAll('[data-step]');
+  var i = 0;
+  function render() {
+    lines.forEach(function (el, idx) { el.classList.toggle('is-on', idx < i); });
+  }
+  root.querySelector('[data-act="next"]').addEventListener('click', function () {
+    i = (i + 1) % (lines.length + 1); render();
+  });
+  root.querySelector('[data-act="reset"]').addEventListener('click', function () { i = 0; render(); });
+  render();
+})();
+</script>
+<p><strong>结论：</strong> 判断“某一步发生了什么”，不要看内存对象，看日志里新增了哪几类事件；持久事件与实时事件的分工，就是回放能力的边界。</p>
+<h2 id="waterfall-与-serial两种钩子两种权力">waterfall 与 serial：两种钩子，两种权力<a class="anchor" href="#waterfall-与-serial两种钩子两种权力" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><a href="ch05-dsh-overview.html" class="link-internal">第 5 章</a>说分发模式是公开契约。在轮次/步骤里最常用的是两种：<code>waterfall</code> 与 <code>serial</code>，它们给监听器的权力完全不同。</p>
+<p><strong>waterfall</strong> 是环绕中间件。监听器接收 <code>(…args, next)</code>：调用 <code>next()</code> 会执行下游监听器，下游返回值经 <code>next()</code> 返回当前层，当前层可以包装后继续向外返回；不调用 <code>next()</code> 直接返回则短路。请求路径上的关键拦截点几乎都是 waterfall（<code>prepend: true</code> 只用于必须早于普通注册运行的监听器，比如在既有策略之前做硬性拦截）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>事件</th>
+<th>阶段</th>
+<th>监听器能做什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>system-prompt/assemble</code></td>
+<td>组装</td>
+<td>整体重写提示词装配（返回结果权威）</td>
+</tr>
+<tr>
+<td><code>agent/pre-step</code></td>
+<td>进步骤前</td>
+<td>reject 提案、替换进入步骤的消息批次、开启新消息序列</td>
+</tr>
+<tr>
+<td><code>agent/request</code></td>
+<td>请求前（已弃用）</td>
+<td>调整控制参数，但必须保留路由</td>
+</tr>
+<tr>
+<td><code>agent/request-error</code></td>
+<td>失败后</td>
+<td>返回 <code>{ kind: &#39;retry&#39; }</code> 触发重试，或 <code>undefined</code> 让失败终态</td>
+</tr>
+<tr>
+<td><code>llm/stream</code></td>
+<td>流式</td>
+<td>包装或替换模型流</td>
+</tr>
+<tr>
+<td><code>tools/pre-execute</code> / <code>tools/execute</code> / <code>tools/post-execute</code></td>
+<td>工具三段</td>
+<td>放行、拒绝、改写、拦截结果（<a href="ch07-tools-pipeline.html" class="link-internal">第 7 章</a>展开）</td>
+</tr>
+</tbody></table></div>
+<p><strong>serial</strong> 则没有 <code>next()</code>。它按注册顺序被 await，返回值和抛错都会被看到，但控制权不靠“包住下游”而是靠数据。<code>agent/created</code> 也是 serial：监听器按注册顺序被 await，任一监听器抛错都会让创建失败并跳过后续监听器。目前最典型的是 <code>agent/turn-stopping</code>：轮次即将关闭时运行，监听器如果认为不该关，就调用 <code>agent.steer(...)</code> 把新输入塞回 inbox；机器重新读 inbox，有 steering 就再跑一个步骤，没有就关轮。文档里的原话是“数据决定，所以监听器顺序不能改变结果”。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>waterfall</th>
+<th>serial</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>是否有 <code>next()</code></td>
+<td>有，必须调用才能委托</td>
+<td>没有</td>
+</tr>
+<tr>
+<td>能否短路</td>
+<td>能，直接返回即短路</td>
+<td>不适用</td>
+</tr>
+<tr>
+<td>返回值含义</td>
+<td>被消费的决策或替换结果</td>
+<td>只表示“执行完了”，控制靠副作用（steer）与数据</td>
+</tr>
+<tr>
+<td>典型事件</td>
+<td><code>agent/pre-step</code>、<code>agent/request-error</code>、<code>tools/*</code></td>
+<td><code>agent/turn-stopping</code>、<code>agent/created</code></td>
+</tr>
+<tr>
+<td>适用场景</td>
+<td>拦截、改写、拒绝</td>
+<td>收尾检查点、按序初始化</td>
+</tr>
+</tbody></table></div>
+<div class="callout callout-warn"><div class="callout-head"><span class="callout-tag">风险</span><span class="callout-title">waterfall 最经典的坑是<strong>忘记调用 <code>next()</code></strong>。一个只想“记录日志”的监听器如果不调用 <code>next()</code>，就会静默短路掉它后面所有监听器，表现为“某个策略插件突然不生效”。协作式监听器应该修改共享对象后委托；只有真正拥有决策权的策略监听器才应该短路。另一个坑是<strong>包装时丢掉声明</strong>：包装 <code>agent/pre-step</code> 的监听器必须保留下游的 <code>messages</code> 与 <code>startsRequestSeries</code>（仓库里的常见写法是 <code>{ ...decision, messages }</code>），否则会出现“消息序列莫名重启、缓存命中率下降”。</span></div><div class="callout-body">
+</div></div>
+<p><strong>结论：</strong> 观察用 emit、拦截用 waterfall、收尾用 serial；写钩子之前先确认模式，再决定要不要调用 <code>next()</code>。</p>
+<h2 id="取消失败与重试">取消、失败与重试<a class="anchor" href="#取消失败与重试" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>取消与失败是两套不同的结算路径，但都遵守同一条原则：<strong>已提交的事实不可撤销，未提交的输入不留下</strong>。</p>
+<h3 id="取消">取消<a class="anchor" href="#取消" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><code>Agent.cancel(cause, options)</code> 的 <code>cause</code> 是强类型对象，取值 <code>user</code>、<code>parent</code>、<code>hook</code>（带 <code>reason</code>）、<code>disposed</code>。取消会中止当前活动，并在未设置 <code>keepInbox</code> 时清空待处理工作；传入 <code>keepInbox: true</code> 时活动轮次照样中止，但没开始与待处理的输入会保留给后续轮次，也不会写取消型的 inbox splice。正在流式的响应会结算“已交付前缀”——如果已经流出可见文本，就提交一条带 <code>interrupted: true</code> 的 <code>assistant/message</code>，让下一次请求包含用户已经看到的内容；如果什么都没流出来，就不留 surface 消息。取消后尚未分发的模型工具调用会收到合成的 <code>tool/call</code> 加 <code>ABORTED_BEFORE_DISPATCH</code> 结果对，保证后续请求的工具历史配对完整。</p>
+<p>持久化的取消结果记录在 <code>turn/end</code> 的 <code>TurnEndReason</code> 里：<code>{ kind: &#39;aborted&#39;, reason: TurnEndCancelCause }</code>。<code>TurnEndCancelCause</code> 是 <code>AgentCancelCause</code> 加上导入旧日志时可能出现的 <code>{ kind: &#39;legacy&#39; }</code>。运行时 <code>AbortSignal.reason</code> 仍是调用方那个对象，但落盘时会复制一份，避免把 Node 附加的 <code>stack</code> 之类字段带进日志。</p>
+<h3 id="失败与重试">失败与重试<a class="anchor" href="#失败与重试" aria-label="本节锚点" title="锚点">#</a></h3>
+<p>模型请求失败时，循环先提交 <code>assistant/attempt</code>（保留完整 stream，不伪造模型历史），再分发 <code>agent/request-error</code> waterfall。监听器返回 <code>{ kind: &#39;retry&#39; }</code> 且不调用 <code>next()</code>，循环就在<strong>同一个打开的步骤内</strong>重试：重新 <code>prepareCall()</code>、协调已渲染的组装结果，但<strong>不重复组装、不重复 <code>agent/pre-step</code>、不重复用户消息准入</strong>。没被处理的失败是终态，轮次以 <code>error</code> 关闭。</p>
+<p>三条路径的结算差异如图 6-5。工具或步骤失败时，循环会为每个“有 <code>tool/call</code> 但无结果”的调用补一条错误 <code>tool/result</code>，并区分两种缺失：已有调用记录却没有已提交结果的，记 <code>TOOL_OUTCOME_UNKNOWN</code>；根本没有调用记录的请求，记 <code>TOOL_NOT_STARTED</code>。已提交的结果保持完整，轮次保留原始失败——这样后续请求看到的是一段配对完整的工具历史，而不会自动重试结果不明的操作。</p>
+<p>一个常见的反模式是<strong>把步骤状态另存一份</strong>：插件维护自己的“当前第几步、是否在跑”文件，然后从它恢复。DSH 的做法相反——<code>ctx.agents.turnBoundaryOf(session)</code> 直接从已提交日志读出 <code>openTurnStartSeq</code>、<code>lastStepStartSeq</code>、<code>lastStepBoundary</code> 与 <code>lastTurn</code>，不需要活动 Agent。只要恢复走的是同一份日志，状态就不会分叉；一旦另存状态，崩溃恢复与热重载就会各说各话。</p>
+<figure class="fig">
+  <div class="fig-body">
+    <svg viewBox="0 0 760 360" role="img" aria-label="取消、适配器失败与工具失败的三条结算分支">
+      <defs>
+        <marker id="arr-branch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g class="node"><rect x="290" y="18" width="180" height="54" rx="10"/><text x="380" y="50" text-anchor="middle" font-size="13">Step 内发生中断</text></g>
+      <path d="M 340 74 C 260 100 200 110 170 132" fill="none" stroke="var(--muted)" marker-end="url(#arr-branch)"/>
+      <path d="M 380 74 L 380 132" fill="none" stroke="var(--muted)" marker-end="url(#arr-branch)"/>
+      <path d="M 420 74 C 500 100 560 110 590 132" fill="none" stroke="var(--muted)" marker-end="url(#arr-branch)"/>
+      <g class="node"><rect x="30" y="136" width="260" height="64" rx="10"/><text x="160" y="162" text-anchor="middle" font-size="13">① 取消（AbortSignal）</text><text x="160" y="182" text-anchor="middle" font-size="11" fill="var(--muted)">已交付前缀 → message interrupted</text></g>
+      <g class="node"><rect x="310" y="136" width="260" height="64" rx="10"/><text x="440" y="162" text-anchor="middle" font-size="13">② 适配器失败 / 流错误</text><text x="440" y="182" text-anchor="middle" font-size="11" fill="var(--muted)">attempt → agent/request-error</text></g>
+      <g class="node"><rect x="590" y="136" width="150" height="64" rx="10"/><text x="665" y="162" text-anchor="middle" font-size="13">③ 工具/步骤失败</text><text x="665" y="182" text-anchor="middle" font-size="11" fill="var(--muted)">补缺失 tool/result</text></g>
+      <g class="node"><rect x="30" y="260" width="270" height="68" rx="10"/><text x="165" y="282" text-anchor="middle" font-size="12">turn/end { aborted }</text><text x="165" y="300" text-anchor="middle" font-size="11" fill="var(--muted)">未分发调用补</text><text x="165" y="316" text-anchor="middle" font-size="11" fill="var(--muted)">ABORTED_BEFORE_DISPATCH</text></g>
+      <g class="node"><rect x="310" y="260" width="270" height="68" rx="10"/><text x="445" y="282" text-anchor="middle" font-size="12">retry：同一 Step 内重发</text><text x="445" y="300" text-anchor="middle" font-size="11" fill="var(--muted)">不重跑 pre-step</text><text x="445" y="316" text-anchor="middle" font-size="11" fill="var(--muted)">否则 turn/end { error }</text></g>
+      <g class="node"><rect x="590" y="260" width="150" height="68" rx="10"/><text x="665" y="282" text-anchor="middle" font-size="12">turn/end { error }</text><text x="665" y="308" text-anchor="middle" font-size="11" fill="var(--muted)">原始失败优先</text></g>
+      <path d="M 160 202 L 160 258" fill="none" stroke="var(--muted)" marker-end="url(#arr-branch)"/>
+      <path d="M 440 202 L 440 258" fill="none" stroke="var(--muted)" marker-end="url(#arr-branch)"/>
+      <path d="M 665 202 L 665 258" fill="none" stroke="var(--muted)" marker-end="url(#arr-branch)"/>
+      <path d="M 580 290 C 556 220 480 170 440 140" fill="none" stroke="var(--accent)" stroke-dasharray="5 5" marker-end="url(#arr-branch)"/>
+      <text x="470" y="228" font-size="11" fill="var(--accent)">监听器可要求重试</text>
+    </svg>
+  </div>
+  <figcaption>图 6-5　三条中断路径的结算差异：取消留已交付前缀，适配器失败留 attempt 并允许重试，工具失败补配对结果保证历史完整（来源：packages/core/agent-loop/README.zh.md 的“失败与取消”节）</figcaption>
+</figure>
+<h3 id="turnendreason七种结局">TurnEndReason：七种结局<a class="anchor" href="#turnendreason七种结局" aria-label="本节锚点" title="锚点">#</a></h3>
+<p><code>TurnEndReasonMap</code> 是合并可扩展的和类型，当前七个成员：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>取值</th>
+<th>含义</th>
+<th>谁产生</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>completed</code></td>
+<td>正常结束</td>
+<td>循环</td>
+</tr>
+<tr>
+<td><code>aborted</code></td>
+<td>被取消；带 <code>TurnEndCancelCause</code></td>
+<td>循环</td>
+</tr>
+<tr>
+<td><code>blocked</code></td>
+<td>提案被 <code>agent/pre-step</code> 拒绝</td>
+<td>循环</td>
+</tr>
+<tr>
+<td><code>error</code></td>
+<td>失败，携带结构化 <code>LlmFailure</code> 或扁平化的 <code>{ message, code }</code></td>
+<td>循环</td>
+</tr>
+<tr>
+<td><code>max-tokens</code></td>
+<td>任一步触到输出上限；<strong>粘性</strong>，后续步骤正常完成也不降级</td>
+<td>循环</td>
+</tr>
+<tr>
+<td><code>interrupted</code></td>
+<td>崩溃遗留的开放轮次被恢复时补上</td>
+<td>resume，不是循环</td>
+</tr>
+<tr>
+<td><code>forked</code></td>
+<td>fork 种子在截断处关闭源会话的开放轮次</td>
+<td>fork 构造，不是循环</td>
+</tr>
+</tbody></table></div>
+<p><code>max-tokens</code> 的“粘性”值得单独理解：它对应模型调用里的同名 <code>FinishReason</code>，只要轮次内有任何一步以 <code>max-tokens</code> 结束，整个轮次就以 <code>max-tokens</code> 收尾——即使后面被插件续跑并且正常完成。这样消费方才能区分“正常停止”和“被截断后勉强完成的停止”。</p>
+<div class="callout callout-insight"><div class="callout-head"><span class="callout-tag">洞察</span><span class="callout-title"><code>interrupted</code> 与 <code>forked</code> 是理解 DSH 事件日志设计的一个窗口：两者都不是循环实时发出的，而是<strong>读方</strong>在恢复或 fork 时合成并追加的。这意味着日志的“完整性”由读方负责修复（补缺失的工具错误、补 <code>step/end</code>、补 <code>turn/end</code>），而不是由写方保证“永远写完整”。恢复流程因此不需要特殊快照，只需要同一套事件追加接口。</span></div><div class="callout-body">
+</div></div>
+<p><strong>结论：</strong> 取消留证据不留幽灵输入，失败补配对结果不伪造成功，重试走同一步骤但跳过组装；三者合起来保证“日志读出来的历史，就是模型当时看到的历史”。</p>
+<h2 id="assistantmessage-与-assistantattempt">assistant/message 与 assistant/attempt<a class="anchor" href="#assistantmessage-与-assistantattempt" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>这两个事件是初学者最常混淆的一对。区别不在“成功没成功”，而在<strong>这条调用有没有产生模型可见的 surface 消息</strong>。</p>
+<p><code>assistant/message</code> 记录<strong>每次成功的提供方调用</strong>，包括返回空内容、或以 <code>max-tokens</code> 结束的调用。它内嵌精确的紧凑带时间 stream，可带 <code>usage</code>；被取消但已有可见前缀的调用也会提交它，并带 <code>interrupted: true</code>。投影时它是模型历史的一部分，但<strong>内容为空的不进历史</strong>——空内容仍然要保留 stream、usage、提供方与模型，否则计费与回放会丢证据。</p>
+<p><code>assistant/attempt</code> 记录<strong>没有产生 surface 消息的模型尝试</strong>：失败、被重试、被取消（且无可见前缀）、流错误。它同样内嵌完整 stream，但<strong>不进入模型历史</strong>。所以“日志里有一条 attempt、模型历史里没有它”不是 bug，而是两类消费者看的是同一份日志的不同投影。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/core/agent-loop/src/assistant-stream.ts（节选）">packages/core/agent-loop/src/assistant-stream.ts（节选）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-comment">/**
+ * Publish terminal settlement after the matching durable event commits.
+ * <span class="hljs-doctag">@param</span> <span class="hljs-variable">eventType</span> - durable settlement type.
+ * <span class="hljs-doctag">@param</span> <span class="hljs-variable">append</span> - synchronous durable append returning its committed seq.
+ */</span>
+<span class="hljs-title function_">settle</span>(
+  <span class="hljs-attr">eventType</span>: <span class="hljs-string">&#x27;assistant/message&#x27;</span> | <span class="hljs-string">&#x27;assistant/attempt&#x27;</span>,
+  <span class="hljs-attr">append</span>: <span class="hljs-function">() =&gt;</span> <span class="hljs-title class_">SessionSeq</span>,
+): <span class="hljs-built_in">void</span> {
+  <span class="hljs-keyword">let</span> <span class="hljs-attr">seq</span>: <span class="hljs-title class_">SessionSeq</span>
+  <span class="hljs-keyword">try</span> {
+    seq = <span class="hljs-title function_">append</span>()
+  } <span class="hljs-keyword">catch</span> (<span class="hljs-attr">error</span>: <span class="hljs-built_in">unknown</span>) {
+    <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">abandon</span>()
+    <span class="hljs-keyword">throw</span> error
+  }
+  <span class="hljs-variable language_">this</span>.<span class="hljs-property">terminal</span> = <span class="hljs-literal">true</span>
+  <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">emit</span>({
+    <span class="hljs-attr">type</span>: <span class="hljs-string">&#x27;end&#x27;</span>,
+    <span class="hljs-attr">attemptId</span>: <span class="hljs-variable language_">this</span>.<span class="hljs-property">attemptId</span>,
+    <span class="hljs-attr">revision</span>: <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">nextRevision</span>(),
+    <span class="hljs-attr">index</span>: <span class="hljs-variable language_">this</span>.<span class="hljs-property">index</span>,
+    <span class="hljs-attr">outcome</span>: { <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;committed&#x27;</span>, eventType, seq },
+  })
+}</code></pre></div>
+<p>这段代码解释了实时流与持久事件的配合：<code>AssistantStreamAttempt</code> 累积 chunk，<code>settle()</code> <strong>先</strong>执行持久 append，拿到 <code>seq</code> 后<strong>才</strong>发出带 <code>outcome: { kind: &#39;committed&#39;, eventType, seq }</code> 的 end 帧；append 失败则发 <code>abandoned</code>。实时 <code>agent/assistant-stream</code> 的 start/chunk 帧是瞬态数据，唯一远程消费方是 Web 的 session-follow adapter；回放读的是持久 settlement。如果进程在 settlement 前硬中断，这段流不会留下任何持久记录——官方文档对此的表述是“如果进程在 settlement 前硬中断，则不会留下持久 attempt stream”。</p>
+<p>三种消费者因此各取所需：<strong>回放</strong>读 <code>assistant/message</code> 里的 stream；<strong>计费</strong>读 <code>usage</code>（失败 attempt 的 usage 也能从 stream 展开）；<strong>实时 UI</strong> 增量读 <code>agent/assistant-stream</code>。</p>
+<p><strong>结论：</strong> message 是“模型说过的话”，attempt 是“模型尝试过但没留下话”；两者都进日志，只有前者进历史。</p>
+<h2 id="最小重放从-jsonl-到-message">最小重放：从 JSONL 到 Message[]<a class="anchor" href="#最小重放从-jsonl-到-message" aria-label="本节锚点" title="锚点">#</a></h2>
+<p>明白了投影规则，就可以写一个最小重放器。先看物理格式：JSONL 日志的第一行是 header（<code>type: &#39;session&#39;</code>，含 <code>version</code>、<code>id</code>、<code>createdAt</code> 等），之后每行一个事件，字段是 <code>type</code>、<code>seq</code>、<code>time</code>、<code>data</code>；<code>seq</code> 从 0 开始连续，不允许跳号。文件名携带 generation：v0 是 <code>session.jsonl</code>，v1 及以后是 <code>session.vN.jsonl</code>；读取方选择数值最高的规范 generation，已提交的 generation 路径绝不重命名、替换或删除。这些都是第 11 章的主题，本章只做最小重放。</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="replay.mjs（示意：省略错误处理、迁移与附件读取）">replay.mjs（示意：省略错误处理、迁移与附件读取）</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-comment">// 从 session.vN.jsonl 重建模型消息数组；只处理当前格式、单 generation。</span>
+<span class="hljs-keyword">import</span> { readFileSync } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;node:fs&#x27;</span>
+
+<span class="hljs-keyword">const</span> <span class="hljs-variable constant_">SURFACE</span> = <span class="hljs-keyword">new</span> <span class="hljs-title class_">Set</span>([<span class="hljs-string">&#x27;system/message&#x27;</span>, <span class="hljs-string">&#x27;developer/message&#x27;</span>, <span class="hljs-string">&#x27;user/message&#x27;</span>, <span class="hljs-string">&#x27;assistant/message&#x27;</span>, <span class="hljs-string">&#x27;tool/result&#x27;</span>])
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">replay</span>(<span class="hljs-params">file</span>) {
+  <span class="hljs-keyword">const</span> rows = <span class="hljs-title function_">readFileSync</span>(file, <span class="hljs-string">&#x27;utf8&#x27;</span>).<span class="hljs-title function_">split</span>(<span class="hljs-string">&#x27;\n&#x27;</span>).<span class="hljs-title function_">filter</span>(<span class="hljs-function"><span class="hljs-params">line</span> =&gt;</span> line.<span class="hljs-title function_">trim</span>() !== <span class="hljs-string">&#x27;&#x27;</span>)
+  <span class="hljs-keyword">let</span> header = <span class="hljs-literal">null</span>
+  <span class="hljs-keyword">const</span> events = []
+  <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> line <span class="hljs-keyword">of</span> rows) {
+    <span class="hljs-keyword">const</span> row = <span class="hljs-title class_">JSON</span>.<span class="hljs-title function_">parse</span>(line)
+    <span class="hljs-keyword">if</span> (row.<span class="hljs-property">type</span> === <span class="hljs-string">&#x27;session&#x27;</span>) { header = row; <span class="hljs-keyword">continue</span> }  <span class="hljs-comment">// 第一行是 header，不是事件</span>
+    events.<span class="hljs-title function_">push</span>(row)                                         <span class="hljs-comment">// { type, seq, time, data }</span>
+  }
+  events.<span class="hljs-title function_">sort</span>(<span class="hljs-function">(<span class="hljs-params">a, b</span>) =&gt;</span> a.<span class="hljs-property">seq</span> - b.<span class="hljs-property">seq</span>)                       <span class="hljs-comment">// 仅追加日志里 seq 连续</span>
+
+  <span class="hljs-keyword">const</span> nodes = []                                           <span class="hljs-comment">// surface 节点，按模型可见顺序</span>
+  <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> event <span class="hljs-keyword">of</span> events) {
+    <span class="hljs-keyword">if</span> (!<span class="hljs-variable constant_">SURFACE</span>.<span class="hljs-title function_">has</span>(event.<span class="hljs-property">type</span>)) <span class="hljs-keyword">continue</span>                   <span class="hljs-comment">// turn/*、step/*、attempt 都不产生消息</span>
+    <span class="hljs-keyword">const</span> message = <span class="hljs-title function_">project</span>(event)
+    <span class="hljs-keyword">if</span> (message === <span class="hljs-literal">null</span>) <span class="hljs-keyword">continue</span>
+    <span class="hljs-keyword">if</span> (event.<span class="hljs-property">surfaceOp</span> === <span class="hljs-string">&#x27;append&#x27;</span>) {
+      nodes.<span class="hljs-title function_">push</span>({ <span class="hljs-attr">seq</span>: event.<span class="hljs-property">seq</span>, message })
+    } <span class="hljs-keyword">else</span> {                                                 <span class="hljs-comment">// { op: &#x27;replace&#x27;, startSeq, endSeq }</span>
+      <span class="hljs-keyword">const</span> start = nodes.<span class="hljs-title function_">findIndex</span>(<span class="hljs-function"><span class="hljs-params">node</span> =&gt;</span> node.<span class="hljs-property">seq</span> === event.<span class="hljs-property">surfaceOp</span>.<span class="hljs-property">startSeq</span>)
+      <span class="hljs-keyword">const</span> end = nodes.<span class="hljs-title function_">findIndex</span>(<span class="hljs-function"><span class="hljs-params">node</span> =&gt;</span> node.<span class="hljs-property">seq</span> === event.<span class="hljs-property">surfaceOp</span>.<span class="hljs-property">endSeq</span>)
+      <span class="hljs-keyword">if</span> (start &lt; <span class="hljs-number">0</span> || end &lt; start) <span class="hljs-keyword">continue</span>                 <span class="hljs-comment">// 被遮蔽区间已不在当前 surface</span>
+      nodes.<span class="hljs-title function_">splice</span>(start, end - start + <span class="hljs-number">1</span>, { <span class="hljs-attr">seq</span>: event.<span class="hljs-property">seq</span>, message })
+    }
+  }
+  <span class="hljs-keyword">return</span> { header, <span class="hljs-attr">messages</span>: nodes.<span class="hljs-title function_">map</span>(<span class="hljs-function"><span class="hljs-params">node</span> =&gt;</span> node.<span class="hljs-property">message</span>) }
+}
+
+<span class="hljs-keyword">function</span> <span class="hljs-title function_">project</span>(<span class="hljs-params">event</span>) {
+  <span class="hljs-keyword">switch</span> (event.<span class="hljs-property">type</span>) {
+    <span class="hljs-keyword">case</span> <span class="hljs-string">&#x27;system/message&#x27;</span>: <span class="hljs-keyword">return</span> event.<span class="hljs-property">data</span>.<span class="hljs-property">message</span>
+    <span class="hljs-keyword">case</span> <span class="hljs-string">&#x27;developer/message&#x27;</span>: <span class="hljs-keyword">return</span> event.<span class="hljs-property">data</span>.<span class="hljs-property">message</span>
+    <span class="hljs-keyword">case</span> <span class="hljs-string">&#x27;user/message&#x27;</span>: <span class="hljs-keyword">return</span> event.<span class="hljs-property">data</span>                  <span class="hljs-comment">// data 本身就是 user 消息</span>
+    <span class="hljs-keyword">case</span> <span class="hljs-string">&#x27;assistant/message&#x27;</span>:
+      <span class="hljs-keyword">return</span> event.<span class="hljs-property">data</span>.<span class="hljs-property">message</span>.<span class="hljs-property">content</span>.<span class="hljs-property">length</span> === <span class="hljs-number">0</span> ? <span class="hljs-literal">null</span> : event.<span class="hljs-property">data</span>.<span class="hljs-property">message</span>
+    <span class="hljs-keyword">case</span> <span class="hljs-string">&#x27;tool/result&#x27;</span>: <span class="hljs-keyword">return</span> event.<span class="hljs-property">data</span>.<span class="hljs-property">message</span>
+    <span class="hljs-attr">default</span>: <span class="hljs-keyword">return</span> <span class="hljs-literal">null</span>
+  }
+}</code></pre></div>
+<p>用法与验证：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="运行">运行</span><span class="code-lang">javascript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-javascript"><span class="hljs-keyword">import</span> { replay } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;./replay.mjs&#x27;</span>
+
+<span class="hljs-keyword">const</span> { header, messages } = <span class="hljs-title function_">replay</span>(<span class="hljs-string">&#x27;./sessions/&lt;project&gt;/&lt;session&gt;/session.v4.jsonl&#x27;</span>)
+<span class="hljs-variable language_">console</span>.<span class="hljs-title function_">log</span>(<span class="hljs-string">&#x27;format v&#x27;</span> + header.<span class="hljs-property">version</span>, messages.<span class="hljs-property">length</span> + <span class="hljs-string">&#x27; messages&#x27;</span>)
+<span class="hljs-variable language_">console</span>.<span class="hljs-title function_">log</span>(messages.<span class="hljs-title function_">map</span>(<span class="hljs-function"><span class="hljs-params">message</span> =&gt;</span> message.<span class="hljs-property">role</span>).<span class="hljs-title function_">join</span>(<span class="hljs-string">&#x27; → &#x27;</span>))</code></pre></div>
+<p>这段代码刻意只做三件事：读 header、按 <code>seq</code> 排序、折叠 surface 并按类型投影。它不处理四类东西，正好对应本章划出的边界：</p>
+<ol>
+<li><strong>迁移</strong>：旧 generation 到当前格式的转换、<code>request/header</code> 的规范校验，属于<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>；</li>
+<li><strong>纯日志事件</strong>：<code>turn/*</code>、<code>step/*</code>、<code>request/*</code>、<code>assistant/attempt</code> 不投影，只用于审计与恢复；</li>
+<li><strong>附件与图片</strong>：图片内容可能已被替换为占位符，需要插件投影参与，见<a href="ch08-context-engineering.html" class="link-internal">第 8 章</a>；</li>
+<li><strong>fork 截断</strong>：带继承前缀的会话要用 <code>session/end-seed</code> 定位切点，这里直接读整个日志。</li>
+</ol>
+<p>值得单独说 <code>surfaceOp</code> 的 <code>replace</code>：压缩（compaction）会用“新事件替换一段旧 surface 节点”来遮蔽被摘要的历史。如果重放器只做“append 就 push”，压缩后的会话会被多算进模型历史——这就是为什么最小重放也必须实现 surface 折叠，而不能只按事件类型过滤。</p>
+<p>还有两个字段决定重放是否忠实。<code>sourceEventSeqs</code> 列出被 <code>replace</code> 遮蔽的旧 surface 节点：它既是审计线索，也是校验依据——折叠时若声明的区间不在当前 surface 上，说明日志前缀不完整，应当报错而不是静默跳过。fork 场景则用 <code>inheritedEventCount</code> 与 <code>session/end-seed</code> 标记切点：带 <code>inherited: true</code> 的最后一个标记就是当前会话的继承边界，边界之前的事件属于祖先。</p>
+<p><strong>结论：</strong> <code>seq</code> 是日志内的位置，generation 是文件内的版本；重放只依赖这两条索引加上 surface 规则，不需要任何额外状态文件。</p>
+<h2 id="源码考古">源码考古<a class="anchor" href="#源码考古" aria-label="本节锚点" title="锚点">#</a></h2>
+<p><strong>文件</strong>：<code>packages/core/agent-loop/src/agent.ts</code>（节选，340–357 行）。这段是轮次/步骤状态机的骨架：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/core/agent-loop/src/agent.ts（节选）">packages/core/agent-loop/src/agent.ts（节选）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">while</span> (<span class="hljs-literal">true</span>) {
+  signal.<span class="hljs-title function_">throwIfAborted</span>()
+  <span class="hljs-keyword">const</span> step = phase.<span class="hljs-property">step</span> + <span class="hljs-number">1</span>
+  <span class="hljs-keyword">const</span> decision = <span class="hljs-keyword">await</span> <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">preStep</span>(target, { turn, step })
+  <span class="hljs-keyword">if</span> (decision.<span class="hljs-property">kind</span> === <span class="hljs-string">&#x27;reject&#x27;</span>) {
+    turnEnds = { <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;blocked&#x27;</span> }
+    <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>
+  }
+  <span class="hljs-keyword">try</span> {
+    <span class="hljs-keyword">if</span> (turnEnds &amp;&amp; decision.<span class="hljs-property">messages</span>.<span class="hljs-property">length</span> === <span class="hljs-number">0</span>) <span class="hljs-keyword">break</span>
+    <span class="hljs-comment">// A removed waking message or an enter decision rewritten to empty</span>
+    <span class="hljs-comment">// still owns the initial turn boundary, but it spends no model call.</span>
+    <span class="hljs-keyword">if</span> (phase.<span class="hljs-property">step</span> === <span class="hljs-number">0</span> &amp;&amp; decision.<span class="hljs-property">messages</span>.<span class="hljs-property">length</span> === <span class="hljs-number">0</span>) {
+      turnEnds = { <span class="hljs-attr">kind</span>: <span class="hljs-string">&#x27;completed&#x27;</span> }
+      <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>
+    }
+    signal.<span class="hljs-title function_">throwIfAborted</span>()
+    <span class="hljs-variable language_">this</span>.<span class="hljs-property">session</span>.<span class="hljs-title function_">append</span>(<span class="hljs-string">&#x27;step/start&#x27;</span>, { turn, step })</code></pre></div>
+<p>三行注释值得逐句读：第一，<code>reject</code> 直接以 <code>blocked</code> 收轮，<code>return false</code> 表示“不再继续开轮”；第二，如果已经有一个结算结果（<code>turnEnds</code> 非空）且这次领取为空，<code>break</code> 跳出循环去关闭轮次——这覆盖了“工具后续步骤领取不到输入”的情况；第三，“首轮被领取消息被删掉、或 enter 决策被改写成空”仍然拥有这个已打开的轮次边界，但不花一次模型调用，所以记 <code>completed</code>。最后一行才是 <code>step/start</code>：<strong>只有通过 <code>agent/pre-step</code> 准入之后，步骤边界才落盘</strong>。</p>
+<p><strong>文件</strong>：同一文件（节选，531–553 行）。这段是“失败尝试 → attempt → request-error → retry”的结算路径：</p>
+<div class="code-block"><div class="code-title"><span class="code-file" title="packages/core/agent-loop/src/agent.ts（节选，续）">packages/core/agent-loop/src/agent.ts（节选，续）</span><span class="code-lang">typescript</span><button type="button" class="code-copy" data-copy aria-label="复制这段代码">复制</button></div><pre><code class="hljs language-typescript"><span class="hljs-keyword">try</span> {
+  <span class="hljs-keyword">const</span> finish = live.<span class="hljs-property">finish</span>
+  <span class="hljs-keyword">if</span> (finish.<span class="hljs-property">kind</span> === <span class="hljs-string">&#x27;error&#x27;</span> || finish.<span class="hljs-property">kind</span> === <span class="hljs-string">&#x27;aborted&#x27;</span>) {
+    live.<span class="hljs-title function_">settle</span>(
+      <span class="hljs-string">&#x27;assistant/attempt&#x27;</span>,
+      <span class="hljs-function">() =&gt;</span> <span class="hljs-variable language_">this</span>.<span class="hljs-property">session</span>.<span class="hljs-title function_">append</span>(<span class="hljs-string">&#x27;assistant/attempt&#x27;</span>, { turn, step, <span class="hljs-attr">stream</span>: live.<span class="hljs-property">stream</span> }).<span class="hljs-property">seq</span>,
+    )
+    <span class="hljs-keyword">const</span> action = <span class="hljs-keyword">await</span> <span class="hljs-variable language_">this</span>.<span class="hljs-property">dispatch</span>.<span class="hljs-title function_">waterfall</span>(
+      <span class="hljs-string">&#x27;agent/request-error&#x27;</span>, {
+        turn,
+        step,
+        <span class="hljs-attr">provider</span>: request.<span class="hljs-property">provider</span>,
+        <span class="hljs-attr">failure</span>: finish.<span class="hljs-property">failure</span>,
+        <span class="hljs-attr">retryPolicy</span>: preparedCall?.<span class="hljs-property">retryPolicy</span>,
+        signal,
+      },
+      <span class="hljs-function">() =&gt;</span> <span class="hljs-title class_">Promise</span>.<span class="hljs-property">resolve</span>&lt;<span class="hljs-title class_">RequestErrorAction</span>&gt;(<span class="hljs-literal">undefined</span>),
+    )
+    signal.<span class="hljs-title function_">throwIfAborted</span>()
+    <span class="hljs-keyword">if</span> (action?.<span class="hljs-property">kind</span> !== <span class="hljs-string">&#x27;retry&#x27;</span>) {
+      <span class="hljs-keyword">throw</span> <span class="hljs-title class_">LlmError</span>.<span class="hljs-title function_">fromFailure</span>(finish.<span class="hljs-property">failure</span>)
+    }
+    <span class="hljs-keyword">continue</span>
+  }</code></pre></div>
+<p>解读：失败先 <code>settle(&#39;assistant/attempt&#39;)</code>——持久事件先落盘，实时 end 帧后发，与 <code>settle()</code> 的实现顺序一致。然后才分发 <code>agent/request-error</code>；默认委托返回 <code>undefined</code>，监听器返回 <code>{ kind: &#39;retry&#39; }</code> 且不调 <code>next()</code> 时循环 <code>continue</code> 重试。这里没有重新组装提示词、没有重跑 <code>agent/pre-step</code>、没有重新准入用户消息——重试复用的是已经提交的历史。<code>preparedCall?.retryPolicy</code> 把适配器声明的重试策略交给监听器，说明“要不要重试”是策略问题，不是循环硬编码。</p>
+<p><strong>文件</strong>：<code>packages/core/agent-loop/src/assistant-stream.ts</code>（<code>settle()</code> 已在上一节引用，74–98 行可看完整实现）。</p>
+<h2 id="本章小结">本章小结<a class="anchor" href="#本章小结" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li>会话是仅追加的 <code>SessionEvent</code> 日志，模型历史由 <code>deriveMessages()</code> 投影而来；恢复、回放、审计共用同一份事实。</li>
+<li>模型可见即已记录：新增模型可见输入必须新增会话事件，不能只在请求里拼字符串。</li>
+<li>步骤 = 一次模型请求 + 它调用的工具；轮次 = 0..N 个步骤，在领取首条输入前打开、在不欠工作时关闭。</li>
+<li>零步骤的轮次合法：pre-step 拒绝记 <code>blocked</code>，首批次为空记 <code>completed</code>。</li>
+<li>事件分发模式决定钩子的权力：waterfall 可拦截/改写/短路，serial 靠数据（steer）影响收尾。</li>
+<li>取消不提交未提交的 system/user，已交付前缀以 <code>interrupted: true</code> 的 <code>assistant/message</code> 保留；失败步骤补配对工具结果（<code>TOOL_OUTCOME_UNKNOWN</code> / <code>TOOL_NOT_STARTED</code>），重试不重复组装与 pre-step；<code>TurnEndReason</code> 七值中只有 <code>interrupted</code> 与 <code>forked</code> 由读方合成。</li>
+<li><code>assistant/message</code> 进历史，<code>assistant/attempt</code> 只留证据；实时流帧是瞬态，回放读持久 settlement。</li>
+<li>最小重放需要三样东西：<code>seq</code> 顺序、surface 折叠（含 <code>replace</code>）、按类型投影。</li>
+</ul>
+<p><strong>决策规则清单：</strong></p>
+<ul>
+<li>如果你要观察或拦截一次性工作，那么先查事件模式：waterfall 用 <code>next()</code> 委托，serial 用 steer 表达意图。</li>
+<li>如果你要持久化一个模型可见的事实，那么扩展 <code>SessionEventMap</code>，不要只改请求。</li>
+<li>如果你要恢复一个崩溃会话，那么让读方补通用 closers，不要依赖写方“永远写完整”。</li>
+<li>如果你要判断模型是否会看到某段历史，那么看它是否是 surface 事件、是否被投影、是否被后续 <code>replace</code> 遮蔽。</li>
+<li>如果你只想统计失败率，那么读 <code>assistant/attempt</code> 与 <code>turn/end</code>，不要从模型历史里推断。</li>
+</ul>
+<div class="callout callout-mgmt"><div class="callout-head"><span class="callout-tag">管理者视角</span><span class="callout-title">事件日志让“恢复”从产品卖点变成运营成本项：好处是崩溃后可续、审计可回放、UI 可重连；成本是日志体积、stream 存储与读方修复的复杂度。给管理者的三个判断：第一，凡是要对客户承诺“断线不丢进度”的场景，这份日志是必需基础设施，值得按持久化 SLA 投入；第二，日志里内嵌模型 stream 会显著放大存储，需要配合压缩与保留策略（<a href="ch11-persistence-observability.html" class="link-internal">第 11 章</a>）；第三，重试语义是用户可见行为，产品文档里应该写清“失败后会自动重试几次、会不会重复执行工具”，否则客服与研发会各执一词。</span></div><div class="callout-body">
+</div></div>
+<h2 id="思考题">思考题<a class="anchor" href="#思考题" aria-label="本节锚点" title="锚点">#</a></h2>
+<ol>
+<li>★ 用“轮次/步骤”术语描述这次执行：用户发一条消息 → 模型调用一个工具 → 工具返回 → 模型再调用一个工具 → 模型给出最终回答。指出每次 <code>step/start</code> 与 <code>step/end</code> 的位置。</li>
+<li>★★ 为什么 <code>agent/request-error</code> 的重试发生在“同一个已打开的步骤内”，而不重新开一个步骤？这样做节省了什么、又牺牲了什么（提示：想想 <code>agent/pre-step</code> 的副作用与消息序列）。</li>
+<li>★★ 一个同事在 <code>agent/pre-step</code> 监听器里直接 <code>return</code> 而没有调用 <code>next()</code>，随后发现另一个插件的策略失效了。请解释发生了什么，并给出正确的写法；再说明什么情况下短路才是对的。</li>
+<li>★★★（动手）用本章的 <code>replay.mjs</code> 处理一个包含压缩的会话日志：先只实现 append，比较重建出的消息数与 DSH 实际请求里的消息数；再补上 <code>replace</code> 折叠，说明两次结果差在哪里。要求：不修改 DSH 源码；用 <code>seq</code> 与 <code>sourceEventSeqs</code> 解释差异。</li>
+</ol>
+<h2 id="延伸阅读">延伸阅读<a class="anchor" href="#延伸阅读" aria-label="本节锚点" title="锚点">#</a></h2>
+<ul>
+<li><code>docs/agent-lifecycle.zh.md</code>：本章时序图的官方来源，包含失败、重试、取消的完整分叉。</li>
+<li><code>docs/subsystems/session.zh.md</code>：<code>SessionEventMap</code>、<code>deriveMessages()</code>、<code>TurnEndReasonMap</code> 的权威定义。</li>
+<li><code>docs/subsystems/core.zh.md</code>：<code>Agent</code> 句柄、<code>agent/*</code> 事件与拦截决策的类型签名。</li>
+<li><code>packages/core/agent-loop/README.zh.md</code>：轮次/步骤流程、失败与取消的包级实现说明，含源码地图。</li>
+<li><code>packages/core/agent-loop/src/agent.ts</code> 与 <code>assistant-stream.ts</code>：本章源码考古的两个文件，建议连着 <code>inbox.ts</code> 一起读。</li>
+<li><code>docs/subsystems/persistence.zh.md</code>：generation、JSONL 物理格式与崩溃修复，想继续深挖重放就读这篇。</li>
+</ul>
+
+</div>
+</article>
+<nav class="pager" aria-label="章节导航"><a class="pager-slot pager-prev" href="ch05-dsh-overview.html"><span class="pager-label">上一章</span><span class="pager-title">DSH 总览：一切皆插件</span></a>
+<a class="pager-slot pager-next" href="ch07-tools-pipeline.html"><span class="pager-label">下一章</span><span class="pager-title">工具系统与执行流水线</span></a></nav>
+<footer class="site-footer">
+  <p>《Agent Harness 原理与工程》商学院教材版 v1.3 · 可点击的 DSH 机制图解 · 本页由 build.cjs 于 2026-12-11 生成</p>
+  <p class="site-footer-note">站点为静态输出，运行时无外部 CDN 依赖；缺章会在首页与目录标注「撰写中」。</p>
+</footer>
+  </main>
+<nav class="page-toc" aria-label="本页目录">
+  <p class="page-toc-title">本页目录</p>
+  <ul class="page-toc-list">
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章学习目标">本章学习目标</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#引子一个真实的问题">引子：一个真实的问题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#会话是事件日志不是聊天记录">会话是事件日志，不是聊天记录</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#轮次与步骤两个边界三种语义">轮次与步骤：两个边界，三种语义</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#一个步骤的完整时序">一个步骤的完整时序</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#waterfall-与-serial两种钩子两种权力">waterfall 与 serial：两种钩子，两种权力</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#取消失败与重试">取消、失败与重试</a>
+  <ul class="page-toc-sub">
+    <li><a class="page-toc-link page-toc-h3" href="#取消">取消</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#失败与重试">失败与重试</a></li>
+    <li><a class="page-toc-link page-toc-h3" href="#turnendreason七种结局">TurnEndReason：七种结局</a></li>
+  </ul>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#assistantmessage-与-assistantattempt">assistant/message 与 assistant/attempt</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#最小重放从-jsonl-到-message">最小重放：从 JSONL 到 Message[]</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#源码考古">源码考古</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#本章小结">本章小结</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#思考题">思考题</a>
+</li>
+<li class="page-toc-group">
+  <a class="page-toc-link page-toc-h2" href="#延伸阅读">延伸阅读</a>
+</li>
+  </ul>
+</nav>
+</div>
+<script src="assets/vendor/highlight/highlight.min.js" defer></script>
+<script src="search-index.js" defer></script>
+<script src="assets/js/book.js" defer></script>
+<script src="assets/js/decision-lab.js" defer></script>
+<script src="assets/js/mechanisms-a.js" defer></script><script src="assets/js/mechanisms-b.js" defer></script><script src="assets/js/mechanism-view.js" defer></script>
+</body>
+</html>
